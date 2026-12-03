@@ -1,0 +1,25 @@
+node_modules
+.next
+.env*
+!.env.example
+prisma/*.db*
+prisma/*.sqlite*
+coverage
+*.log
+*.tsbuildinfo
+/next-env.d.ts
+/.aws/
+/.codex/
+/.agents/
+*.pem
+*.key
+
+# Local research, presentation, and demo materials
+/5 ss/
+/Archived/
+/DEMO DOC/
+/marking/
+/PHASE 2/
+/pitching 1.12/
+/MATERIALS/*
+!/MATERIALS/logo vertical.png
