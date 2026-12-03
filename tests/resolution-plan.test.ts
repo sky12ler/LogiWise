@@ -8,7 +8,9 @@ const planFor = (category: string) => buildResolutionPlan({
 
 describe("condition-based incident plans", () => {
   it.each([
-    ["Delay", ["REROUTE", "REASSIGN_DRIVER", "UPDATE_ETA", "APPROVE_MESSAGE", "MONITOR_DELIVERY"]],
+    ["Delay", ["REVIEW_TRACKING", "REROUTE", "REASSIGN_DRIVER", "UPDATE_ETA", "NOTIFY_STAFF", "APPROVE_MESSAGE", "MONITOR_DELIVERY"]],
+    ["Vehicle breakdown", ["IDENTIFY_LOAD", "CHECK_CAPACITY", "REASSIGN_DRIVER", "REROUTE", "UPDATE_ETA"]],
+    ["Wrong address", ["VERIFY_ADDRESS", "REVIEW_RECOVERY", "REROUTE", "CONFIRM_DELIVERY_PLAN", "APPROVE_MESSAGE"]],
     ["Missing parcel", ["TRACE_PARCEL", "CHECK_LAST_SCAN", "START_INVESTIGATION", "RECOVERY_REVIEW"]],
     ["Damaged item", ["REVIEW_EVIDENCE", "REVIEW_CLAIM", "APPROVE_MESSAGE", "CLAIM_OUTCOME"]],
     ["Failed delivery", ["VERIFY_ADDRESS", "REVIEW_RECOVERY", "CONFIRM_DELIVERY_PLAN", "APPROVE_MESSAGE"]],
@@ -26,9 +28,10 @@ describe("condition-based incident plans", () => {
     const plan = planFor("Delay");
     const history = [
       { actionType: "REROUTE", details: "Demo route reviewed.", approvalState: "APPROVED" },
+      { actionType: "REVIEW_TRACKING", details: "Tracking checked.", approvalState: "APPROVED" },
       { actionType: "APPROVE_PLAN", details: `${plan.key}\nApproved by staff.`, approvalState: "APPROVED" },
     ];
-    expect(resolutionProgress(plan, history).next?.id).toBe("UPDATE_ETA");
+    expect(resolutionProgress(plan, history).next?.id).toBe("NOTIFY_STAFF");
     expect(resolutionProgress(plan, history).approved).toBe(true);
     expect(resolutionProgress(plan, [
       { actionType: "RECLASSIFY", details: "Delay", approvalState: "APPROVED" }, ...history,

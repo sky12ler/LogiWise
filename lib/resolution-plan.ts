@@ -4,6 +4,7 @@ type Step = {
   systems?: string[];
   mode?: "demo" | "draft";
   optional?: boolean;
+  after?: string;
 };
 
 const customerUpdate: Step = {
@@ -14,9 +15,11 @@ const paths = {
   delay: {
     title: "Delivery delay",
     steps: [
-      { id: "REROUTE", label: "Review route option", systems: ["TMS"], mode: "demo" },
-      { id: "REASSIGN_DRIVER", label: "Review driver reassignment", systems: ["Fleet"], mode: "demo", optional: true },
-      { id: "UPDATE_ETA", label: "Review revised ETA", systems: ["OMS", "CRM"], mode: "demo" },
+      { id: "REVIEW_TRACKING", label: "Review latest confirmed tracking event", systems: ["Tracking API"] },
+      { id: "REROUTE", label: "Review route option", systems: ["TMS"], mode: "demo", optional: true, after: "REVIEW_TRACKING" },
+      { id: "REASSIGN_DRIVER", label: "Review driver reassignment", systems: ["Fleet"], mode: "demo", optional: true, after: "REVIEW_TRACKING" },
+      { id: "UPDATE_ETA", label: "Review revised ETA", systems: ["OMS", "CRM"], mode: "demo", optional: true, after: "REVIEW_TRACKING" },
+      { id: "NOTIFY_STAFF", label: "Record staff notification", systems: ["OMS"] },
       customerUpdate,
       { id: "MONITOR_DELIVERY", label: "Record a verified delivery update", systems: ["Tracking API"] },
     ],
@@ -48,16 +51,37 @@ const paths = {
       customerUpdate,
     ],
   },
+  breakdown: {
+    title: "Driver unavailability or vehicle breakdown",
+    steps: [
+      { id: "IDENTIFY_LOAD", label: "Verify affected SwiftTrack shipments", systems: ["Fleet"] },
+      { id: "CHECK_CAPACITY", label: "Review available driver capacity and zone", systems: ["Fleet"] },
+      { id: "REASSIGN_DRIVER", label: "Dispatch an eligible demo driver", systems: ["Fleet"], mode: "demo" },
+      { id: "REROUTE", label: "Choose a compatible demo route", systems: ["TMS"], mode: "demo", optional: true, after: "REASSIGN_DRIVER" },
+      { id: "UPDATE_ETA", label: "Recalculate ETA from demo route", systems: ["OMS"], mode: "demo", optional: true, after: "REASSIGN_DRIVER" },
+    ],
+  },
+  address: {
+    title: "Wrong address or route problem",
+    steps: [
+      { id: "VERIFY_ADDRESS", label: "Verify corrected address or proof of delivery", systems: ["OMS", "Tracking API"] },
+      { id: "REVIEW_RECOVERY", label: "Review compatible route alternatives", systems: ["TMS"] },
+      { id: "REROUTE", label: "Approve demo dispatch route", systems: ["TMS"], mode: "demo", optional: true, after: "REVIEW_RECOVERY" },
+      { id: "CONFIRM_DELIVERY_PLAN", label: "Record the corrected dispatch plan", systems: ["OMS"] },
+      customerUpdate,
+    ],
+  },
 } satisfies Record<string, { title: string; steps: Step[] }>;
 
 const categoryPaths: Record<string, keyof typeof paths> = {
   delay: "delay", "delivery delay": "delay",
   "missing parcel": "missing", "lost parcel": "missing",
   "damaged item": "damaged", "damaged parcel": "damaged", damage: "damaged",
-  "failed delivery": "failed", "wrong delivery": "failed", "address query": "failed",
+  "failed delivery": "failed", "failed delivery attempt": "failed", "wrong delivery": "failed", "address query": "address", "wrong address": "address", "route problem": "address",
+  "driver unavailable": "breakdown", "vehicle breakdown": "breakdown", "driver breakdown": "breakdown",
 };
 
-export const incidentCategories = ["Delay", "Missing parcel", "Damaged item", "Failed delivery", "Wrong delivery", "Address query", "Other"] as const;
+export const incidentCategories = ["Delay", "Vehicle breakdown", "Driver unavailable", "Missing parcel", "Damaged item", "Failed delivery", "Wrong delivery", "Wrong address", "Route problem", "Address query", "Other"] as const;
 export const resolutionStepIds = new Set<string>(Object.values(paths).flatMap(({ steps }) => (steps as Step[]).map(({ id }) => id)));
 
 type CaseInput = {
@@ -83,7 +107,7 @@ export function buildResolutionPlan(incident: CaseInput) {
     ...(incident.requiresReview ? [incident.reviewReason || "An operator must verify this case."] : []),
   ])];
   return {
-    key: path ? `v1:${path.title}` : "",
+    key: path ? `v2:${path.title}` : "",
     title: path?.title || "Manual assessment",
     checks,
     steps: (path?.steps || []) as Step[],
@@ -98,7 +122,11 @@ export function resolutionProgress(
   const approvalIndex = actions.findIndex(({ actionType }) => actionType === "APPROVE_PLAN" || actionType === "RECLASSIFY");
   const approval = actions[approvalIndex];
   const approved = Boolean(plan.key && !plan.checks.length && approval?.approvalState === "APPROVED" && approval.details.startsWith(`${plan.key}\n`));
-  const completed = new Set(approved ? actions.slice(0, approvalIndex).map(({ actionType }) => actionType) : []);
+  const current = approved ? actions.slice(0, approvalIndex) : [];
+  const completed = new Set(current.map(({ actionType }) => actionType));
+  if (current.find(({ actionType }) => ["DRAFT_MESSAGE", "APPROVE_MESSAGE"].includes(actionType))?.actionType === "DRAFT_MESSAGE") {
+    completed.delete("APPROVE_MESSAGE");
+  }
   const next = plan.steps.find(({ id, optional }) => !optional && !completed.has(id));
   return { approved, completed, next };
 }

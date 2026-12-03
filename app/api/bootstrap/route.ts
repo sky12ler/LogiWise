@@ -1,22 +1,32 @@
 import { NextResponse } from "next/server";
 import { db, ensureSeeded } from "@/lib/db";
+import { listOrders } from "@/lib/sme-orders";
 
-export async function GET() {
+export async function GET(request: Request) {
   await ensureSeeded();
+  const logisticsOnly = new URL(request.url).searchParams.get("role") === "logistics";
+  const orders = logisticsOnly ? [] : await listOrders();
   const [organisations, shipments, incidents, bookings, audits, approvals] = await Promise.all([
     db.organisation.findMany(),
-    db.shipment.findMany({ include: { quotations: true, recommendation: true, bookings: true }, orderBy: { createdAt: "desc" } }),
-    db.incident.findMany({ include: { communications: true, actions: { orderBy: { createdAt: "desc" } }, assignments: true }, orderBy: [{ priority: "asc" }, { createdAt: "desc" }] }),
-    db.bookingRequest.findMany({ orderBy: { createdAt: "desc" } }),
-    db.auditEvent.findMany({ orderBy: { createdAt: "desc" }, take: 30 }),
-    db.approvalRecord.findMany({ orderBy: { createdAt: "desc" }, take: 30 }),
+    logisticsOnly ? [] : db.shipment.findMany({ include: { quotations: true, recommendation: true, bookings: true }, orderBy: { createdAt: "desc" } }),
+    db.incident.findMany({ include: { communications: true, evidences: true, actions: { orderBy: [{ createdAt: "desc" }, { id: "desc" }] }, assignments: true }, orderBy: [{ priority: "asc" }, { createdAt: "desc" }] }),
+    logisticsOnly ? [] : db.bookingRequest.findMany({ orderBy: { createdAt: "desc" } }),
+    db.auditEvent.findMany({ where: logisticsOnly ? { demoRole: "LOGISTICS" } : undefined, orderBy: { createdAt: "desc" }, take: 30 }),
+    db.approvalRecord.findMany({ where: logisticsOnly ? { entityType: "INCIDENT" } : undefined, orderBy: { createdAt: "desc" }, take: 30 }),
   ]);
   return NextResponse.json({
     organisations, shipments, incidents, bookings, audits, approvals,
+    orderSummary: {
+      total: orders.length,
+      ready: orders.filter((order) => order.readiness === "READY_FOR_DISPATCH_REVIEW").length,
+      attention: orders.filter((order) => order.readiness === "ATTENTION_REQUIRED").length,
+      review: orders.filter((order) => order.readiness === "REQUIRES_REVIEW").length,
+      bookings: orders.filter((order) => order.bookingReference && ["BOOKED", "HANDED_OVER", "DISPATCHED"].includes(order.bookingState)).length,
+    },
     integrations: {
       courierApi: "Demo data", incidentApi: "Demo data", ai: "Deterministic guidance",
-      oms: "Not connected", trackingApi: "Not connected", tms: "Not connected",
-      fleet: "Not connected", crm: "Not connected", gmail: "Not connected", whatsapp: "Not connected",
+      orderApi: "Demo data", oms: "Not connected", trackingApi: "Not connected", tms: "Not connected",
+      fleet: "Demo data", crm: "Not connected", gmail: "Not connected", whatsapp: "Not connected",
     },
   });
 }

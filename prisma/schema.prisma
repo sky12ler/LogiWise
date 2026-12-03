@@ -1,5 +1,6 @@
 generator client {
   provider = "prisma-client-js"
+  output   = "../node_modules/@logiwise/prisma"
 }
 
 datasource db {
@@ -13,7 +14,152 @@ model Organisation {
   type      String
   shipments Shipment[]
   incidents Incident[]
+  orders    SmeOrder[]
+  fleet     DemoVehicle[]
+  drivers   DemoDriver[]
+  routes    DemoRoute[]
+  logisticsShipments LogisticsShipment[]
   createdAt DateTime   @default(now())
+}
+
+model DemoVehicle {
+  id String @id
+  organisationId String
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+  registration String
+  capacityKg Float
+  available Boolean
+  drivers DemoDriver[]
+  shipments LogisticsShipment[]
+}
+
+model DemoDriver {
+  id String @id
+  organisationId String
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+  name String
+  zone String
+  available Boolean
+  vehicleId String
+  vehicle DemoVehicle @relation(fields: [vehicleId], references: [id])
+  shipments LogisticsShipment[]
+}
+
+model DemoRoute {
+  id String @id
+  organisationId String
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+  name String
+  zone String
+  etaHours Int
+  available Boolean
+  shipments LogisticsShipment[]
+}
+
+model LogisticsShipment {
+  id String @id
+  organisationId String
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+  trackingId String
+  vehicleId String
+  vehicle DemoVehicle @relation(fields: [vehicleId], references: [id])
+  driverId String?
+  driver DemoDriver? @relation(fields: [driverId], references: [id])
+  routeId String
+  route DemoRoute @relation(fields: [routeId], references: [id])
+  weightKg Float
+  estimatedArrival DateTime?
+  active Boolean @default(true)
+  @@unique([organisationId, trackingId])
+}
+
+model SmeOrder {
+  id                String  @id @default(cuid())
+  organisationId    String
+  organisation      Organisation @relation(fields: [organisationId], references: [id])
+  orderNumber       String
+  recipient         String?
+  destination       String?
+  postcode          String?
+  weightKg          Float?
+  lengthCm          Float?
+  widthCm           Float?
+  heightCm          Float?
+  parcelCategory    String?
+  requiredBy        DateTime?
+  budget            Float?
+  courier           String?
+  serviceCode       String?
+  quote             Json?
+  bookingState      String  @default("NOT_BOOKED")
+  bookingReference  String?
+  source            String
+  sourceReference   String
+  retrievedAt       DateTime @default(now())
+  readiness         String  @default("REQUIRES_REVIEW")
+  held              Boolean @default(false)
+  manuallyEscalated Boolean @default(false)
+  readinessApprovedAt DateTime?
+  business          Json?
+  businessAssessment Json?
+  financialReview   Boolean @default(false)
+  customerDraft     String?
+  decisions         SmeDecision[]
+  exceptions        ShippingException[]
+  actions           SmeAction[]
+  requests          SmeBooking[]
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@unique([organisationId, orderNumber])
+}
+
+model SmeDecision {
+  id        String @id @default(cuid())
+  orderId   String
+  order     SmeOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  kind      String
+  state     String @default("SUGGESTED")
+  evidence  Json
+  evidenceKey String
+  actor     String
+  outcome   String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([orderId, createdAt])
+}
+
+model ShippingException {
+  id       String @id @default(cuid())
+  orderId  String
+  order    SmeOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  code     String
+  severity String
+  evidence String
+  recommendation String
+}
+
+model SmeAction {
+  id        String @id @default(cuid())
+  orderId   String
+  order     SmeOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  action    String
+  detail    String
+  actor     String
+  approved  Boolean
+  outcome   String
+  createdAt DateTime @default(now())
+}
+
+model SmeBooking {
+  id        String @id @default(cuid())
+  orderId   String @unique
+  order     SmeOrder @relation(fields: [orderId], references: [id])
+  reference String @unique
+  serviceCode String
+  status    String @default("DEMO_REQUESTED")
+  createdAt DateTime @default(now())
 }
 
 model Shipment {
@@ -90,6 +236,8 @@ model Incident {
   organisationId  String
   organisation    Organisation                 @relation(fields: [organisationId], references: [id])
   trackingId      String
+  affectedVehicleId String?
+  recoveryShipmentIds Json?
   category        String
   description     String
   shipmentStatus  String

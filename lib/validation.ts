@@ -14,10 +14,13 @@ export const shipmentSchema = z.object({
 });
 
 export const incidentSchema = z.object({
+  incidentNumber: z.string().trim().max(80).optional(),
+  evidenceNote: z.string().trim().max(2000).optional(),
+  affectedVehicleId: z.string().trim().max(40).optional(),
   trackingId: z.string().trim().min(3),
   category: z.string().trim().min(2),
   description: z.string().trim().min(8),
   shipmentStatus: z.string().trim().min(2),
   customerImpact: z.string().trim().optional(),
-  slaHours: z.coerce.number().int().positive().optional(),
+  slaHours: z.preprocess((value) => value === "" || value == null ? undefined : value, z.coerce.number().int().nonnegative().optional()),
 });

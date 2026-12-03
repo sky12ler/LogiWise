@@ -1,4 +1,4 @@
-import { PrismaClient } from "@prisma/client";
+import { PrismaClient } from "@logiwise/prisma";
 import { demoIncidentInputs, demoQuotes } from "./mock-data";
 import { analyseQuotes, prioritiseIncident } from "./rules";
 

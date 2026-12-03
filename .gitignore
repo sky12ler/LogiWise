@@ -8,6 +8,7 @@ coverage
 *.log
 *.tsbuildinfo
 /next-env.d.ts
+/generated/
 /.aws/
 /.codex/
 /.agents/

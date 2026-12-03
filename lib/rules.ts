@@ -53,7 +53,7 @@ export function prioritiseIncident(input: IncidentInput) {
   const category = input.category.toLowerCase();
   const impact = (input.customerImpact || "").toLowerCase();
   const text = `${category} ${input.description.toLowerCase()} ${impact}`;
-  const severe = /(lost|missing|injury|theft|wrong delivery|temperature|medical)/.test(text);
+  const severe = /(lost|missing|injury|theft|wrong delivery|temperature|medical|breakdown|driver unavailable)/.test(text);
   const damaged = /(damage|broken|leak)/.test(text);
   const delayed = /(delay|late|stuck)/.test(text);
   const highImpact = /(urgent|critical|business stopped|customer waiting|high|replacement)/.test(impact);
