@@ -70,7 +70,7 @@ export function detailedRecovery(incident: DetailedIncident, fleet: FleetEvidenc
     impact: { priority: analysis.priority, reason: analysis.priorityReason, affectedCustomers: analysis.evidence.customerImpact, sla: analysis.sla, financial: null,
       deadline: deadline?.toISOString() ?? null, minutesRemaining },
     rootCause: { documentedSourceReason: reportedCause, status: reportedCause ? "Reported by the synthetic source" : "Requires investigation", evidenceToCheck: resources.evidence },
-    candidates: { drivers: fleet.drivers, routes: fleet.candidates, currentRoutes: fleet.originalRoutes, partial: fleet.partial, providerOptions: options,
+    candidates: { loadKg: shipments.length ? fleet.requiredKg : null, drivers: fleet.drivers, routes: fleet.candidates, currentRoutes: fleet.originalRoutes, partial: fleet.partial, providerOptions: options,
       shipmentImpact: recommendedRoute?.spec ? shipments.map((shipment) => {
         const minutes = recommendedRoute.spec.minutes;
         return { trackingId: shipment.trackingId, currentRoute: shipment.routeId, proposedRoute: recommendedRoute.id,

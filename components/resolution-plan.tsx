@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, ClipboardCheck } from "lucide-react";
 import { buildResolutionPlan, incidentCategories, manualReviewSteps, resolutionProgress, type RecoveryCapability } from "@/lib/resolution-plan";
+import { ContextHelp } from "./context-help";
 import { Badge, Button } from "./ui";
 import type { IncidentAnalysis } from "@/lib/incident-analysis";
 import type { DetailedRecovery } from "@/lib/detailed-recovery";
@@ -40,7 +41,7 @@ export function FleetSummary({ fleet }: { fleet: FleetView }) {
 export function ResolutionPlan({ incident, busy, onAction, detailed }: {
   incident: PlanIncident;
   busy: boolean;
-  onAction: (action: string, value: string, requireApproval?: boolean) => Promise<void>;
+  onAction: (action: string, value: string, requireApproval?: boolean) => Promise<unknown>;
   detailed?: DetailedRecovery;
 }) {
   const plan = incident.analysis?.plan ?? buildResolutionPlan(incident);
@@ -48,48 +49,48 @@ export function ResolutionPlan({ incident, busy, onAction, detailed }: {
   const [reviewNote, setReviewNote] = useState("");
   const [stepNotes, setStepNotes] = useState<Record<string, string>>({});
   const [category, setCategory] = useState("");
-  const [fleetQuery, setFleetQuery] = useState<{ fleet?: FleetView; error?: string }>({});
+  const [fleetAttempt, setFleetAttempt] = useState(0);
+  const [fleetQuery, setFleetQuery] = useState<{ revision: string; fleet?: FleetView; error?: string }>();
   const draft = incident.communications[0];
   const closed = incident.status === "RESOLVED";
   const systems = [...new Set(plan.steps.flatMap((step) => step.systems || []))];
   const hasFleetSteps = plan.steps.some((step) => step.capability);
-  const revision = incident.actions.length;
+  const revision = `${incident.id}:${incident.actions.length}:${fleetAttempt}`;
   useEffect(() => {
     if (!hasFleetSteps) return;
     const controller = new AbortController();
     fetch(`/api/fleet?case=${encodeURIComponent(incident.id)}`, { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error("Fleet information is unavailable.");
-        setFleetQuery({ fleet: await response.json() });
+        const fleet: FleetView = await response.json();
+        if (!controller.signal.aborted) setFleetQuery({ revision, fleet });
       })
-      .catch(() => { if (!controller.signal.aborted) setFleetQuery({ error: "Fleet information is unavailable. Reload the case before trying again." }); });
+      .catch(() => { if (!controller.signal.aborted) setFleetQuery({ revision, error: "Fleet information is unavailable. Try again to check current capability." }); });
     return () => controller.abort();
   }, [hasFleetSteps, incident.id, revision]);
-  const fleet = fleetQuery.fleet;
+  const currentFleet = fleetQuery?.revision === revision ? fleetQuery : undefined;
+  const fleet = currentFleet?.fleet;
   const unavailable = next?.capability && fleet && !fleet.capabilities.includes(next.capability);
 
   return (
     <section aria-label="Condition-based resolution plan" className="space-y-4 rounded-2xl border border-slate-200 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4 className="flex items-center gap-2 font-black"><ClipboardCheck className="h-4 w-4 text-brand-600" /> Resolution plan</h4>
+        <div className="flex flex-wrap items-center gap-1"><h4 data-tour="logistics-actions" className="flex items-center gap-2 font-black"><ClipboardCheck aria-hidden="true" className="h-4 w-4 text-brand-600" /> Approval &amp; execution</h4><ContextHelp term="demo" /></div>
         <Badge tone={plan.checks.length ? "red" : approved ? "green" : "orange"}>
           {plan.checks.length ? "Requires review" : approved ? "Staff approved" : "Awaiting approval"}
         </Badge>
       </div>
       <div className="rounded-xl bg-slate-50 p-3 text-sm">
-        <p className="text-xs font-bold uppercase tracking-wide text-slate-600">Recommended path</p>
-        <p className="font-bold">{plan.title}</p>
-        <p className="mt-2 text-slate-700">SLA impact: {incident.slaRisk === "UNKNOWN" ? "SLA not supplied" : `${incident.slaRisk === "AT_RISK" ? "At risk" : "On track"} · ${incident.slaHours} hours reported`}</p>
+        <p className="font-semibold">{plan.title}</p>
+        {detailed?.recommended.replacement && !completed.has("REASSIGN_DRIVER") && <p>Driver target: {detailed.recommended.replacement.id} · {detailed.recommended.replacement.vehicleId}</p>}
+        {detailed?.recommended.route && !completed.has("REROUTE") && <p>Route target: {detailed.recommended.route.id} · {detailed.recommended.route.name}</p>}
+        <p className="mt-1">{next ? `Next execution step: ${next.label}` : closed ? "Closure recorded." : "Review the recorded outcomes and follow-up below."}</p>
       </div>
       {plan.checks.length > 0 && <ul className="list-disc space-y-1 rounded-xl bg-red-50 py-3 pl-8 pr-3 text-sm text-red-800">{plan.checks.map((check) => <li key={check}>{check}</li>)}</ul>}
       {systems.length > 0 && <details className="text-sm"><summary className="cursor-pointer font-semibold">Required integrations</summary><div className="my-2 flex flex-wrap gap-1">{systems.map((system) => <Badge key={system} tone="blue">{system}</Badge>)}</div>Demo adapters and operator-recorded evidence.</details>}
-      {hasFleetSteps && <details className="rounded-xl bg-blue-50 p-3 text-sm" open={unavailable ? true : undefined}><summary className="cursor-pointer font-bold">Verified demo source and available operations</summary>
-        {fleet ? <div className="mt-2 space-y-2">{fleet.source ? <p>{fleet.source.event} · {fleet.source.facility} · {fleet.source.reason} · {fleet.source.eventAt}</p> : <p>There is no matching synthetic tracking event.</p>}{fleet.shipments.length > 0 && <FleetSummary fleet={fleet} />}</div> : <p>{fleetQuery.error || "Loading demo evidence…"}</p>}
-      </details>}
-      {!approved && !plan.checks.length && <div className="rounded-xl border border-blue-100 p-3 text-sm">
-        <p className="font-bold">Plan to approve</p>
-        <ol className="my-2 list-decimal space-y-1 pl-5">{plan.steps.filter((step) => !step.optional).map((step) => <li key={step.id}>{step.label}</li>)}</ol>
-        {plan.steps.some((step) => step.optional) && <details><summary className="cursor-pointer font-semibold">Conditional options</summary><ul className="mt-2 list-disc pl-5">{plan.steps.filter((step) => step.optional).map((step) => <li key={step.id}>{step.label}{step.capability && !fleet?.capabilities.includes(step.capability) ? " · source or eligibility check required" : ""}</li>)}</ul></details>}
+      {hasFleetSteps && !fleet && <div role={currentFleet?.error ? "alert" : "status"} className="decision-warning">
+        <p>{currentFleet?.error || "Checking current fleet and provider capability…"}</p>
+        {currentFleet?.error && <Button className="mt-2" variant="secondary" onClick={() => setFleetAttempt((attempt) => attempt + 1)}>Retry fleet evidence</Button>}
       </div>}
       {unavailable && !closed && <div className="rounded-xl bg-orange-50 p-3 text-sm"><p className="font-semibold">No supported option for {next?.label.toLowerCase()}.</p><Button className="mt-2" variant="secondary" disabled={busy || incident.status === "ESCALATED"} onClick={() => onAction("ESCALATE", "No compatible option in the verified demo dataset. Dispatcher review requested.", true)}>Escalate to dispatcher</Button></div>}
       {(approved || plan.checks.length > 0) && <ol className="space-y-2">{plan.steps.map((step) => {
@@ -101,7 +102,11 @@ export function ResolutionPlan({ incident, busy, onAction, detailed }: {
         const fixedTarget = step.id === "PRIORITISE_HUB_QUEUE" ? detailed?.recommended.hubQueue?.destinationQueue
           : step.id === "RECORD_SLA_ESCALATION" ? detailed?.recommended.service?.policyId
             : step.id !== "REQUEST_CORRECTION" ? detailed?.candidates.providerOptions.find(({ capability }) => capability === step.capability)?.id : undefined;
-        const value = stepNotes[step.id] ?? (step.mode === "draft" ? draft?.message ?? "" : fixedTarget || "");
+        const recommendedTarget = step.id === "REASSIGN_DRIVER" ? fleet?.drivers.find(({ id, eligible }) => eligible && id === detailed?.recommended.replacement?.id)?.id
+          : step.id === "REROUTE" ? fleet?.routes.find(({ id }) => id === detailed?.recommended.route?.id)?.id : undefined;
+        const value = stepNotes[step.id] ?? (step.mode === "draft" ? draft?.message ?? "" : recommendedTarget || fixedTarget || "");
+        const applicableTarget = step.id === "REASSIGN_DRIVER" ? fleet?.drivers.some(({ id, eligible }) => eligible && id === value)
+          : step.id === "REROUTE" ? fleet?.routes.some(({ id }) => id === value) : true;
         const demoValue = step.id === "UPDATE_ETA" ? "RECALCULATE" : step.mode === "source" ? "REFRESH" : value;
         const recorded = done ? incident.actions.find(({ actionType }) => actionType === step.id) : undefined;
         const failed = !done && incident.actions.find(({ actionType }) => actionType === `${step.id}_FAILED`);
@@ -136,7 +141,7 @@ export function ResolutionPlan({ incident, busy, onAction, detailed }: {
                 {value && <a className="px-2 py-2 text-sm font-semibold underline" download={`${incident.incidentNumber}-draft.txt`} href={`data:text/plain;charset=utf-8,${encodeURIComponent(value)}`}>Export draft</a>}
               </div>}
             </>}
-            <Button className="mt-2" variant="secondary" disabled={busy || !demoValue.trim()} onClick={() => onAction(step.id, demoValue, true)}>
+            <Button className="mt-2" variant="secondary" disabled={busy || !demoValue.trim() || !applicableTarget} onClick={() => onAction(step.id, demoValue, true)}>
               {step.mode === "draft" ? "Approve draft" : step.mode === "demo" ? "Approve demo action" : "Record step"}
             </Button>
           </div>}
@@ -145,7 +150,7 @@ export function ResolutionPlan({ incident, busy, onAction, detailed }: {
       {!closed && !approved && !plan.checks.length && <div>
         <label className="label" htmlFor="plan-review-note">Approval note (optional)</label>
         <textarea id="plan-review-note" className="field" maxLength={4000} value={reviewNote} onChange={(event) => setReviewNote(event.target.value)} />
-        <Button className="mt-2" disabled={busy} onClick={() => onAction("APPROVE_PLAN", reviewNote.trim() || "Reviewed the case and approved the resolution path.", true)}>Approve plan</Button>
+        <Button className="mt-2" disabled={busy || !detailed || (hasFleetSteps && !fleet)} onClick={() => onAction("APPROVE_PLAN", reviewNote.trim() || "Reviewed the case and approved the resolution path.", true)}>Approve plan</Button>
       </div>}
       {!closed && <details className="text-sm">
         <summary className="cursor-pointer font-semibold">Correct incident category</summary>

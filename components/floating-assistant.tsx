@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { createPortal } from "react-dom";
 import { Bot, LoaderCircle, MessageCircle, Minus, Send, X } from "lucide-react";
 import type { AssistantProvider, AssistantRecord, AssistantTurn, AssistantWorkspace } from "@/lib/assistant-types";
 
@@ -27,10 +26,9 @@ function isProvider(value: unknown): value is AssistantProvider {
   return value === "deterministic-demo" || value === "amazon-bedrock";
 }
 
-export function FloatingAssistant({ role, record, host }: {
+export function FloatingAssistant({ role, record }: {
   role: AssistantWorkspace;
   record?: AssistantRecord;
-  host: HTMLDialogElement | null;
 }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
@@ -79,11 +77,11 @@ export function FloatingAssistant({ role, record, host }: {
       viewport?.removeEventListener("resize", update);
       viewport?.removeEventListener("scroll", update);
     };
-  }, [open, host]);
+  }, [open]);
 
   useEffect(() => {
     if (open && history.current) history.current.scrollTop = history.current.scrollHeight;
-  }, [open, host, turns, pending, failure]);
+  }, [open, turns, pending, failure]);
 
   const close = () => {
     setOpen(false);
@@ -195,5 +193,5 @@ export function FloatingAssistant({ role, record, host }: {
     </section>}
   </div>;
 
-  return host ? createPortal(widget, host) : widget;
+  return widget;
 }
