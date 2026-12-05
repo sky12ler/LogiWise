@@ -2,12 +2,14 @@ import type { AssistantWorkspace } from "./assistant-types";
 import { db } from "./db";
 import { moneyMYR } from "./order-business";
 import { quoteSchema } from "./shipping-readiness";
-import { orderAnalysis, orderInclude } from "./sme-orders";
+import { orderAnalysis, orderInclude, ordersWithAnalysis } from "./sme-orders";
+import { compareBusinessPriority } from "./business-priority";
 import { orderRecommendation } from "./shipping-output";
 import { incidentAnalysis, rankIncidents } from "./incident-analysis";
 import { findQuotationReview } from "./quotation-reviews";
 import { quotationSummary } from "./quotation-analysis";
 import { fleetContext } from "./demo-fleet";
+import { detailedRecovery } from "./detailed-recovery";
 
 export type AssistantContext = {
   workspace: AssistantWorkspace;
@@ -58,7 +60,15 @@ export async function resolveAssistantContext(
         demoAnswer: comparison ? `${comparison}\n\n${recommendation}`
           : /risk|why|eligib|missing|valid/.test(topic) ? `${recommendation} ${risks} ${review.analysis.missing.join(" ")}`.trim() : recommendation };
     }
-    if (!selected?.orderId && !selected?.id) return { ...input, demoAnswer: shippingGuidance(topic) };
+    if (!selected?.orderId && !selected?.id) {
+      if (!/priority|prioriti|attention queue|which order.*first/.test(topic)) return { ...input, demoAnswer: shippingGuidance(topic) };
+      const queue = (await ordersWithAnalysis()).filter(({ analysis }) => analysis.priority.attention)
+        .sort((a, b) => compareBusinessPriority(a.analysis.priority, b.analysis.priority) || a.orderNumber.localeCompare(b.orderNumber));
+      const ranking = queue.length ? queue.slice(0, 3).map(({ orderNumber, analysis }, index) =>
+        `${index + 1}. ${orderNumber} · ${analysis.priority.priority.replaceAll("_", " ")}. ${analysis.priority.reasons[0]} ${analysis.priority.next}.`).join("\n")
+        : "No seller orders currently need attention.";
+      return { ...input, demoAnswer: ranking, evidence: { queue: ranking } };
+    }
     if (!selected.orderId) {
       const comparison = await db.shipment.findFirst({
         where: { id: selected.id, organisation },
@@ -89,20 +99,28 @@ export async function resolveAssistantContext(
     const next = issues.length ? issues.slice(0, 2).map(({ evidence, recommendation }) => `${evidence} Next, ${recommendation.charAt(0).toLowerCase()}${recommendation.slice(1)}.`).join(" ")
       : order.financialReview ? "Review the changed quotation and request reapproval before booking." : "Review the recorded requirements before dispatch.";
     const promise = assessment.promise.evidence;
-    const booking = `Recorded booking state is ${label(order.bookingState)}.`;
+    const { lifecycle, benchmark } = analysis;
+    const booking = `Recorded booking state is ${label(order.bookingState)}.${lifecycle.bookingReference ? ` Reference ${lifecycle.bookingReference}.` : ""}${lifecycle.trackingId ? ` Tracking ${lifecycle.trackingId}.` : ""}`;
+    const tracking = `${lifecycle.status}.${lifecycle.events[0] ? ` Latest event: ${lifecycle.events[0].description} (${lifecycle.events[0].occurredAt}).` : ""}${lifecycle.expectedDelivery ? ` Mock ETA ${lifecycle.expectedDelivery}.` : ""}`;
+    const benchmarkSummary = benchmark ? `${benchmark.count} like-for-like synthetic samples range from ${moneyMYR(benchmark.lowest)} to ${moneyMYR(benchmark.highest)}, with a median of ${moneyMYR(benchmark.median)}. Quote difference from median: ${moneyMYR(benchmark.difference)}.` : "Insufficient Comparable Market Data.";
+    const lifecycleRisks = lifecycle.issues.slice(0, 3).map(({ title, evidence, impact }) => `${title}: ${evidence} ${impact}`).join(" ");
     const alternativeContribution = analysis.best?.business.financial.contribution;
     const contribution = analysis.best && alternativeContribution != null && assessment.financial.contribution !== null
       ? ` ${analysis.best.quote.service} would leave ${moneyMYR(alternativeContribution)}, a change of ${moneyMYR(alternativeContribution - assessment.financial.contribution)}.` : "";
     const recommendation = [decision.summary, decision.alternative, decision.next].filter(Boolean).join(" ");
     const risks = analysis.problems.slice(0, 3).map(({ title, evidence, correction }) => `${title}: ${evidence} ${correction}.`).join(" ");
-    const guidance = /book|handover/.test(topic) ? `${booking} ${next}`
+    const sourceConflicts = analysis.sourceVerification.findings.map(({ source, timestamp, evidence, recommendation }) => `${source}${timestamp ? ` (${timestamp})` : ""}: ${evidence} ${recommendation}`).join(" ");
+    const guidance = /source|inconsisten|conflict|invalid/.test(topic) && sourceConflicts ? sourceConflicts
+      : /benchmark|market rate/.test(topic) ? benchmarkSummary
+      : /tracking|where is|shipment status|pickup|courier request/.test(topic) ? `${tracking} ${lifecycleRisks}`.trim()
+      : /book|handover/.test(topic) ? `${booking} ${next}`
       : /profit|margin|cost|contribution|price/.test(topic) ? `${cost} ${courier}${contribution}`
       : /promise|deadline|eta|commitment|late/.test(topic) ? `${promise} ${next}`
-      : /risks?|not ready|problems?/.test(topic) ? risks || "The documented evidence shows no shipping or contribution issue."
+      : /risks?|not ready|problems?|priority/.test(topic) ? [analysis.priority.reasons[0], risks || lifecycleRisks].filter(Boolean).join(" ") || "The documented evidence shows no shipping or contribution issue."
       : /courier|compar|quote|recommend|sav(e|ings)|best value/.test(topic) ? recommendation
       : `${promise} ${cost} ${next}`;
     return {
-      ...input, reference: order.orderNumber, evidence: { promise, cost: cost + contribution, courier, next, booking, recommendation, risks },
+      ...input, reference: order.orderNumber, evidence: { promise, cost: cost + contribution, courier, next, booking, recommendation, risks, tracking, lifecycleRisks, benchmark: benchmarkSummary, sourceConflicts },
       demoAnswer: `${order.orderNumber}. ${guidance}`,
     };
   }
@@ -133,16 +151,20 @@ export async function resolveAssistantContext(
   const next = analysis.resolved ? "This case is recorded as resolved." : `Next: ${analysis.next}. ${analysis.review.join(" ")}`.trim();
   const draft = incident.communications[0];
   const response = draft ? `Saved ${label(draft.approvalState)} customer message · ${label(draft.deliveryState)}. ${draft.message}` : "There is no saved customer response.";
-  const driverTopic = /driver|reassign/.test(topic);
-  const fleet = driverTopic && !plan.checks.length && !analysis.resolved && plan.steps.some(({ capability }) => capability === "driver") ? await fleetContext(db, incident) : null;
-  const driver = fleet ? fleet.drivers.filter(({ eligible }) => eligible).map(({ name }) => name).join(", ") : "";
-  const availability = fleet ? driver ? `Available verified demo drivers for the ${fleet.requiredKg} kg load: ${driver}. Review the plan prerequisites before approving reassignment.` : "No verified replacement driver can take the affected load. Escalate for dispatcher review." : "Driver reassignment needs a matching recovery path and verified fleet evidence.";
+  const operationalTopic = /driver|reassign|rerout|route|hub|investigat|claim|plan|next action|slot|redeliver|availability|capacity/.test(topic);
+  const detailed = operationalTopic ? detailedRecovery(incident, await fleetContext(db, incident)) : null;
+  const resourceSummary = detailed ? [
+    detailed.recommended.summary,
+    detailed.recommended.route?.spec ? `${detailed.recommended.route.id} · ${detailed.recommended.route.spec.distanceKm} km · ${detailed.recommended.route.spec.minutes} min · ${detailed.recommended.route.spec.stops.join(" → ")}.` : "",
+    detailed.candidates.partial.length ? `Partial option: ${detailed.candidates.partial[0].driverId} can cover ${detailed.candidates.partial[0].covered.join(", ")}. Escalate ${detailed.candidates.partial[0].uncovered.join(", ")}.` : "",
+    `Next review: ${detailed.monitoring.trigger}.`,
+  ].filter(Boolean).join(" ") : "";
   const guidance = /reply|draft|respond|customer message/.test(topic) ? response
     : /happened|history|outcome/.test(topic) ? `${incident.actions[0]?.actionType ? `Latest recorded action: ${label(incident.actions[0].actionType)}. ` : ""}${next}`
     : analysis.resolved || plan.checks.length ? `${priority} ${next}`
-    : driverTopic ? `${next} ${availability}`
+    : detailed ? `${resourceSummary} ${next}`
     : /priority|sla|urgent/.test(topic) ? `${priority} ${sla} ${next}`
-    : /driver|rerout|route|eta/.test(topic) ? `${next} ${logisticsGuidance(topic)}`
+    : /eta/.test(topic) ? `${next} ${logisticsGuidance(topic)}`
     : `${category} ${priority} ${next}`;
-  return { ...input, reference: incident.incidentNumber, evidence: { category, priority, sla, next, ...(fleet ? { availability } : {}), ...(/reply|draft|respond|customer message/.test(topic) ? { response } : {}) }, demoAnswer: `${incident.incidentNumber}. ${guidance}` };
+  return { ...input, reference: incident.incidentNumber, evidence: { category, priority, sla, next, ...(detailed ? { resources: resourceSummary } : {}), ...(/reply|draft|respond|customer message/.test(topic) ? { response } : {}) }, demoAnswer: `${incident.incidentNumber}. ${guidance}` };
 }

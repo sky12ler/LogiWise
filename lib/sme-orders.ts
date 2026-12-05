@@ -3,14 +3,22 @@ import { Prisma } from "@logiwise/prisma";
 import { z } from "zod";
 import { db, ensureSeeded } from "./db";
 import { canChangeService, demoQuotations, isHandedOver, orderActions, orderInput, quoteSchema, verifyOrder, type ShippingQuote } from "./shipping-readiness";
-import { assessBusiness, businessInput, canRevisePromise, malaysiaDate, moneyMYR, promiseDeadline, promiseNeedsReview, readBusiness, type BusinessOrder } from "./order-business";
+import { assessBusiness, businessInput, canRevisePromise, malaysiaDate, moneyMYR, promiseDeadline, promiseNeedsReview, readBusiness } from "./order-business";
 import { decisionEvidence, evidenceKey } from "./decision-evidence";
 import { courierRank, type AnalysisMeta, type CourierSuitability, type ShippingProblem } from "./analysis-output";
+import { courierRequestActions, shipmentLifecycle } from "./shipment-lifecycle";
+import { mockCarrier } from "./carrier-adapter";
+import { rateBenchmark } from "./rate-benchmark";
+import { orderSourceInput, readOrderSources, sourceIdentity, verifyOrderSources } from "./order-source-verification";
+import { businessPriority } from "./business-priority";
+import { communicationDetails } from "./customer-communication";
 
 const actor = "HappyMart Store demo seller";
 export const orderInclude = {
   exceptions: true, actions: { orderBy: { createdAt: "desc" }, take: 40 }, requests: true,
   decisions: { orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 20 },
+  trackingEvents: { orderBy: [{ occurredAt: "desc" }, { eventKey: "desc" }], take: 100 },
+  courierRequests: { orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 40 },
 } as const satisfies Prisma.SmeOrderInclude;
 
 const dayIn = (days: number) => malaysiaDate(new Date(Date.now() + days * 86_400_000));
@@ -55,6 +63,17 @@ function demoRiskOrders() {
   ];
 }
 
+function demoSourceOrders() {
+  const now = new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000).toISOString();
+  const base = { ...demoBusinessOrders()[0], promisedBy: dayIn(7), sourceUpdatedAt: now, omsUpdatedAt: now, commitmentType: "SELLER", refundTreatment: "NONE" };
+  return [
+    { ...base, orderNumber: "HM-SRC-WEIGHT", sourcePlatform: "Synthetic Marketplace", externalOrderId: "MK-5501", omsReference: "OMS-9921", omsWeightKg: 2, quoteWeightKg: 1, quotedAt: now },
+    { ...base, orderNumber: "HM-SRC-URGENT", sourcePlatform: "Synthetic Storefront", externalOrderId: "SF-5512", promisedBy: dayIn(1), minimumContribution: 30 },
+    { ...base, orderNumber: "HM-SRC-LOSS", sourcePlatform: "Synthetic Storefront", externalOrderId: "SF-5513", sellingPrice: 65, productCost: 69 },
+    { ...base, orderNumber: "HM-SRC-LOW", sourcePlatform: "Synthetic Marketplace", externalOrderId: "MK-5504", productCost: null, minimumContribution: null },
+  ];
+}
+
 export async function smeOrganisation() {
   await ensureSeeded();
   return db.organisation.findFirstOrThrow({ where: { type: "SME", name: "HappyMart Store" } });
@@ -69,7 +88,8 @@ export async function listOrders() {
     const now = new Date();
     const check = verifyShipping(order, now, budgetException);
     const businessAssessment = summarizeBusiness(order, now);
-    const problemWithEvidence = check.issues.some(({ code }) => ["SOURCE_RELIABILITY", "CHARGE_DISCREPANCY", "DEADLINE_CONFLICT", "SERVICE_ELIGIBILITY"].includes(code));
+    const problemWithEvidence = check.issues.some(({ code }) => ["SOURCE_RELIABILITY", "CHARGE_DISCREPANCY", "DEADLINE_CONFLICT", "SERVICE_ELIGIBILITY"].includes(code))
+      || verifyOrderSources(order, now).findings.length > 0;
     const lostEvidence = problemWithEvidence && Boolean(await db.smeDecision.findFirst({
       where: { orderId: order.id, state: "CONFIRMED", kind: { in: ["KEEP_SERVICE", "SELECT_SERVICE"] } },
       select: { id: true },
@@ -96,8 +116,14 @@ export async function listOrders() {
 }
 
 const operationalDecision = (kind: string) => kind === "KEEP_SERVICE" || kind === "SELECT_SERVICE";
-const verifyShipping = (order: BusinessOrder, now: Date, budgetException = false) =>
-  verifyOrder({ ...order, requiredBy: readBusiness(order.business)?.commitmentType === "REQUEST" ? order.requiredBy : promiseDeadline(order) }, now, budgetException);
+const verifyShipping = (order: Parameters<typeof verifyOrderSources>[0], now: Date, budgetException = false) => {
+  const checks = verifyOrder({ ...order, requiredBy: readBusiness(order.business)?.commitmentType === "REQUEST" ? order.requiredBy : promiseDeadline(order) }, now, budgetException);
+  const source = verifyOrderSources(order, now);
+  return source.findings.length ? {
+    readiness: "REQUIRES_REVIEW" as const,
+    issues: [...checks.issues, ...source.findings.map(({ code, severity, evidence, recommendation }) => ({ code, severity, evidence, recommendation }))],
+  } : checks;
+};
 
 function sameIssues(left: { code: string; evidence: string }[], right: { code: string; evidence: string }[]) {
   return left.length === right.length && left.every((issue) => right.some((entry) => entry.code === issue.code && entry.evidence === issue.evidence));
@@ -109,16 +135,29 @@ function hasBudgetException(actions: { action: string; detail: string }[], quote
   return parsed.success && decision?.action === "APPROVE_BUDGET_EXCEPTION" && decision.detail.startsWith(`${parsed.data.reference}: `);
 }
 
-function assessService(order: BusinessOrder, quote: ShippingQuote, now: Date) {
+type SourceAwareOrder = Parameters<typeof verifyOrderSources>[0];
+function quoteEvidence(order: SourceAwareOrder, quote: ShippingQuote) {
+  const source = readOrderSources(order.sourceEvidence);
+  if (!Object.keys(source).length || order.weightKg === null || source.omsWeightKg != null && source.omsWeightKg !== order.weightKg) return undefined;
+  return { ...source, quoteWeightKg: order.weightKg, quotedTotalSen: Math.round(quote.total * 100), quotedAt: quote.retrievedAt };
+}
+
+function assessService(order: SourceAwareOrder, quote: ShippingQuote, now: Date) {
   const candidate = {
     ...order, quote, serviceCode: quote.code, courier: quote.courier,
     bookingState: "COURIER_SELECTED", bookingReference: null, manuallyEscalated: false,
+    sourceEvidence: quoteEvidence(order, quote) ?? order.sourceEvidence,
   };
   return { ...verifyShipping(candidate, now), business: assessBusiness(candidate, now, quote) };
 }
 
-function summarizeBusiness(order: BusinessOrder & { source?: string }, now: Date) {
-  const baseline = assessBusiness(order, now);
+function verifiedBusiness(order: SourceAwareOrder, now: Date) {
+  const invalid = verifyOrderSources(order, now).findings.some(({ code }) => ["QUOTED_WEIGHT_CONFLICT", "SOURCE_QUOTE_TOTAL_CONFLICT"].includes(code));
+  return assessBusiness(invalid ? { ...order, quote: null } : order, now);
+}
+
+function summarizeBusiness(order: SourceAwareOrder, now: Date) {
+  const baseline = verifiedBusiness(order, now);
   const baselineContribution = baseline.financial.contribution;
   const fasterReducesContribution = canChangeService(order.bookingState) && baselineContribution !== null
     && ["CONFLICT", "AT_RISK"].includes(baseline.promise.status)
@@ -134,6 +173,7 @@ type SavedOrder = Prisma.SmeOrderGetPayload<{ include: typeof orderInclude }>;
 
 export function orderAnalysis(order: SavedOrder, now = new Date(), requested = false) {
   const check = verifyShipping(order, now, hasBudgetException(order.actions, order.quote));
+  const sourceVerification = verifyOrderSources(order, now);
   const business = summarizeBusiness(order, now);
   const context = !order.courier || check.issues.some(({ code }) => ["DEADLINE_CONFLICT", "SERVICE_ELIGIBILITY", "BUDGET_CONFLICT"].includes(code))
     || ["CONFLICT", "AT_RISK"].includes(business.promise.status) || business.financial.belowThreshold;
@@ -154,7 +194,11 @@ export function orderAnalysis(order: SavedOrder, now = new Date(), requested = f
       ],
     };
   })) : [];
-  const [best, alternative] = options.filter(({ suitability }) => suitability === "VERIFIED");
+  const eligible = options.filter(({ suitability }) => suitability === "VERIFIED");
+  const preference = order.servicePreference?.trim().toLowerCase();
+  const preferred = preference ? eligible.find(({ quote }) => quote.service.toLowerCase() === preference) : undefined;
+  const best = preferred ?? eligible[0];
+  const alternative = eligible.find(({ code }) => code !== best?.code);
   const economics = business.financial;
   const change = economics.contribution !== null && best?.business.financial.contribution != null
     ? best.business.financial.contribution - economics.contribution : null;
@@ -187,18 +231,44 @@ export function orderAnalysis(order: SavedOrder, now = new Date(), requested = f
     customerImpact: "Delivery validation can continue using the available shipping facts.",
     financialImpact: "The recorded costs are insufficient to verify contribution.", correction: "Correct or confirm the missing order economics.",
   });
-  const unresolvedQuote = check.issues.some(({ code }) => ["SOURCE_RELIABILITY", "CHARGE_DISCREPANCY"].includes(code));
+  const unresolvedQuote = check.issues.some(({ code }) => ["SOURCE_RELIABILITY", "CHARGE_DISCREPANCY", "QUOTED_WEIGHT_CONFLICT", "SOURCE_QUOTE_TOTAL_CONFLICT"].includes(code));
+  const selectedQuote = quoteSchema.safeParse(order.quote);
+  const benchmark = rateBenchmark(order, selectedQuote.success ? selectedQuote.data : best?.quote ?? null,
+    selectedQuote.success ? !check.issues.length : Boolean(best), now);
+  const lifecycle = shipmentLifecycle(order, business.promise, now);
+  const costIncrease = best && economics.shipping !== null ? best.cost - economics.shipping : null;
+  const priority = businessPriority({ order, business, terms: readBusiness(order.business), shippingIssues: check.issues, lifecycle, problems,
+    pendingDecisionAt: order.decisions.find(({ state }) => state === "PENDING_APPROVAL")?.createdAt, proposedCostIncrease: costIncrease, now });
   const corrective = order.financialReview ? "Review the updated quotation and approve a fresh decision before requesting a booking."
     : check.issues[0]?.recommendation || (promiseNeedsReview(business.promise) ? "Verify the delivery commitment and quotation."
       : business.financial.belowThreshold ? "Review the cost impact and approve an acceptable trade-off."
         : "Keep the current courier after reviewing the documented costs and delivery estimate.");
+  const trackingIssue = lifecycle.issues.at(0);
+  const shippingProblem = problems.at(0);
+  const topIssue = trackingIssue ?? shippingProblem;
+  const resolution = {
+    problem: topIssue?.title || "The order is ready for the next documented decision",
+    evidence: topIssue?.evidence || "No active shipping conflict in the verified evidence.",
+    source: sourceVerification.findings[0]?.source || sourceVerification.provenance[0]?.source || order.source,
+    observedAt: sourceVerification.findings[0]?.timestamp || lifecycle.lastUpdated || order.retrievedAt.toISOString(),
+    customerImpact: trackingIssue?.impact ?? shippingProblem?.customerImpact ?? business.promise.evidence,
+    financialImpact: shippingProblem?.financialImpact ?? null,
+    viableOptions: options.filter(({ suitability }) => suitability === "VERIFIED").map(({ quote }) => `${quote.courier} · ${quote.service}`),
+    next: priority.next, approval: "Confirm any operational change before submission.",
+    executor: lifecycle.issues.length ? "Courier request workflow · mock provider when available" : "LogiWise seller approval and booking workflow",
+    outcome: order.actions[0]?.detail ?? "Awaiting seller decision.",
+    followUp: lifecycle.requests.some(({ state }) => state === "EXECUTION_PENDING") ? "Check the saved courier request before sending another." : "Refresh source evidence when the order, quotation or tracking changes.",
+  };
   return {
     id: `${order.id}:${order.updatedAt.toISOString()}`, type: "ORDER", provider: "deterministic", source: order.source,
     sourceTimestamp: order.retrievedAt.toISOString(), analysedAt: now.toISOString(), orderId: order.id,
+    currentServiceCode: order.serviceCode,
     verification: check.issues.some(({ code }) => code === "ORDER_COMPLETENESS") ? "NEEDS_CLARIFICATION"
       : check.issues.some(({ code }) => code !== "COURIER_REQUIRED") || promiseNeedsReview(business.promise) ? "REQUIRES_REVIEW" : "VERIFIED",
-    business, check, problems, options, unresolvedQuote, best: best ?? null,
-    savings: best && alternative ? alternative.cost - best.cost : null, corrective,
+    business, check, sourceVerification, resolution, priority, problems, options, unresolvedQuote, best: best ?? null, benchmark, lifecycle,
+    lineItems: readOrderSources(order.sourceEvidence).lineItems ?? [],
+    savings: best && alternative && alternative.cost >= best.cost ? alternative.cost - best.cost : null,
+    preferredService: Boolean(preferred && preferred.code !== eligible[0]?.code), corrective,
   } satisfies AnalysisMeta<"ORDER"> & Record<string, unknown>;
 }
 
@@ -209,43 +279,103 @@ export async function ordersWithAnalysis() {
   const now = new Date();
   return (await listOrders()).map((order) => ({ ...order, analysis: orderAnalysis(order, now) }));
 }
-export async function importOrders(source: "DEMO_API" | "BUSINESS_DEMO" | "RISK_DEMO" | "TRADEOFF_DEMO" | "SAMPLE" | "CSV" | "MANUAL", input: unknown[], preview: boolean) {
+export async function importOrders(source: "DEMO_API" | "BUSINESS_DEMO" | "RISK_DEMO" | "TRADEOFF_DEMO" | "LIFECYCLE_DEMO" | "SOURCE_DEMO" | "SAMPLE" | "CSV" | "MANUAL", input: unknown[], preview: boolean) {
   const org = await smeOrganisation();
   const rows = source === "DEMO_API" ? demoOrders() : source === "BUSINESS_DEMO" ? demoBusinessOrders()
     : source === "RISK_DEMO" ? demoRiskOrders() : source === "SAMPLE" ? demoBusinessOrders().slice(0, 1)
-      : source === "TRADEOFF_DEMO" ? [{ ...demoBusinessOrders()[0], orderNumber: "HM-TRADEOFF-27" }] : input;
+      : source === "TRADEOFF_DEMO" ? [{ ...demoBusinessOrders()[0], orderNumber: "HM-TRADEOFF-27" }]
+        : source === "LIFECYCLE_DEMO" ? ["NORMAL", "DELAY", "PICKUP", "FAILED", "DAMAGE", "ADDRESS", "TRACE", "RETURN", "CHARGE", "CONFLICT"].map((kind) => ({
+          ...demoBusinessOrders()[3], commitmentType: "SELLER", promisedBy: dayIn(7), orderNumber: `HM-LIFE-${kind}`,
+        })) : source === "SOURCE_DEMO" ? demoSourceOrders() : input;
   return db.$transaction(async (tx) => {
-    const known = new Set((await tx.smeOrder.findMany({ where: { organisationId: org.id }, select: { orderNumber: true } })).map(({ orderNumber }) => orderNumber));
-    const results = [];
+    const saved = await tx.smeOrder.findMany({ where: { organisationId: org.id }, select: { id: true, orderNumber: true, sourceEvidence: true, financialReview: true } });
+    const known = new Map(saved.map((entry) => [entry.orderNumber, entry]));
+    const identities = new Map(saved.flatMap((entry) => {
+      const key = sourceIdentity(readOrderSources(entry.sourceEvidence));
+      return key ? [[key, entry] as const] : [];
+    }));
+    const results: { row: number; orderNumber?: string; status: string; note?: string }[] = [];
     for (const [index, row] of rows.entries()) {
       const result = orderInput.safeParse(row);
       const businessResult = businessInput.safeParse(row);
-      if (!result.success || !businessResult.success) {
-        const issues = [...(result.error?.issues || []), ...(businessResult.error?.issues || [])];
+      const sourceResult = orderSourceInput.safeParse(row);
+      if (!result.success || !businessResult.success || !sourceResult.success) {
+        const issues = [...(result.error?.issues || []), ...(businessResult.error?.issues || []), ...(sourceResult.error?.issues || [])];
         results.push({ row: index + 1, status: "INVALID", note: issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join(" · ") });
         continue;
       }
       const { orderNumber, serviceCode, courier, ...fields } = result.data;
-      if (known.has(orderNumber)) {
-        results.push({ row: index + 1, orderNumber, status: "DUPLICATE" });
+      const sources = { ...sourceResult.data };
+      if (sourceIdentity(sources)) {
+        if (fields.destination && !sources.marketplaceDestination) sources.marketplaceDestination = fields.destination;
+        if (fields.postcode && !sources.marketplacePostcode) sources.marketplacePostcode = fields.postcode;
+        if (fields.weightKg && !sources.reportedWeightKg) sources.reportedWeightKg = fields.weightKg;
+        if (fields.lengthCm && fields.widthCm && fields.heightCm && !sources.reportedDimensionsCm) sources.reportedDimensionsCm = [fields.lengthCm, fields.widthCm, fields.heightCm];
+        if (businessResult.data.commitmentType === "MARKETPLACE" && businessResult.data.promisedBy && !sources.marketplacePromise) {
+          sources.marketplacePromise = businessResult.data.promisedBy;
+        }
+      }
+      const identity = sourceIdentity(sources);
+      const sameNumber = known.get(orderNumber);
+      const sameSource = identity ? identities.get(identity) : undefined;
+      const prior = sameNumber ?? sameSource;
+      if (prior) {
+        const priorSources = readOrderSources(prior.sourceEvidence);
+        const existingIdentity = sourceIdentity(priorSources);
+        if (sameNumber && identity && (existingIdentity && existingIdentity !== identity || sameSource && sameSource.id !== sameNumber.id)) {
+          results.push({ row: index + 1, orderNumber, status: "INVALID", note: "Order number and external source identity refer to different orders." });
+          continue;
+        }
+        if (prior.id && identity && existingIdentity === identity && sources.sourceUpdatedAt && Date.parse(sources.sourceUpdatedAt) <= Date.now()
+          && (!priorSources.sourceUpdatedAt || Date.parse(sources.sourceUpdatedAt) > Date.parse(priorSources.sourceUpdatedAt))) {
+          const snapshot = { ...priorSources, ...sources };
+          const changed = Object.entries(sources).some(([field, observation]) => !["sourceUpdatedAt", "omsUpdatedAt", "quotedAt", "bookingSourceAt", "trackingSourceAt"].includes(field)
+            && JSON.stringify(priorSources[field as keyof typeof priorSources]) !== JSON.stringify(observation));
+          if (!preview) {
+            const invalidated = changed ? await tx.smeDecision.updateMany({
+              where: { orderId: prior.id, state: { in: ["CONFIRMED", "PENDING_APPROVAL"] }, kind: { in: ["KEEP_SERVICE", "SELECT_SERVICE"] } },
+              data: { state: "REQUIRES_REVIEW", outcome: "Re-imported source facts require revalidation." },
+            }) : { count: 0 };
+            await tx.smeOrder.update({ where: { id: prior.id }, data: {
+              sourceEvidence: snapshot, retrievedAt: new Date(), ...(changed ? { readinessApprovedAt: null, financialReview: Boolean(prior.financialReview || invalidated.count) } : {}),
+              actions: { create: { action: "RECONCILE_SOURCE", actor, detail: `${sources.sourcePlatform} · ${sources.externalOrderId} · ${sources.sourceUpdatedAt}`, approved: false, outcome: changed ? "REQUIRES_REVIEW" : "SUCCESS" } },
+            } });
+            await tx.auditEvent.create({ data: {
+              action: "RECONCILE_SOURCE", demoRole: "SME", entityType: "SME_ORDER", entityId: prior.id,
+              outcome: changed ? "REQUIRES_REVIEW" : "SUCCESS",
+              newState: JSON.stringify({ source: sources.sourcePlatform, reference: sources.externalOrderId, observedAt: sources.sourceUpdatedAt, changed }),
+            } });
+          }
+          const updated = { ...prior, sourceEvidence: snapshot };
+          known.set(prior.orderNumber, updated);
+          identities.set(identity, updated);
+          results.push({ row: index + 1, orderNumber: prior.orderNumber, status: preview ? "READY_TO_UPDATE" : "UPDATED", note: changed ? "New source evidence requires review." : "Source timestamp refreshed." });
+          continue;
+        }
+        results.push({ row: index + 1, orderNumber: prior.orderNumber, status: "DUPLICATE" });
         continue;
       }
-      known.add(orderNumber);
+      const entry = { id: "", orderNumber, sourceEvidence: sources, financialReview: false };
+      known.set(orderNumber, entry);
+      if (identity) identities.set(identity, entry);
       const standard = demoQuotations(new Date(), source).find(({ code, courier: name }) => code === serviceCode && (!courier || courier === name));
       const quote = source === "RISK_DEMO" && standard && orderNumber === "HM-RISK-EXPIRED"
         ? { ...standard, retrievedAt: new Date(Date.now() - 172800000).toISOString(), expiresAt: new Date(Date.now() - 86400000).toISOString() }
         : source === "RISK_DEMO" && standard && orderNumber === "HM-RISK-TOTAL" ? { ...standard, total: standard.total + 3 }
           : standard;
       const facts = { ...fields, orderNumber, serviceCode: serviceCode || null, courier: courier || quote?.courier || null, bookingState: quote && fields.bookingState === "NOT_BOOKED" ? "COURIER_SELECTED" : fields.bookingState };
-      const values = businessResult.data;
-      const business = Object.entries(values).some(([key, val]) => !["currency", "priority"].includes(key) && val !== null) ? values : null;
-      const evidence = { ...facts, quote, business, source, manuallyEscalated: false };
+      const values = { ...businessResult.data };
+      if (values.productCost === null && sources.lineItems?.length && sources.lineItems.every(({ unitCostSen }) => unitCostSen != null)) {
+        values.productCost = sources.lineItems.reduce((sum, item) => sum + item.quantity * (item.unitCostSen ?? 0), 0);
+      }
+      const business = Object.entries(values).some(([key, val]) => !["currency", "priority", "revenueBasis", "shippingCostBasis"].includes(key) && val !== null) ? values : null;
+      const evidence = { ...facts, quote, business, source, sourceEvidence: sources, manuallyEscalated: false };
       const check = verifyShipping(evidence, new Date());
       if (!preview) {
         const order = await tx.smeOrder.create({
           data: {
             ...facts, ...(quote ? { quote } : {}), ...(business ? { business } : {}), businessAssessment: summarizeBusiness(evidence, new Date()), organisationId: org.id, source,
-            sourceReference: orderNumber, readiness: check.readiness,
+            sourceReference: sources.externalOrderId || orderNumber, ...(Object.keys(sources).length ? { sourceEvidence: sources } : {}), readiness: check.readiness,
             exceptions: { create: check.issues },
             actions: { create: { action: "IMPORT", actor, approved: false, outcome: "SUCCESS", detail: `${source} · ${check.readiness}` } },
           },
@@ -256,7 +386,7 @@ export async function importOrders(source: "DEMO_API" | "BUSINESS_DEMO" | "RISK_
       }
       results.push({ row: index + 1, orderNumber, status: preview ? "READY_TO_IMPORT" : "IMPORTED", note: check.readiness });
     }
-    return { imported: results.filter(({ status }) => status === "IMPORTED").length, rows: results };
+    return { imported: results.filter(({ status }) => status === "IMPORTED").length, updated: results.filter(({ status }) => status === "UPDATED").length, rows: results };
   }, { timeout: 15_000 });
 }
 
@@ -270,7 +400,7 @@ export async function applyOrderAction(id: string, input: z.infer<typeof orderAc
   const { action, approved, value, fields } = input;
   return db.$transaction(async (tx) => {
     const order = await tx.smeOrder.findFirstOrThrow({ where: { id, organisationId: org.id }, include: orderInclude });
-    const actorApproval = ["SELECT_SERVICE", "REVISE_COMMITMENT", "HOLD", "RELEASE", "APPROVE_READINESS", "BOOK", "VERIFY_BOOKING", "ESCALATE", "APPROVE_BUDGET_EXCEPTION", "APPROVE_DECISION"].includes(action);
+    const actorApproval = ["SELECT_SERVICE", "REVISE_COMMITMENT", "ACCEPT_SOURCE_COMMITMENT", "HOLD", "RELEASE", "APPROVE_READINESS", "BOOK", "VERIFY_BOOKING", "REQUEST_COURIER", "ESCALATE", "APPROVE_BUDGET_EXCEPTION", "APPROVE_DECISION"].includes(action);
     const fail = async (error: string) => {
       await tx.auditEvent.create({
         data: { action, demoRole: "SME", entityType: "SME_ORDER", entityId: id, outcome: "REJECTED", newState: JSON.stringify({ error }) },
@@ -285,8 +415,9 @@ export async function applyOrderAction(id: string, input: z.infer<typeof orderAc
     let next = { ...order, quote: order.quote };
     let budgetException = hasBudgetException(order.actions, order.quote);
     let detail = value || action.replaceAll("_", " ").toLowerCase();
+    let outcome = "SUCCESS";
     const before = verifyShipping(order, now, budgetException);
-    const beforeBusiness = assessBusiness(order, now);
+    const beforeBusiness = verifiedBusiness(order, now);
     const approvedFinancialDecision = Boolean(await tx.smeDecision.findFirst({
       where: { orderId: id, state: "CONFIRMED", kind: { in: ["KEEP_SERVICE", "SELECT_SERVICE"] } },
       select: { id: true },
@@ -321,6 +452,19 @@ export async function applyOrderAction(id: string, input: z.infer<typeof orderAc
       else next.requiredBy = date.data;
       next.readinessApprovedAt = null;
     }
+    if (action === "ACCEPT_SOURCE_COMMITMENT") {
+      const sources = readOrderSources(order.sourceEvidence);
+      const terms = readBusiness(order.business);
+      const current = verifyOrderSources(order, now).findings;
+      if (!terms || terms.commitmentType !== "MARKETPLACE" || !sources.sourcePlatform || !sources.externalOrderId || !sources.sourceUpdatedAt
+        || !sources.marketplacePromise || value !== sources.marketplacePromise || !current.some(({ code }) => code === "SOURCE_PROMISE_CONFLICT")
+        || current.some(({ code }) => code === "ORDER_SOURCE_FRESHNESS")) {
+        return fail("The imported marketplace commitment must be current and match the seller-confirmed source date.");
+      }
+      next.business = { ...terms, promisedBy: sources.marketplacePromise, commitmentSource: `${sources.sourcePlatform} · ${sources.externalOrderId}`.slice(0, 160) };
+      next.readinessApprovedAt = null;
+      detail = `Seller confirmed the imported marketplace commitment ${sources.marketplacePromise} from ${sources.sourcePlatform} · ${sources.externalOrderId}. Original provider arrangements require separate verification.`;
+    }
     if (["REFRESH_QUOTE", "SIMULATE_QUOTE_CHANGE", "SELECT_SERVICE"].includes(action)) {
       if (action === "SELECT_SERVICE" && !canChangeService(order.bookingState)) return fail("Verify or cancel the existing booking before changing services.");
       const catalog = demoQuotations(now, order.source).find(({ code }) => code === (action === "SELECT_SERVICE" ? value : order.serviceCode));
@@ -338,9 +482,10 @@ export async function applyOrderAction(id: string, input: z.infer<typeof orderAc
       const business = readBusiness(next.business);
       const old = quoteSchema.safeParse(order.quote);
       if (business && canChangeService(order.bookingState) && old.success && old.data.total !== quote.total) {
-        next.business = { ...business, sellerShipping: null };
+        next.business = { ...business, sellerShipping: null, shippingCostBasis: "TOTAL" };
       }
       next = { ...next, quote, serviceCode: quote.code, courier: quote.courier, readinessApprovedAt: null };
+      next.sourceEvidence = quoteEvidence(order, quote) ?? next.sourceEvidence;
       budgetException = false;
       detail = `${quote.courier} · ${quote.service} · ${quote.reference}`;
     }
@@ -388,7 +533,8 @@ export async function applyOrderAction(id: string, input: z.infer<typeof orderAc
       await tx.smeDecision.update({ where: { id: decision.id }, data: { state: "EXECUTING", evidence: { ...snapshot.data, reviewedAt: now.toISOString() } } });
       if (!keeping) {
         const business = readBusiness(next.business);
-        next = { ...next, quote, serviceCode: quote.code, courier: quote.courier, bookingState: "COURIER_SELECTED", bookingReference: null, readinessApprovedAt: null, business: business ? { ...business, sellerShipping: null } : next.business };
+        next = { ...next, quote, serviceCode: quote.code, courier: quote.courier, bookingState: "COURIER_SELECTED", bookingReference: null, readinessApprovedAt: null, business: business ? { ...business, sellerShipping: null, shippingCostBasis: "TOTAL" } : next.business,
+          sourceEvidence: quoteEvidence(order, quote) ?? next.sourceEvidence };
         budgetException = false;
       }
       next.financialReview = false;
@@ -404,13 +550,19 @@ export async function applyOrderAction(id: string, input: z.infer<typeof orderAc
     }
     if (action === "DRAFT_CUSTOMER") {
       const promise = beforeBusiness.promise;
-      next.customerDraft = `Hello ${order.recipient || "there"}, we’re reviewing the delivery arrangements for order ${order.orderNumber}.${promise.date ? ` The recorded delivery commitment is ${promise.date}.` : ""}${promise.status === "CONFLICT" || promise.status === "AT_RISK" ? " The current courier estimate may miss that date." : ""} We’ll confirm the next update after checking the available options. Thank you for your patience.`;
+      const tracking = shipmentLifecycle(order, promise, now);
+      next.customerDraft = value === "CLARIFICATION"
+        ? `Hello ${order.recipient || "there"}, please confirm the delivery address, postcode and any access instructions for order ${order.orderNumber}. We’ll review the shipping arrangements once you confirm. Thank you.`
+        : `Hello ${order.recipient || "there"}, we’re reviewing the delivery arrangements for order ${order.orderNumber}.${promise.date ? ` The recorded delivery commitment is ${promise.date}.` : ""}${tracking.events[0] ? ` Latest status: ${tracking.events[0].description}` : ""}${promise.status === "CONFLICT" || promise.status === "AT_RISK" ? " The current courier estimate may miss that date." : ""} We’ll confirm the next update after checking the available options. Thank you for your patience.`;
       detail = "Generated customer draft. It has not been sent.";
     }
     if (action === "SAVE_DRAFT") {
       if (!value) return fail("Enter a message before saving.");
       next.customerDraft = value;
       detail = "Edited customer draft saved locally. It has not been sent.";
+    }
+    if (action === "DRAFT_CUSTOMER" || action === "SAVE_DRAFT") {
+      next.communication = { ...communicationDetails(order.communication, `Shipping update for ${order.orderNumber}`), approvedFingerprint: null, lastOpened: null };
     }
     if (action === "APPROVE_BUDGET_EXCEPTION") {
       const quote = quoteSchema.safeParse(order.quote);
@@ -427,6 +579,62 @@ export async function applyOrderAction(id: string, input: z.infer<typeof orderAc
       detail = request ? `Local request ${request.reference} · ${request.status}. No courier confirmation is available. Check the booking source before retrying.`
         : order.bookingReference ? `Recorded source reference ${order.bookingReference}. A live provider check is unavailable.`
           : "No local booking request or confirmation reference was found. Check the original booking source before retrying.";
+    }
+    if (action === "CONFIRM_BOOKING") {
+      const request = order.requests[0];
+      if (!request?.reference.startsWith("DEMO-")) return fail("A local mock booking request is required to look up confirmation.");
+      if (request.confirmedAt) return { order: { ...order, analysis: orderAnalysis(order, now) }, options: undefined } as const;
+      const quote = quoteSchema.safeParse(order.quote);
+      if (!quote.success || request.serviceCode !== quote.data.code) return fail("The saved booking request has no matching quotation evidence.");
+      const receipt = mockCarrier.verifyBooking({ reference: request.reference, requestedAt: request.createdAt, maxDays: quote.data.maxDays, now, timeout: value === "SIMULATE_TIMEOUT" });
+      if (receipt.status === "UNCERTAIN") {
+        await tx.smeBooking.update({ where: { id: request.id }, data: { status: "REQUIRES_REVIEW", providerEvidence: { source: mockCarrier.source, result: receipt.detail, checkedAt: now.toISOString() } } });
+        detail = receipt.detail;
+        outcome = "REQUIRES_REVIEW";
+      } else {
+        const { trackingId, confirmedAt, pickupBy, expectedDelivery } = receipt;
+        await tx.smeBooking.update({ where: { id: request.id }, data: {
+          status: "DEMO_CONFIRMED", trackingId, confirmedAt, pickupBy, expectedDelivery,
+          providerEvidence: { source: mockCarrier.source, confirmation: request.reference, service: quote.data.code },
+        } });
+        next.bookingReference = request.reference;
+        next.bookingState = "BOOKED";
+        next.providerTrackingId = trackingId;
+        detail = `Mock booking confirmed · ${request.reference} · tracking ${trackingId}.`;
+        outcome = "SIMULATED_SUCCESS";
+      }
+    }
+    if (action === "REFRESH_TRACKING") {
+      const request = order.requests[0];
+      if (!request?.confirmedAt || !request.trackingId) return fail("Tracking requires a confirmed booking and a connected tracking adapter.");
+      const event = mockCarrier.nextEvent({ reference: request.reference, confirmedAt: request.confirmedAt, step: order.trackingEvents.length, scenario: order.source === "LIFECYCLE_DEMO" ? order.orderNumber : "", now });
+      if (!event) return { order: { ...order, analysis: orderAnalysis(order, now) }, options: undefined } as const;
+      await tx.smeTrackingEvent.upsert({ where: { orderId_eventKey: { orderId: id, eventKey: event.eventKey } }, create: { ...event, orderId: id }, update: {} });
+      if (event.kind === "PICKED_UP") next.bookingState = "HANDED_OVER";
+      if (event.kind === "IN_TRANSIT" || event.kind === "DELIVERED") next.bookingState = "DISPATCHED";
+      outcome = "SIMULATED_SUCCESS";
+      detail = event.description;
+    }
+    if (action === "REQUEST_COURIER") {
+      const lifecycle = shipmentLifecycle(order, beforeBusiness.promise, now);
+      const kind = lifecycle.available.find((entry) => entry === value);
+      if (!kind || !lifecycle.simulated || !lifecycle.trackingId) return fail("The current evidence and courier capabilities do not support this request.");
+      const key = `${kind}:${order.trackingEvents[0]?.id || order.bookingReference}`;
+      if (await tx.smeCourierRequest.findUnique({ where: { orderId_key: { orderId: id, key } } })) return { order: { ...order, analysis: orderAnalysis(order, now) }, options: undefined } as const;
+      const reference = `LW-CASE-${randomUUID().slice(0, 10).toUpperCase()}`;
+      await tx.smeCourierRequest.create({ data: { orderId: id, key, reference, kind, evidence: {
+        source: mockCarrier.source, trackingId: lifecycle.trackingId, issues: lifecycle.issues.filter((issue) => issue.kind === kind), requestedBy: actor,
+      } } });
+      detail = `${courierRequestActions[kind]} · ${reference} · mock provider response pending.`;
+      outcome = "EXECUTION_PENDING";
+    }
+    if (action === "CHECK_COURIER_REQUEST") {
+      const request = order.courierRequests.find(({ reference }) => reference === value);
+      if (!request) return fail("Choose a courier request for this order.");
+      if (request.state === "CONFIRMED") return { order: { ...order, analysis: orderAnalysis(order, now) }, options: undefined } as const;
+      await tx.smeCourierRequest.update({ where: { id: request.id }, data: { state: "CONFIRMED" } });
+      detail = `Mock courier acknowledged ${request.reference}. Resolution remains subject to later evidence.`;
+      outcome = "SIMULATED_SUCCESS";
     }
     if (action === "VERIFY_BOOKING") {
       if (!order.courier || !value || !["BOOKING_PENDING", "BOOKED"].includes(order.bookingState) || order.requests.length || /^DEMO-/i.test(value)) {
@@ -451,7 +659,10 @@ export async function applyOrderAction(id: string, input: z.infer<typeof orderAc
         if (order.financialReview) return fail("The shipping decision needs reapproval before a new booking request.");
         if (order.bookingState !== "COURIER_SELECTED" || !order.serviceCode || order.requests.length) return fail("This order already has a booking or cannot be booked in its current state.");
         const reference = `DEMO-${randomUUID().slice(0, 8).toUpperCase()}`;
-        await tx.smeBooking.create({ data: { orderId: id, reference, serviceCode: order.serviceCode } });
+        const approvedQuote = quoteSchema.safeParse(order.quote);
+        if (!approvedQuote.success) return fail("Confirm the current itemised quotation before booking.");
+        await tx.smeBooking.create({ data: { orderId: id, reference, serviceCode: order.serviceCode,
+          amountSen: Math.round(approvedQuote.data.total * 100), providerEvidence: { source: mockCarrier.source, quoteReference: approvedQuote.data.reference } } });
         next.bookingState = "BOOKING_PENDING";
         next.bookingReference = reference;
         next.readinessApprovedAt = null;
@@ -470,7 +681,7 @@ export async function applyOrderAction(id: string, input: z.infer<typeof orderAc
         data: { state: "REQUIRES_REVIEW", outcome: "Order, booking or quotation evidence changed. Review a new decision." },
       });
     }
-    if (!approvedDecisionId && approvedFinancialDecision && (priceChanged || action === "EDIT" && sourceChanged || action === "REVISE_COMMITMENT" && sourceChanged)) {
+    if (!approvedDecisionId && approvedFinancialDecision && (priceChanged || ["EDIT", "REVISE_COMMITMENT", "ACCEPT_SOURCE_COMMITMENT"].includes(action) && sourceChanged)) {
       next.financialReview = true;
       detail += " · Previous shipping decision needs reapproval.";
       await tx.smeDecision.updateMany({
@@ -493,10 +704,11 @@ export async function applyOrderAction(id: string, input: z.infer<typeof orderAc
       where: { id },
       data: {
         recipient, origin: next.origin, servicePreference: next.servicePreference, destination, postcode, parcelCategory, weightKg, lengthCm, widthCm, heightCm, budget, requiredBy,
-        courier, serviceCode, quote: quote ?? Prisma.DbNull, bookingState, bookingReference, held, manuallyEscalated, readinessApprovedAt,
+        courier, serviceCode, quote: quote ?? Prisma.DbNull, bookingState, bookingReference, providerTrackingId: next.providerTrackingId, held, manuallyEscalated, readinessApprovedAt,
         business: next.business ?? Prisma.DbNull, businessAssessment, financialReview: next.financialReview, customerDraft: next.customerDraft,
+        sourceEvidence: next.sourceEvidence ?? Prisma.DbNull, communication: next.communication ?? Prisma.DbNull,
         readiness: check.readiness, exceptions: { deleteMany: {}, create: check.issues },
-        actions: { create: { action, detail, actor, approved: actorApproval, outcome: "SUCCESS" } },
+        actions: { create: { action, detail, actor, approved: actorApproval, outcome } },
       },
       include: orderInclude,
     });
@@ -505,7 +717,7 @@ export async function applyOrderAction(id: string, input: z.infer<typeof orderAc
     }
     await tx.auditEvent.create({
       data: {
-        action, demoRole: "SME", entityType: "SME_ORDER", entityId: id, outcome: "SUCCESS",
+        action, demoRole: "SME", entityType: "SME_ORDER", entityId: id, outcome,
         previousState: JSON.stringify({ readiness: order.readiness, bookingState: order.bookingState, courier: order.courier }),
         newState: JSON.stringify({ ...check, bookingState, courier, detail, business: businessAssessment, financialReview: next.financialReview, previousShippingCents: oldQuote.success ? Math.round(oldQuote.data.total * 100) : null, currentShippingCents: newQuote.success ? Math.round(newQuote.data.total * 100) : null }),
       },

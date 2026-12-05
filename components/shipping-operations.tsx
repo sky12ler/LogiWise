@@ -15,10 +15,11 @@ import { useAssistantDialogHost, useAssistantRecord } from "./assistant-workspac
 import type { OrderAnalysis } from "@/lib/sme-orders";
 import type { quotationReview } from "@/lib/quotation-reviews";
 import { EvidenceFields, QuotationOutput, verificationLabels } from "./shipping-output";
+import { MarketBenchmark, ShipmentBoard, ShipmentDetail } from "./shipment-lifecycle";
 
 type Order = {
   id: string; orderNumber: string; recipient: string | null; destination: string | null; postcode: string | null;
-  origin: string | null; servicePreference: string | null; analysis: OrderAnalysis;
+  origin: string | null; servicePreference: string | null; analysis: OrderAnalysis; updatedAt: string; communication: unknown;
   parcelCategory: string | null; weightKg: number | null; lengthCm: number | null; widthCm: number | null; heightCm: number | null;
   requiredBy: string | null; budget: number | null; courier: string | null; serviceCode: string | null;
   bookingState: string; bookingReference: string | null; quote: unknown; readiness: string; held: boolean; readinessApprovedAt: string | null;
@@ -67,6 +68,15 @@ function OrderForm({ order, save, busy, cancel }: { order?: Order; save: (fields
         <label><span className="label">External courier (optional)</span><input name="courier" className="field" /></label>
         <label><span className="label">Booking state</span><select className="field" name="bookingState">{bookingStates.map((state) => <option key={state} value={state}>{label(state)}</option>)}</select></label>
         <label><span className="label">Booking confirmation reference</span><input name="bookingReference" className="field" /></label>
+        <label><span className="label">Existing tracking number</span><input name="providerTrackingId" className="field" /></label>
+        <details className="sm:col-span-2"><summary className="cursor-pointer text-sm font-bold">Imported source references</summary>
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            <label><span className="label">Source platform</span><input name="sourcePlatform" className="field" placeholder="Marketplace or order system" /></label>
+            <label><span className="label">External order ID</span><input name="externalOrderId" className="field" /></label>
+            <label><span className="label">OMS parcel reference</span><input name="omsReference" className="field" /></label>
+            <label><span className="label">OMS weight (kg)</span><input name="omsWeightKg" inputMode="decimal" className="field" /></label>
+          </div>
+        </details>
       </>}
     </div>
     <BusinessFields value={order?.business} />
@@ -82,7 +92,11 @@ export function ShippingOperations() {
   const [notice, setNotice] = useState("");
   const [active, setActive] = useState("");
   const [stage, setStage] = useState(1);
-  const reviewOrder = (id: string) => { setActive(id); setStage(2); };
+  const reviewOrder = (id: string, step?: number) => {
+    const selected = orders.find((item) => item.id === id);
+    setActive(id);
+    setStage(step ?? (selected && !canChangeService(selected.bookingState) && selected.analysis.lifecycle.issues.length ? 3 : 2));
+  };
   const [adding, setAdding] = useState(false);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("");
@@ -105,8 +119,9 @@ export function ShippingOperations() {
     void request<typeof quoteHistory>("/api/upload/pdf").then(setQuoteHistory).catch(() => undefined);
     const selectSection = (event: Event) => {
       const id = (event as CustomEvent<string>).detail;
-      if (id === "orders" || id === "exception-center") {
-        setActive(""); setStage(1); setFilter(""); setBookingFilter(""); setSearch(""); setBusinessFilter(id === "exception-center" ? "attention" : "");
+      if (id === "orders" || id === "exception-center" || id === "shipments") {
+        setActive(""); setStage(id === "orders" ? 1 : id === "shipments" ? 2 : 3); setFilter(""); setBookingFilter(""); setSearch(""); setBusinessFilter(id === "exception-center" ? "attention" : "");
+        if (id === "exception-center") requestAnimationFrame(() => document.getElementById("shipments")?.scrollIntoView({ block: "start" }));
       }
     };
     window.addEventListener("logiwise-navigation", selectSection);
@@ -118,10 +133,10 @@ export function ShippingOperations() {
     finally { setBusy(false); }
   };
   const sendImport = (source: string, rows: unknown[] = [], preview = false) =>
-    request<{ imported: number; rows: ImportResult[] }>("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source, rows, preview }) });
+    request<{ imported: number; updated: number; rows: ImportResult[] }>("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source, rows, preview }) });
   const importOrders = (source: string, rows: unknown[] = []) => run(async () => {
     const result = await sendImport(source, rows);
-    if (source === "MANUAL" && !result.imported) throw new Error(result.rows[0]?.note || "This order ID already exists.");
+    if (source === "MANUAL" && !result.imported && !result.updated) throw new Error(result.rows[0]?.note || "This order ID already exists.");
     const loaded = await loadOrders();
     if (["SAMPLE", "MANUAL", "TRADEOFF_DEMO"].includes(source)) {
       const sample = loaded.find((item) => item.orderNumber === result.rows[0]?.orderNumber);
@@ -129,7 +144,7 @@ export function ShippingOperations() {
     }
     setAdding(false);
     if (source === "CSV") setCsv({ rows: [], report: result.rows });
-    setNotice(`${result.imported} imported · ${result.rows.filter((row) => row.status === "DUPLICATE").length} duplicates · ${result.rows.filter((row) => row.status === "INVALID").length} invalid`);
+    setNotice(`${result.imported} imported · ${result.updated} updated · ${result.rows.filter((row) => row.status === "DUPLICATE").length} duplicates · ${result.rows.filter((row) => row.status === "INVALID").length} invalid`);
   });
   const previewCsv = (file: File) => run(async () => {
     if (!/\.csv$/i.test(file.name) || file.size > 1024 * 1024) throw new Error("Choose a CSV file up to 1 MB.");
@@ -157,16 +172,27 @@ export function ShippingOperations() {
     }));
     await loadQuotationHistory();
   });
+  const importTrackingDemo = (selected: Order) => run(async () => {
+    const { lifecycle } = selected.analysis;
+    if (!lifecycle.trackingId) return;
+    try {
+      await request(`/api/orders/${encodeURIComponent(selected.id)}/events`, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ simulated: true, trackingId: lifecycle.trackingId, providerEventId: "demo-delay-report",
+          status: "DELAYED", occurredAt: selected.retrievedAt, description: "Synthetic carrier webhook reports a delay. A replacement ETA is unverified." }) });
+      setNotice("Synthetic tracking evidence imported.");
+    } finally { await loadOrders(); }
+  });
   const runAction = async (action: string, value?: string, fields?: Record<string, string>) => {
     if (!order) return;
-    const approved = ["SELECT_SERVICE", "REVISE_COMMITMENT", "HOLD", "RELEASE", "APPROVE_READINESS", "BOOK", "VERIFY_BOOKING", "ESCALATE", "APPROVE_BUDGET_EXCEPTION", "APPROVE_DECISION"].includes(action);
-    if (approved && !window.confirm(`Confirm ${label(action).toLowerCase()} for ${order.orderNumber}?`)) return;
+    const approved = ["SELECT_SERVICE", "REVISE_COMMITMENT", "ACCEPT_SOURCE_COMMITMENT", "HOLD", "RELEASE", "APPROVE_READINESS", "BOOK", "VERIFY_BOOKING", "REQUEST_COURIER", "ESCALATE", "APPROVE_BUDGET_EXCEPTION", "APPROVE_DECISION"].includes(action);
+    if (approved && !window.confirm(`Confirm ${label(action).toLowerCase()} for ${order.orderNumber}${action === "ACCEPT_SOURCE_COMMITMENT" ? ` using marketplace date ${value}` : ""}?`)) return;
     let result: { order: Order; options?: QuoteOption[] } | undefined;
     await run(async () => {
       try {
         const updated = await request<{ order: Order; options?: QuoteOption[] }>(`/api/orders/${order.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, value, fields, approved }) });
         result = updated;
         setOrders((current) => current.map((item) => item.id === order.id ? updated.order : item));
+        if (action === "BOOK" || action === "CONFIRM_BOOKING") setStage(3);
       } catch (problem) {
         await loadOrders().catch(() => undefined);
         throw problem;
@@ -184,8 +210,8 @@ export function ShippingOperations() {
   const latest = orders.flatMap((item) => item.actions.map((entry) => ({ ...entry, orderNumber: item.orderNumber }))).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 8);
   const includedContribution = orders.filter((item) => item.businessAssessment.financial.completeness === "COMPLETE");
   const metrics = [
-    ["Orders needing attention", "attention"], ["Delivery promise conflicts", "promise"],
-    ["Pending decisions", "decision"], ["Profitability risks", "threshold"],
+    ["Orders Needing Attention", "attention"], ["Delivery Promises at Risk", "promise"],
+    ["Profitability Risks", "threshold"], ["Pending Decisions", "decision"],
   ] as const;
   return <div className="mx-auto max-w-[1500px] space-y-5">
     <header id="overview" className="scroll-mt-24">
@@ -193,13 +219,20 @@ export function ShippingOperations() {
       <h2 className="mt-1 text-3xl font-black">Shipping Promise &amp; Profit Protection</h2>
       <p className="mt-2 text-slate-600">Spot shipping problems early, protect customer commitments and make smarter order decisions.</p>
     </header>
-    <WorkflowSteps labels={["Add Your Order", "Understand Your Order", "Make Your Decision"]} current={stage} choose={(step) => {
-      if (step === 1) { setActive(""); setPdf(null); setStage(1); return; }
-      if (order || (step === 2 && shown[0])) { if (!order) reviewOrder(shown[0].id); else setStage(step); }
+    <WorkflowSteps labels={["Import & Verify", "Review Risks & Decisions", "Approve, Act & Monitor"]} current={stage} choose={(step) => {
+      setStage(step);
+      if (step > 1 && !order) requestAnimationFrame(() => document.getElementById("shipments")?.scrollIntoView({ block: "start" }));
     }} />
     <section aria-label="Shipping promise and profit summary" id="promise-profit" className="grid grid-cols-2 gap-3 xl:grid-cols-4">
       {metrics.map(([title, key]) => <a key={key} href="#exception-center" onClick={() => { setActive(""); setStage(1); setBusinessFilter(key); setFilter(""); setBookingFilter(""); setSearch(""); }} className="card border-blue-100 p-4 hover:border-brand-500"><span className="block text-sm font-semibold text-slate-600">{title}</span><span className="mt-1 block text-2xl font-black">{loading ? "…" : orders.filter((item) => matchesBusinessFilter(item, key)).length}</span></a>)}
     </section>
+    {!order && <div className="flex flex-wrap items-center gap-2">
+      <Button onClick={() => { setStage(3); requestAnimationFrame(() => document.getElementById("shipments")?.scrollIntoView({ block: "start" })); }}>Review Orders Needing Attention</Button>
+      <Button variant="secondary" onClick={() => { setStage(1); document.getElementById("orders")?.scrollIntoView({ block: "start" }); }}>Import Orders</Button>
+      <Button variant="ghost" disabled={busy} onClick={() => run(async () => { await loadOrders(); setNotice("Shipping readiness and source checks refreshed."); })}>Check Shipping Readiness</Button>
+      <Button variant="ghost" onClick={() => { setStage(1); setAdding(true); document.getElementById("orders")?.scrollIntoView({ block: "start" }); }}>Plan New Shipment</Button>
+    </div>}
+    <div hidden={Boolean(order)}><ShipmentBoard orders={orders} open={reviewOrder} attentionView={stage !== 2} /></div>
     {!order && (error || notice) && <div role={error ? "alert" : "status"} className={`rounded-xl border p-3 text-sm font-semibold ${error ? "border-red-200 bg-red-50 text-red-800" : "border-emerald-200 bg-emerald-50 text-emerald-800"}`}>{error || notice}</div>}
     <div className={order ? "grid items-start gap-5 xl:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]" : ""}>
     <section id="orders" className="card min-w-0 scroll-mt-24 space-y-4 p-5">
@@ -207,7 +240,7 @@ export function ShippingOperations() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div><p className="text-sm font-bold text-brand-600">Step 1 of 3</p><h3 className="text-xl font-black">Add your order</h3><p className="text-sm text-slate-600">Start with a sample, an existing order or a CSV import.</p></div>
         <div className="flex flex-wrap gap-2">
-          <Button disabled={busy} onClick={() => importOrders("SAMPLE")}>Try a sample order</Button>
+          <Button disabled={busy} variant="secondary" onClick={() => importOrders("SAMPLE")}>Try a sample order</Button>
           <Button disabled={busy} variant="secondary" onClick={() => importOrders("DEMO_API")}><RefreshCw className="h-4 w-4" /> Sync demo store orders</Button>
           <Button disabled={busy} variant="secondary" onClick={() => setAdding(!adding)}><Plus className="h-4 w-4" /> Quick order</Button>
           <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm font-bold"><FileUp className="h-4 w-4" /> Upload order CSV<input className="sr-only" type="file" accept=".csv,text/csv" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; if (file) void previewCsv(file); event.target.value = ""; }} /></label>
@@ -220,6 +253,8 @@ export function ShippingOperations() {
         <Button disabled={busy} variant="secondary" onClick={() => uploadPdf("complete")}>Try PartyRock quotation</Button>
         <Button disabled={busy} variant="secondary" onClick={() => uploadPdf("incomplete")}>Try missing-budget quotation</Button>
         <Button disabled={busy} variant="secondary" onClick={() => importOrders("TRADEOFF_DEMO")}>Try RM7 contribution trade-off</Button>
+        <Button disabled={busy} variant="secondary" onClick={() => importOrders("LIFECYCLE_DEMO")}>Load shipping lifecycle demos</Button>
+        <Button disabled={busy} variant="secondary" onClick={() => importOrders("SOURCE_DEMO")}>Load source verification demos</Button>
       </div></details>
       {adding && <OrderForm save={(fields) => importOrders("MANUAL", [fields])} busy={busy} cancel={() => setAdding(false)} />}
       {csv && <div className="space-y-2 rounded-xl bg-slate-50 p-4"><h4 className="font-bold">{csv.rows.length ? "Order import preview" : "Order import results"}</h4><ul className="max-h-48 overflow-auto text-sm">{csv.report.map((item) => <li className="border-b py-1" key={item.row}>{item.orderNumber || `Record ${item.row}`} · {label(item.status)} · {item.note}</li>)}</ul><div className="flex gap-2">{csv.rows.length > 0 && <Button disabled={busy} onClick={() => importOrders("CSV", csv.rows)}>Confirm import</Button>}<Button variant="secondary" onClick={() => setCsv(null)}>Close report</Button></div></div>}
@@ -263,11 +298,11 @@ export function ShippingOperations() {
       {quoteHistory.map((entry) => <li key={entry.id} className="py-2 text-sm"><button className="font-bold text-brand-600 underline" disabled={busy} onClick={() => run(async () => showQuotation(await request(`/api/upload/pdf?id=${encodeURIComponent(entry.id)}`)))}>{entry.fileName}</button> · {day(entry.createdAt)}</li>)}
     </ul></details>}
     <details id="action-center" className="card scroll-mt-24 p-5"><summary className="cursor-pointer font-black">Order and decision history</summary><p className="mt-1 text-sm text-slate-600">Open a decision brief to approve a trade-off or correct its evidence.</p><div className="mt-2 flex flex-wrap gap-2">{orders.filter(needsSellerDecision).slice(0, 12).map((item) => <Button key={item.id} variant="secondary" onClick={() => reviewOrder(item.id)}>{item.orderNumber}</Button>)}</div><h4 className="mt-5 font-bold">Recent shipping actions</h4>{latest.length ? <ul className="mt-2 divide-y text-sm">{latest.map((entry) => <li className="py-2" key={entry.id}>{entry.orderNumber} · {label(entry.action)} · {entry.actor} · {day(entry.createdAt)}</li>)}</ul> : <p className="mt-2 text-slate-600">Actions appear here after an order is imported.</p>}</details>
-    <details id="shipments" className="card scroll-mt-24 p-5"><summary className="cursor-pointer font-black">Booking and shipment records</summary><ul className="mt-2 divide-y text-sm">{orders.filter((item) => !canChangeService(item.bookingState)).map((item) => <li key={item.id} className="py-2"><button className="font-bold text-brand-600" onClick={() => reviewOrder(item.id)}>{item.orderNumber}</button> · {label(item.bookingState)} · {item.bookingReference || "Confirmation unavailable"}</li>)}</ul></details>
     <details id="analytics" className="card scroll-mt-24 p-5"><summary className="cursor-pointer font-black">Shipping analytics</summary><p className="my-3 text-sm">Estimated contribution from {includedContribution.length} complete orders · {moneyMYR(includedContribution.length ? includedContribution.reduce((sum, item) => sum + (item.businessAssessment.financial.contribution ?? 0), 0) : null)}</p>{Object.entries(names).map(([key, title]) => { const count = orders.filter((item) => item.readiness === key).length; return <div key={key} className="mt-3 grid grid-cols-[minmax(0,13rem)_1fr_auto] items-center gap-2 text-sm"><span>{title}</span><meter aria-label={title} min={0} max={Math.max(1, orders.length)} value={count} className="w-full" /><b>{count}</b></div>; })}</details>
     <details id="integrations" className="card scroll-mt-24 p-5"><summary className="cursor-pointer font-black">Integrations</summary><p className="mt-1 text-slate-600">Order sync and courier quotations use synthetic demo sources. Live courier booking and tracking are disconnected.</p></details>
     <details id="settings" className="card scroll-mt-24 p-5"><summary className="cursor-pointer font-black">Workspace settings</summary><p className="mt-1 text-slate-600">HappyMart Store · MYR · Malaysia time · Seller demo role</p></details>
-    {order && <OrderDrawer key={order.id} order={order} choosing={stage === 3} advance={() => setStage(3)} close={() => { setActive(""); setStage(2); }} runAction={runAction} busy={busy} error={error} notice={notice} />}
+    {order && <OrderDrawer key={order.id} order={order} stage={stage} changeStage={setStage} close={() => setActive("")} runAction={runAction} refresh={loadOrders}
+      importTracking={() => importTrackingDemo(order)} busy={busy} error={error} notice={notice} />}
   </div>;
 }
 
@@ -282,7 +317,7 @@ function needsSellerDecision(order: Order) {
 function matchesBusinessFilter(order: Order, filter: string) {
   const { promise, financial, fasterReducesContribution } = order.businessAssessment;
   switch (filter) {
-    case "attention": return order.readiness !== "READY_FOR_DISPATCH_REVIEW" || order.financialReview || order.businessAssessment.financial.belowThreshold;
+    case "attention": return order.analysis.priority.attention;
     case "selected": return Boolean(order.courier);
     case "unselected": return !order.courier;
     case "promise": return ["CONFLICT", "AT_RISK"].includes(promise.status);
@@ -299,9 +334,11 @@ function Readiness({ value }: { value: string }) {
   return <Badge tone={value === "READY_FOR_DISPATCH_REVIEW" ? "green" : value === "REQUIRES_REVIEW" ? "red" : "orange"}>{names[value] || value}</Badge>;
 }
 
-function OrderDrawer({ order, close, busy, error, notice, runAction, choosing, advance }: {
-  order: Order; close: () => void; busy: boolean; error: string; notice: string; choosing: boolean; advance: () => void;
+function OrderDrawer({ order, close, busy, error, notice, runAction, refresh, importTracking, stage, changeStage }: {
+  order: Order; close: () => void; busy: boolean; error: string; notice: string; stage: number; changeStage: (stage: number) => void;
   runAction: (action: string, value?: string, fields?: Record<string, string>) => Promise<{ order: Order; options?: QuoteOption[] } | undefined>;
+  refresh: () => Promise<unknown>;
+  importTracking: () => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [reason, setReason] = useState("");
@@ -334,13 +371,21 @@ function OrderDrawer({ order, close, busy, error, notice, runAction, choosing, a
   const stored = quoteSchema.safeParse(order.quote);
   const quote = stored.success ? stored.data : null;
   const locked = isHandedOver(order.bookingState);
+  const choosing = stage === 3;
+  const advance = () => changeStage(3);
   const ready = order.readiness === "READY_FOR_DISPATCH_REVIEW";
   const marketplace = readBusiness(order.business)?.commitmentType === "MARKETPLACE";
   const bookingCheck = order.actions.find((entry) => entry.action === "CHECK_BOOKING");
   const content = <>
-      <header className="mb-5 flex items-start justify-between gap-2"><div><p className="font-bold text-brand-600">{choosing ? "Step 3 of 3 · Make your decision" : "Step 2 of 3 · Understand your order"}</p><h3 id="order-title" className="text-2xl font-black">{order.orderNumber} · {order.recipient || "Order detail"}</h3></div><Button autoFocus variant="ghost" aria-label="Back to my orders" onClick={close}><X className="h-5 w-5" /> Back</Button></header>
-      <div className="mb-4 flex flex-wrap gap-2"><Readiness value={order.readiness} /><Badge tone="blue">{label(order.bookingState)}</Badge>{order.held && <Badge tone="orange">On hold</Badge>}{order.readinessApprovedAt && <Badge tone="green">Readiness approved</Badge>}</div>
+      <header className="mb-5 flex items-start justify-between gap-2"><div><p className="font-bold text-brand-600">Step {stage} of 3 · {["Import & Verify", "Review Risks & Decisions", "Approve, Act & Monitor"][stage - 1]}</p><h3 id="order-title" className="text-2xl font-black">{order.orderNumber} · {order.recipient || "Order detail"}</h3></div><Button autoFocus variant="ghost" aria-label="Back to my orders" onClick={close}><X className="h-5 w-5" /> Back</Button></header>
+      <div className="mb-4 flex flex-wrap gap-2">{canChangeService(order.bookingState) && <Readiness value={order.readiness} />}<Badge tone="blue">{label(order.bookingState)}</Badge>{order.held && <Badge tone="orange">On hold</Badge>}{canChangeService(order.bookingState) && order.readinessApprovedAt && <Badge tone="green">Readiness approved</Badge>}</div>
       {(error || notice) && <p role={error ? "alert" : "status"} className={`mb-4 rounded-xl p-3 text-sm ${error ? "bg-red-50 text-red-800" : "bg-emerald-50 text-emerald-800"}`}>{error || notice}</p>}
+      <div className="mb-4 flex flex-wrap gap-2" aria-label="Shipment workflow stages">
+        {["Import & Verify", "Review Risks & Decisions", "Approve, Act & Monitor"].map((name, index) => <Button key={name} variant={stage === index + 1 ? "secondary" : "ghost"} aria-pressed={stage === index + 1} onClick={() => changeStage(index + 1)}>{name}</Button>)}
+      </div>
+      {stage >= 2 && !canChangeService(order.bookingState) && <ShipmentDetail id={order.id} lifecycle={order.analysis.lifecycle} commitment={order.analysis.business.promise.date} busy={busy}
+        mockRequest={order.requests.some(({ reference }) => reference.startsWith("DEMO-"))} action={(name, value) => { void runAction(name, value); }}
+        importTracking={order.bookingReference && order.analysis.lifecycle.trackingId && !order.analysis.lifecycle.simulated ? importTracking : undefined} />}
       <section className="my-4 space-y-3 rounded-xl border border-blue-100 bg-blue-50 p-4">
       <div className="flex flex-wrap justify-between gap-2"><h4 className="font-black">Shipment Details &amp; Validation</h4><Badge tone={order.analysis.verification === "VERIFIED" ? "green" : "orange"}>{verificationLabels[order.analysis.verification]}</Badge></div>
       <EvidenceFields fields={[
@@ -358,6 +403,36 @@ function OrderDrawer({ order, close, busy, error, notice, runAction, choosing, a
         ["Stated total", quote ? formatMoney(quote.total) : null], ["Restrictions", quote ? `${quote.maxWeight} kg · ${quote.maxSide} cm per side · ${quote.categories.join(", ")} · ${quote.regions.join(" / ")}` : null],
         ["Verified quotation", quote && !order.exceptions.some((item) => ["SOURCE_RELIABILITY", "CHARGE_DISCREPANCY"].includes(item.code)) ? `${formatMoney(quote.total)} · ${quote.minDays}–${quote.maxDays} days` : "Requires verified evidence"],
       ]} /></div></details></section>
+      <section className="my-4 rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm">
+        <div className="flex flex-wrap justify-between gap-2"><h4 className="font-black">Shipping Verification Result</h4><Readiness value={order.readiness} /></div>
+        {order.analysis.sourceVerification.findings.length ? <ul className="mt-2 space-y-2">
+          {order.analysis.sourceVerification.findings.map((item) => <li key={item.code} className="rounded-lg border bg-white p-3">
+            <p className="font-bold">{label(item.code)}</p><p>{item.evidence}</p>
+            <p className="mt-1 text-xs text-slate-600">{item.source} · {item.timestamp ? day(item.timestamp) : "Source time not supplied"}</p>
+            <p className="mt-1">{item.recommendation}</p><p className="mt-1 text-xs font-semibold">Blocked: {item.blocked.join(", ")}</p>
+            {item.correction === "EDIT" && !locked && <Button className="mt-2" variant="secondary" onClick={() => setEditing(true)}>Correct order</Button>}
+            {item.correction === "REFRESH_QUOTE" && order.serviceCode && !locked && <Button className="mt-2" variant="secondary" disabled={busy} onClick={() => runAction("REFRESH_QUOTE")}>Refresh verified quotation</Button>}
+            {item.correction === "CHECK_BOOKING" && <Button className="mt-2" variant="secondary" disabled={busy} onClick={() => runAction("CHECK_BOOKING")}>Check booking evidence</Button>}
+            {item.code === "SOURCE_PROMISE_CONFLICT" && order.analysis.sourceVerification.marketplaceDate && order.analysis.business.promise.type === "MARKETPLACE" &&
+              <Button className="mt-2" variant="secondary" disabled={busy} onClick={() => runAction("ACCEPT_SOURCE_COMMITMENT", order.analysis.sourceVerification.marketplaceDate ?? undefined)}>Confirm verified marketplace date</Button>}
+          </li>)}</ul> : <p className="mt-2">Available source checks found no conflicting order, quote or tracking references.</p>}
+        <details className="mt-2"><summary className="cursor-pointer font-semibold">Relevant evidence and source policy</summary>
+          <ul className="mt-2 list-disc pl-5">{order.analysis.sourceVerification.provenance.map((source) => <li key={`${source.source}-${source.reference}`}>{source.source} · {source.reference} · {source.timestamp ? day(source.timestamp) : "Timestamp not supplied"}</li>)}</ul>
+          <p className="mt-2">{order.analysis.sourceVerification.policy}</p>
+          {order.analysis.lineItems.length > 0 && <ul className="mt-2 list-disc pl-5">{order.analysis.lineItems.map((item, index) => <li key={`${item.sku}-${index}`}>{item.sku} · {item.quantity} unit(s)</li>)}</ul>}
+        </details>
+      </section>
+      {order.analysis.priority.attention && <section className="my-4 rounded-xl border border-orange-200 bg-orange-50 p-4 text-sm">
+        <h4 className="font-black">Shipping Resolution Planner</h4>
+        <p className="mt-2 font-semibold">{order.analysis.resolution.problem}</p>
+        <p>{order.analysis.resolution.next}</p>
+        <details className="mt-2"><summary className="cursor-pointer font-semibold">Evidence, impact, approval and follow-up</summary>
+          <div className="mt-2 space-y-1"><p>{order.analysis.resolution.evidence}</p><p>{order.analysis.resolution.source} · {day(order.analysis.resolution.observedAt)}</p>
+            <p>{order.analysis.resolution.customerImpact}</p><p>{order.analysis.resolution.financialImpact || "Review the contribution calculation for known financial impact."}</p>
+            {order.analysis.resolution.viableOptions.length > 0 && <p>Verified service options: {order.analysis.resolution.viableOptions.join(", ")}</p>}
+            <p>{order.analysis.resolution.approval} {order.analysis.resolution.executor}</p><p>Latest record: {order.analysis.resolution.outcome}</p>
+            <p>Follow-up: {order.analysis.resolution.followUp}</p></div></details>
+      </section>}
       {editing && <OrderForm order={order} busy={busy} cancel={() => setEditing(false)} save={async (fields) => { if (await runAction("EDIT", undefined, fields)) setEditing(false); }} />}
       <section className="my-5 space-y-3"><h4 className="flex items-center gap-2 text-lg font-black"><ShieldAlert className="h-5 w-5 text-brand-600" /> AI Shipping Problems &amp; Risk Analysis</h4>
         {order.analysis.problems.map((issue, i) => <div className="rounded-xl border border-slate-200 p-3" key={`${issue.code}-${i}`}><div className="flex flex-wrap gap-2"><b className="first-letter:uppercase">{issue.title}</b><Badge tone={issue.severity === "REVIEW" ? "red" : "orange"}>{issue.severity === "REVIEW" ? "Requires verification" : issue.severity === "ADVISORY" ? "Documented risk" : "Verified conflict"}</Badge></div><p className="mt-1 text-sm">{issue.evidence}</p><p className="mt-1 text-sm font-semibold">{issue.correction}</p>
@@ -374,8 +449,14 @@ function OrderDrawer({ order, close, busy, error, notice, runAction, choosing, a
         {!order.analysis.problems.length && <p className="text-sm">No shipping or contribution issue found in the documented evidence.</p>}
       </section>
       <DecisionBrief order={order} choosing={choosing} busy={busy} locked={locked} canSelect={canChangeService(order.bookingState)}
-        compare={() => { void runAction("COMPARE"); }} act={runAction} />
-      {!choosing && <Button className="mb-4" onClick={advance}>Review my options</Button>}
+        compare={() => { void runAction("COMPARE"); }} act={runAction} onCommunicationChange={refresh} />
+      <MarketBenchmark benchmark={order.analysis.benchmark} />
+      {stage === 3 && order.bookingState === "COURIER_SELECTED" && <section className="my-4 rounded-xl border border-orange-200 bg-orange-50 p-4 text-sm">
+        <h4 className="font-black">Review and approve mock booking</h4>
+        <p className="my-2">{quote ? `${quote.courier} · ${quote.service} · ${formatMoney(quote.total)} · ${quote.minDays}–${quote.maxDays} days` : "Verify the current quotation before booking."}</p>
+        <Button disabled={busy || !ready || order.held || order.financialReview || !quote} onClick={() => runAction("BOOK")}>Approve and request mock booking</Button>
+      </section>}
+      {!choosing && <Button className="mb-4" onClick={advance}>Continue to approvals and actions</Button>}
       {choosing && <details className="space-y-3 rounded-xl border p-4"><summary className="cursor-pointer font-bold">Correct, hold, or book</summary><h4 className="flex items-center gap-2 text-lg font-black"><ClipboardCheck className="h-5 w-5 text-brand-600" /> Corrective actions</h4>
         <div className="flex flex-wrap gap-2">
           <Button disabled={busy || locked} variant="secondary" onClick={() => setEditing(!editing)}>Edit order / correct address or parcel</Button>
@@ -383,7 +464,6 @@ function OrderDrawer({ order, close, busy, error, notice, runAction, choosing, a
           {order.source === "BUSINESS_DEMO" && <Button disabled={busy || !order.serviceCode || !canChangeService(order.bookingState)} variant="secondary" onClick={() => runAction("SIMULATE_QUOTE_CHANGE")}>Simulate RM3 rate increase</Button>}
           <Button disabled={busy || locked || (order.held && !ready)} variant="secondary" onClick={() => runAction(order.held ? "RELEASE" : "HOLD")}>{order.held ? "Release hold" : "Hold order"}</Button>
           <Button disabled={busy || locked || !ready || order.held || Boolean(order.readinessApprovedAt)} onClick={() => runAction("APPROVE_READINESS")}><PackageCheck className="h-4 w-4" /> Approve readiness</Button>
-          <Button disabled={busy || !ready || order.held || order.financialReview || order.bookingState !== "COURIER_SELECTED"} onClick={() => runAction("BOOK")}>Create demo booking request</Button>
           {!canChangeService(order.bookingState) && <Button disabled={busy} variant="secondary" onClick={() => runAction("CHECK_BOOKING")}>Check recorded booking status</Button>}
         </div>
         {marketplace ? <p className="text-sm text-slate-600">Marketplace commitments stay in force while an authorised revision request is reviewed.</p> : <div className="flex flex-wrap items-end gap-2"><label><span className="label">Revised delivery commitment</span><input type="date" className="field" value={date} onChange={(event) => setDate(event.target.value)} /></label><Button variant="secondary" disabled={busy || locked || !date} onClick={() => runAction("REVISE_COMMITMENT", date)}>Save revised commitment</Button></div>}

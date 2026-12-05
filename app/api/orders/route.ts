@@ -2,7 +2,7 @@ import { z } from "zod";
 import { importOrders, ordersWithAnalysis } from "@/lib/sme-orders";
 
 const schema = z.object({
-  source: z.enum(["DEMO_API", "BUSINESS_DEMO", "RISK_DEMO", "TRADEOFF_DEMO", "SAMPLE", "CSV", "MANUAL"]),
+  source: z.enum(["DEMO_API", "BUSINESS_DEMO", "RISK_DEMO", "TRADEOFF_DEMO", "LIFECYCLE_DEMO", "SOURCE_DEMO", "SAMPLE", "CSV", "MANUAL"]),
   rows: z.array(z.unknown()).max(100).default([]),
   preview: z.boolean().default(false),
 });

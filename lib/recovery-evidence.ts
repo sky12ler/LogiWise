@@ -1,4 +1,5 @@
 import type { RecoveryCapability } from "./resolution-plan";
+import { playbookResources } from "./operational-sources";
 
 type SourceRecord = {
   event: string;
@@ -11,9 +12,11 @@ type SourceRecord = {
 const demoSource: Record<string, SourceRecord> = {
   "ST-MY-884103": { event: "Held at transit hub", facility: "Shah Alam", reason: "Linehaul route disrupted", permissions: ["route", "eta"] },
   "ST-DELAY-311": { event: "Held at transit hub", facility: "Shah Alam", reason: "Road closure on assigned route", permissions: ["route", "eta"] },
+  "ST-OPS-STALE-01": { event: "Last known at transit hub", facility: "Subang hub", reason: "Dispatch reported a delay but the location evidence requires refresh", permissions: ["route", "eta"] },
   "ST-MY-884086": { event: "Collected", facility: "Puchong depot", reason: "No later transfer scan in demo records" },
   "ST-MISS-311": { event: "Transferred from origin", facility: "Subang hub", reason: "Destination scan absent from demo records" },
   "ST-RED-0900": { event: "Attempt failed; parcel at hub", facility: "Petaling Jaya hub", reason: "Recipient unavailable; one demo attempt remains", permissions: ["redelivery", "pickup"] },
+  "ST-RED-EXHAUSTED": { event: "Final attempt failed; parcel at hub", facility: "Petaling Jaya hub", reason: "Documented mock delivery attempt limit reached. Obtain merchant instructions." },
   "ST-ADR-0510": { event: "Held for address review", facility: "Shah Alam", reason: "Postcode discrepancy; record unlocked before dispatch", permissions: ["correction", "intercept", "route"] },
   "ST-MY-884019": { event: "Delivered", facility: "Petaling Jaya", reason: "Delivery was reported to a different unit", proofOfDelivery: "Demo proof records a handover at unit B-12." },
   "ST-RTN-311": { event: "Held for return at depot", facility: "Subang hub", reason: "Recipient refused delivery; merchant return instruction recorded", permissions: ["return"] },
@@ -32,12 +35,27 @@ export function documentedCapabilities(incident: { trackingId: string; category?
   if (source) limits.capabilities.push("tracking", "pod");
   if (terminal) return limits;
   if (source?.permissions) limits.capabilities.push(...source.permissions);
-  if (/breakdown|driver unavailable/i.test(incident.category || "")) limits.capabilities.push("driver", "route", "eta");
+  if (/breakdown|driver unavailable|capacity shortage/i.test(incident.category || "")) limits.capabilities.push("driver", "route", "eta");
+  if (playbookResources(incident.category || "", incident.trackingId).hubQueue) limits.capabilities.push("hub-priority");
   if (/attempts exhausted|return in progress|return scheduled|redelivery scheduled|pickup scheduled/.test(status)) {
     limits.capabilities = limits.capabilities.filter((item) => !["redelivery", "pickup", "return"].includes(item));
   }
   if (/address locked|out for delivery/.test(status)) limits.capabilities = limits.capabilities.filter((item) => item !== "correction");
   return limits;
+}
+
+export function providerCaseOptions(incident: Parameters<typeof documentedCapabilities>[0]) {
+  const { capabilities } = documentedCapabilities(incident);
+  const recorded = incident.trackingId === "ST-RED-0900" ? [
+    { id: "ST-SLOT-RED-01", capability: "redelivery", detail: "Next supported weekday dispatch slot, 09:00–13:00 MYT. One mock attempt remains." },
+    { id: "ST-PICK-PJ-01", capability: "pickup", detail: "Petaling Jaya hub service desk. Verify recipient instructions and collection identity." },
+  ] : incident.trackingId === "ST-RTN-311" ? [
+    { id: "ST-RETURN-SUB-01", capability: "return", detail: "Subang hub return lane under the recorded demo merchant instructions." },
+  ] : incident.trackingId === "ST-ADR-0510" ? [
+    { id: "ST-ADDR-REVIEW-01", capability: "correction", detail: "Pre-dispatch address review. Supply the recipient-verified correction." },
+    { id: "ST-INT-SHA-01", capability: "intercept", detail: "Shah Alam pre-dispatch carrier review. No physical intercept is assumed." },
+  ] : [];
+  return recorded.filter((option) => capabilities.includes(option.capability as RecoveryCapability));
 }
 
 const operationMap = {
@@ -52,7 +70,11 @@ export function executeDemoCaseOperation(incident: Parameters<typeof documentedC
   if (!Object.hasOwn(operationMap, action)) return null;
   const operation = operationMap[action as keyof typeof operationMap];
   if (!documentedCapabilities(incident).capabilities.includes(operation.capability)) return { error: "The documented shipment state or provider permission does not support this demo operation." } as const;
-  return { status: operation.status, detail: `${operation.label} for ${incident.trackingId} in the demo records. Operator instructions: ${value}` } as const;
+  const option = providerCaseOptions(incident).find(({ capability }) => capability === operation.capability);
+  if (!option) return { error: "No verified provider option was found for this operation." } as const;
+  if (/^ST-(?:SLOT|PICK|RETURN|ADDR|INT)-[A-Z0-9-]+$/.test(value) && value !== option.id) return { error: "The selected provider option is unavailable for this case." } as const;
+  const instructions = value === option.id ? "" : ` Operator instructions: ${value}`;
+  return { status: operation.status, detail: `${operation.label} for ${incident.trackingId} in the demo records. ${option.id} · ${option.detail}${instructions}` } as const;
 }
 
 export function customerReply(category: string, reference: string, facts: { shipmentStatus?: string; trackingSupplied?: boolean; eta?: Date | null; synthetic?: boolean } = {}) {

@@ -2,7 +2,7 @@ import { z } from "zod";
 
 export const bookingStates = ["NOT_BOOKED", "COURIER_SELECTED", "BOOKING_PENDING", "BOOKED", "HANDED_OVER", "DISPATCHED"] as const;
 export const parcelCategories = ["General goods", "Fragile goods", "Perishable goods", "Restricted goods"] as const;
-export const orderActions = ["EDIT", "REFRESH_QUOTE", "SIMULATE_QUOTE_CHANGE", "COMPARE", "SELECT_SERVICE", "REVISE_COMMITMENT", "HOLD", "RELEASE", "APPROVE_READINESS", "BOOK", "CHECK_BOOKING", "VERIFY_BOOKING", "ESCALATE", "APPROVE_BUDGET_EXCEPTION", "RECALCULATE", "PROPOSE_DECISION", "APPROVE_DECISION", "REQUEST_COMMITMENT", "DRAFT_CUSTOMER", "SAVE_DRAFT"] as const;
+export const orderActions = ["EDIT", "REFRESH_QUOTE", "SIMULATE_QUOTE_CHANGE", "COMPARE", "SELECT_SERVICE", "REVISE_COMMITMENT", "ACCEPT_SOURCE_COMMITMENT", "HOLD", "RELEASE", "APPROVE_READINESS", "BOOK", "CHECK_BOOKING", "VERIFY_BOOKING", "CONFIRM_BOOKING", "REFRESH_TRACKING", "REQUEST_COURIER", "CHECK_COURIER_REQUEST", "ESCALATE", "APPROVE_BUDGET_EXCEPTION", "RECALCULATE", "PROPOSE_DECISION", "APPROVE_DECISION", "REQUEST_COMMITMENT", "DRAFT_CUSTOMER", "SAVE_DRAFT"] as const;
 
 const text = z.string().trim().max(160).nullish().transform((value) => value || null);
 const number = z.preprocess((value) => {
@@ -16,7 +16,7 @@ export const orderInput = z.object({
   weightKg: number, lengthCm: number, widthCm: number, heightCm: number,
   budget: number,
   requiredBy: z.preprocess((value) => value === "" || value == null ? null : value, day.nullable()),
-  courier: text, serviceCode: text, bookingReference: text,
+  courier: text, serviceCode: text, bookingReference: text, providerTrackingId: text,
   bookingState: z.preprocess((value) => value || "NOT_BOOKED", z.enum(bookingStates)),
 });
 

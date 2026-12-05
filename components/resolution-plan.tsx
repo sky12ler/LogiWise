@@ -5,6 +5,7 @@ import { CheckCircle2, ClipboardCheck } from "lucide-react";
 import { buildResolutionPlan, incidentCategories, manualReviewSteps, resolutionProgress, type RecoveryCapability } from "@/lib/resolution-plan";
 import { Badge, Button } from "./ui";
 import type { IncidentAnalysis } from "@/lib/incident-analysis";
+import type { DetailedRecovery } from "@/lib/detailed-recovery";
 
 export type PlanIncident = Parameters<typeof buildResolutionPlan>[0] & {
   incidentNumber: string;
@@ -13,7 +14,7 @@ export type PlanIncident = Parameters<typeof buildResolutionPlan>[0] & {
   slaRisk: string;
   slaHours: number | null;
   actions: Array<Parameters<typeof resolutionProgress>[1][number] & { createdAt?: string }>;
-  communications: { message: string; approvalState: string; deliveryState: string }[];
+  communications: { message: string; approvalState: string; deliveryState: string; communication?: unknown }[];
   evidences?: { id: string; note: string | null; fileName: string; mimeType: string }[];
   analysis?: IncidentAnalysis;
 };
@@ -36,10 +37,11 @@ export function FleetSummary({ fleet }: { fleet: FleetView }) {
   </div>;
 }
 
-export function ResolutionPlan({ incident, busy, onAction }: {
+export function ResolutionPlan({ incident, busy, onAction, detailed }: {
   incident: PlanIncident;
   busy: boolean;
   onAction: (action: string, value: string, requireApproval?: boolean) => Promise<void>;
+  detailed?: DetailedRecovery;
 }) {
   const plan = incident.analysis?.plan ?? buildResolutionPlan(incident);
   const { approved, completed, next } = resolutionProgress(plan, incident.actions);
@@ -96,7 +98,10 @@ export function ResolutionPlan({ incident, busy, onAction }: {
         const available = !step.capability || fleet?.capabilities.includes(step.capability);
         const enabled = !closed && !!available && (safeManual || approved && (!done || step.mode === "source") && (step.optional ? !step.after || completed.has(step.after) : next?.id === step.id));
         if (!enabled && !done) return null;
-        const value = stepNotes[step.id] ?? (step.mode === "draft" ? draft?.message ?? "" : "");
+        const fixedTarget = step.id === "PRIORITISE_HUB_QUEUE" ? detailed?.recommended.hubQueue?.destinationQueue
+          : step.id === "RECORD_SLA_ESCALATION" ? detailed?.recommended.service?.policyId
+            : step.id !== "REQUEST_CORRECTION" ? detailed?.candidates.providerOptions.find(({ capability }) => capability === step.capability)?.id : undefined;
+        const value = stepNotes[step.id] ?? (step.mode === "draft" ? draft?.message ?? "" : fixedTarget || "");
         const demoValue = step.id === "UPDATE_ETA" ? "RECALCULATE" : step.mode === "source" ? "REFRESH" : value;
         const recorded = done ? incident.actions.find(({ actionType }) => actionType === step.id) : undefined;
         const failed = !done && incident.actions.find(({ actionType }) => actionType === `${step.id}_FAILED`);
@@ -121,7 +126,8 @@ export function ResolutionPlan({ incident, busy, onAction }: {
                 <option value="">Choose a demo option</option>
                 {step.id === "REASSIGN_DRIVER" ? fleet?.drivers.filter(({ eligible }) => eligible).map((driver) => <option key={driver.id} value={driver.id}>{driver.name} · {driver.remainingKg} kg free</option>) : fleet?.routes.map((route) => <option key={route.id} value={route.id}>{route.name} · {route.etaHours} hours</option>)}
               </select>
-            </> : step.id === "UPDATE_ETA" || step.mode === "source" ? <p className="text-sm">{step.mode === "source" ? "Read the synthetic source and record its result." : "Calculate a demo ETA from the saved route durations."}</p> : <>
+            </> : fixedTarget ? <p className="text-sm">Authorised target: <b>{fixedTarget}</b>. The server verifies this exact target again before execution.</p>
+              : step.id === "UPDATE_ETA" || step.mode === "source" ? <p className="text-sm">{step.mode === "source" ? "Read the synthetic source and record its result." : "Calculate a demo ETA from the saved route durations."}</p> : <>
               <label className="label" htmlFor={`step-${step.id}`}>{step.mode === "draft" ? "Customer draft" : "Finding or decision"}</label>
               <textarea id={`step-${step.id}`} className="field min-h-20" maxLength={4000} value={value} placeholder="Record the verified details and evidence source." onChange={(event) => setStepNotes((notes) => ({ ...notes, [step.id]: event.target.value }))} />
               {step.mode === "draft" && <div className="mt-2 flex flex-wrap items-center gap-2">

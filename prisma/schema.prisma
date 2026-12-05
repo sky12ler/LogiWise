@@ -95,8 +95,11 @@ model SmeOrder {
   quote             Json?
   bookingState      String  @default("NOT_BOOKED")
   bookingReference  String?
+  providerTrackingId String?
   source            String
   sourceReference   String
+  sourceEvidence    Json?
+  communication     Json?
   retrievedAt       DateTime @default(now())
   readiness         String  @default("REQUIRES_REVIEW")
   held              Boolean @default(false)
@@ -110,6 +113,8 @@ model SmeOrder {
   exceptions        ShippingException[]
   actions           SmeAction[]
   requests          SmeBooking[]
+  trackingEvents    SmeTrackingEvent[]
+  courierRequests   SmeCourierRequest[]
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
@@ -161,7 +166,40 @@ model SmeBooking {
   reference String @unique
   serviceCode String
   status    String @default("DEMO_REQUESTED")
+  trackingId String?
+  confirmedAt DateTime?
+  pickupBy DateTime?
+  expectedDelivery DateTime?
+  amountSen Int?
+  providerEvidence Json?
   createdAt DateTime @default(now())
+}
+
+model SmeTrackingEvent {
+  id String @id @default(cuid())
+  orderId String
+  order SmeOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  eventKey String
+  kind String
+  description String
+  source String
+  occurredAt DateTime
+  receivedAt DateTime @default(now())
+  @@unique([orderId, eventKey])
+}
+
+model SmeCourierRequest {
+  id String @id @default(cuid())
+  orderId String
+  order SmeOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  key String
+  reference String @unique
+  kind String
+  state String @default("EXECUTION_PENDING")
+  evidence Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([orderId, key])
 }
 
 model Shipment {
@@ -317,6 +355,7 @@ model CustomerCommunicationDraft {
   message       String
   approvalState String   @default("DRAFT")
   deliveryState String   @default("NOT_SENT")
+  communication Json?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 }

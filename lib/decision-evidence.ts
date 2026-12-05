@@ -12,12 +12,13 @@ export const decisionEvidence = z.object({
   reviewedAt: z.iso.datetime().optional(),
 });
 
-export function evidenceKey(order: OrderFacts & { business: unknown; held: boolean; origin?: string | null; servicePreference?: string | null }) {
+export function evidenceKey(order: OrderFacts & { business: unknown; held: boolean; origin?: string | null; servicePreference?: string | null; sourceEvidence?: unknown }) {
   const facts = [
     order.destination, order.postcode, order.weightKg, order.lengthCm, order.widthCm, order.heightCm,
     order.parcelCategory, order.requiredBy, order.budget, order.courier, order.serviceCode,
     order.quote, order.bookingState, order.bookingReference, order.business, order.held, order.manuallyEscalated,
   ];
   if (order.origin || order.servicePreference) facts.push(order.origin ?? null, order.servicePreference ?? null);
+  if (order.sourceEvidence) facts.push(order.sourceEvidence);
   return createHash("sha256").update(JSON.stringify(facts)).digest("hex");
 }

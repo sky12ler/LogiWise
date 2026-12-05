@@ -36,7 +36,7 @@ export type BootstrapData = {
 };
 
 const nav = {
-  SME: [["Overview", Home, "overview"], ["My Orders", Box, "orders"], ["Orders Needing Attention", AlertTriangle, "exception-center"], ["History", History, "action-center"]],
+  SME: [["Overview", Home, "overview"], ["My Orders", Box, "orders"], ["My Shipments", Truck, "shipments"], ["Orders Needing Attention", AlertTriangle, "exception-center"], ["History", History, "action-center"]],
   LOGISTICS: [["Overview", Home, "overview"], ["Incident Queue", ClipboardList, "incident-queue"], ["Case History", History, "case-history"], ["Team & Drivers", Route, "driver-fleet"]],
   ADMIN: [["Overview", Gauge, "overview"], ["Orders & Incidents", Box, "summaries"], ["Audit Log", History, "audit-log"], ["Integrations", Building2, "integrations"], ["Configuration", Settings, "settings"]],
 } as const;
@@ -100,7 +100,7 @@ export function LogiWiseApp() {
       <div className="mb-5 rounded-xl border border-orange-100 bg-orange-50 p-3"><p className="text-xs font-black uppercase tracking-wider text-brand-600">Demo Mode</p><p className="mt-1 text-xs leading-5 text-slate-600">Navigation only. Not production authentication.</p></div>
       <nav className="space-y-1" aria-label="Workspace">{nav[role].map(([label, Icon, id]) => <a href={`#${id}`} key={label} onClick={() => navigate(id)} aria-current={section === id ? "location" : undefined} className={cn("flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition", section === id ? "bg-brand-500 text-white shadow-lg shadow-orange-100" : "text-slate-600 hover:bg-slate-100 hover:text-navy-950")}><Icon className="h-5 w-5 shrink-0" />{label}</a>)}</nav>
       {role !== "ADMIN" && <details className="mt-auto pt-6 text-sm"><summary className="cursor-pointer font-semibold">Workspace tools</summary><div className="mt-2 space-y-1">
-        {(role === "SME" ? [["Booking records", "shipments"], ["Analytics", "analytics"], ["Settings & integrations", "integrations"]] : [["Analytics", "analytics"], ["Settings & integrations", "settings"]]).map(([label, id]) => <a className="block rounded-lg px-3 py-2 hover:bg-blue-50" href={`#${id}`} key={id} onClick={() => navigate(id)}>{label}</a>)}
+        {(role === "SME" ? [["Analytics", "analytics"], ["Settings & integrations", "integrations"]] : [["Analytics", "analytics"], ["Settings & integrations", "settings"]]).map(([label, id]) => <a className="block rounded-lg px-3 py-2 hover:bg-blue-50" href={`#${id}`} key={id} onClick={() => navigate(id)}>{label}</a>)}
       </div></details>}
     </aside>
     {mobileNav && <button className="fixed inset-0 z-40 bg-navy-950/30 lg:hidden" onClick={() => setMobileNav(false)} aria-label="Close overlay" />}

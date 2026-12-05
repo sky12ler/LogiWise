@@ -11,7 +11,7 @@ describe("condition-based incident plans", () => {
   it.each([
     ["Delay", ["REFRESH_TRACKING", "REVIEW_TRACKING", "UPDATE_ETA", "MONITOR_DELIVERY"]],
     ["Vehicle breakdown", ["IDENTIFY_LOAD", "CHECK_CAPACITY", "REASSIGN_DRIVER", "MONITOR_RECOVERY"]],
-    ["Wrong address", ["VERIFY_ADDRESS", "REQUEST_CORRECTION", "REQUEST_INTERCEPT", "WRONG_DELIVERY_INVESTIGATION"]],
+    ["Wrong address", ["VERIFY_ADDRESS", "REQUEST_CORRECTION", "REQUEST_INTERCEPT"]],
     ["Missing parcel", ["TRACE_PARCEL", "CHECK_LAST_SCAN", "CHECK_POD", "START_INVESTIGATION"]],
     ["Damaged item", ["REVIEW_EVIDENCE", "START_INSPECTION", "CLAIM_POLICY_REVIEW", "CLAIM_OUTCOME"]],
     ["Failed delivery", ["VERIFY_ADDRESS", "SCHEDULE_REDELIVERY", "ARRANGE_PICKUP"]],
@@ -26,6 +26,15 @@ describe("condition-based incident plans", () => {
   it("blocks unsupported categories", () => {
     expect(planFor("Other").checks).not.toHaveLength(0);
     expect(planFor("constructor").steps.map(({ id }) => id)).toEqual(["REQUEST_INFORMATION", "REFRESH_SOURCE"]);
+  });
+
+  it("separates address correction from wrong-delivery investigation and gates operational evidence", () => {
+    expect(planFor("Wrong address").steps.map(({ id }) => id)).not.toContain("WRONG_DELIVERY_INVESTIGATION");
+    expect(planFor("Wrong delivery").steps.map(({ id }) => id)).not.toContain("REQUEST_CORRECTION");
+    expect(planFor("Hub congestion").checks.join(" ")).toContain("hub capacity");
+    expect(planFor("SLA escalation").checks.join(" ")).toContain("SLA policy");
+    const prior = [{ actionType: "APPROVE_PLAN", approvalState: "APPROVED", details: "v3:Wrong address or route problem\nReviewed." }];
+    expect(resolutionProgress(planFor("Wrong delivery"), prior).approved).toBe(true);
   });
 
   it("skips an optional step when determining the next required action", () => {

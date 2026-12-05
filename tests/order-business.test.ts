@@ -49,6 +49,13 @@ describe("verified order contribution", () => {
     expect(alternative).toMatchObject({ contribution: 2000, belowThreshold: true });
     expect(alternative.contribution! - current.contribution!).toBe(-700);
   });
+  it("deducts refunds once and uses a separate surcharge only when the shipping basis is itemised", () => {
+    const gross = facts({ discount: "5", refundTreatment: "ADDITIONAL", refund: "10", sellerShipping: "8", shippingSurcharge: "2", shippingCostBasis: "BASE_PLUS_SURCHARGE" });
+    expect(calculateContribution(gross)).toMatchObject({ revenue: 8500, shipping: 1000, contribution: 1000 });
+    const net = facts({ sellingPrice: "85", revenueBasis: "NET_AFTER_ADJUSTMENTS", discount: "5", refund: "10", sellerShipping: "10", shippingSurcharge: "2" });
+    expect(calculateContribution(net)).toMatchObject({ revenue: 8500, shipping: 1000, contribution: 1000 });
+    expect(calculateContribution(facts({ refundTreatment: "ADDITIONAL" }), 800).missing).toContain("Applicable refund amount");
+  });
 });
 
 describe("promise and approval evidence", () => {

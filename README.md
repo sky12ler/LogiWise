@@ -23,6 +23,10 @@ For an existing V2 database, `npm run db:push` applies the PartyRock output sche
 
 Open [localhost:3000](http://localhost:3000). The role picker stores your choice locally. Direct demo links use `/?role=sme`, `/?role=logistics`, and `/?role=admin`. Demo roles are navigation shortcuts. Production deployment requires authentication and tenant-level authorisation.
 
+V4 adds the seller shipping lifecycle, detailed logistics recovery plans and two new SQLite tables. For the upgrade, scenario walkthrough and provider boundaries, see the [V4 delivery report](docs/v4-delivery.md).
+
+V5 adds source reconciliation, seller business-priority ranking, refund-aware contribution and approved WhatsApp/Gmail compose. The [V5 delivery report](docs/v5-delivery.md) lists supported input fields, fixture scenarios, the additive schema changes and the provider boundaries.
+
 ## Demo walkthrough
 
 Both workspaces guide you through three numbered stages. On a phone, pick an order or case from its card and use **Back** to return. On desktop, the queue and selected record are side by side.

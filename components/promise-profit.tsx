@@ -1,12 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { Calculator, ClipboardCheck, MessageSquare, ShieldCheck } from "lucide-react";
-import { commitmentTypes, moneyFields, moneyMYR, promiseNeedsReview, readBusiness, type BusinessAssessment } from "@/lib/order-business";
+import { Calculator, ClipboardCheck, ShieldCheck } from "lucide-react";
+import { adjustmentFields, commitmentTypes, moneyFields, moneyMYR, promiseNeedsReview, readBusiness, type BusinessAssessment } from "@/lib/order-business";
 import type { ShippingQuote } from "@/lib/shipping-readiness";
 import type { OrderAnalysis, OrderQuoteOption } from "@/lib/sme-orders";
 import { orderRecommendation } from "@/lib/shipping-output";
 import { CourierComparison, EvidenceFields } from "./shipping-output";
+import { CustomerCommunicationPanel } from "./customer-communication";
 import { Badge, Button } from "./ui";
 
 export type QuoteOption = OrderQuoteOption;
@@ -40,6 +41,13 @@ export function BusinessFields({ value }: { value?: unknown }) {
       <label><span className="label">Delivery conditions to verify</span><input name="deliveryConditions" className="field" defaultValue={data?.deliveryConditions || ""} /></label>
       <label><span className="label">Currency</span><input name="currency" className="field" maxLength={3} defaultValue={data?.currency || "MYR"} /></label>
       {moneyFields.map(([name, text]) => <label key={name}><span className="label">{text}</span><input className="field" name={name} inputMode="decimal" defaultValue={amount(data?.[name])} /></label>)}
+      <label><span className="label">Recorded revenue basis</span><select className="field" name="revenueBasis" defaultValue={data?.revenueBasis || "GROSS"}>
+        <option value="GROSS">Gross item revenue</option><option value="NET_AFTER_ADJUSTMENTS">Already net of discounts and refunds</option></select></label>
+      <label><span className="label">Refund treatment</span><select className="field" name="refundTreatment" defaultValue={data?.refundTreatment || ""}>
+        <option value="">No refund information supplied</option><option value="NONE">Confirmed none</option><option value="ADDITIONAL">Deduct a documented refund</option></select></label>
+      <label><span className="label">Recorded shipping cost basis</span><select className="field" name="shippingCostBasis" defaultValue={data?.shippingCostBasis || "TOTAL"}>
+        <option value="TOTAL">Total or verified quote</option><option value="BASE_PLUS_SURCHARGE">Base plus separate surcharge</option></select></label>
+      {adjustmentFields.map(([name, text]) => <label key={name}><span className="label">{text}</span><input className="field" name={name} inputMode="decimal" defaultValue={amount(data?.[name])} /></label>)}
       <label><span className="label">Minimum contribution margin (%)</span><input name="minimumMargin" className="field" inputMode="decimal" defaultValue={amount(data?.minimumMargin)} /></label>
       <label><span className="label">Seller priority</span><select className="field" name="priority" defaultValue={data?.priority || "NORMAL"}><option value="NORMAL">Normal</option><option value="TIME_CRITICAL">Time-critical</option></select></label>
       <label><span className="label">High-priority shortfall (MYR)</span><input name="financialPriorityThreshold" className="field" inputMode="decimal" defaultValue={amount(data?.financialPriorityThreshold)} placeholder="Default 20.00" /></label>
@@ -48,19 +56,19 @@ export function BusinessFields({ value }: { value?: unknown }) {
 }
 
 type DecisionOrder = {
-  courier: string | null; bookingState: string; business: unknown; businessAssessment: BusinessAssessment;
+  id: string; orderNumber: string; courier: string | null; bookingState: string; business: unknown; businessAssessment: BusinessAssessment;
+  communication: unknown; updatedAt: string;
   financialReview: boolean; decisions: SellerDecision[]; customerDraft: string | null; analysis: OrderAnalysis;
 };
-export function DecisionBrief({ order, busy, compare, canSelect, locked, act, choosing = true }: {
+export function DecisionBrief({ order, busy, compare, canSelect, locked, act, onCommunicationChange, choosing = true }: {
   order: DecisionOrder; busy: boolean; compare: () => void; canSelect: boolean; locked: boolean;
   act: (action: string, value?: string) => Promise<unknown>;
+  onCommunicationChange?: () => Promise<unknown>;
   choosing?: boolean;
 }) {
   const { business: { financial, promise, priority, dispatchSoon, majorLoss }, options, check } = order.analysis;
   const info = readBusiness(order.business);
   const [revision, setRevision] = useState("");
-  const [draftEdit, setDraftEdit] = useState<string | null>(null);
-  const draft = draftEdit ?? order.customerDraft ?? "";
   const pending = order.decisions.find((decision) => decision.state === "PENDING_APPROVAL");
   const previouslyApproved = order.financialReview ? order.decisions.find(({ evidence }) => evidence.reviewedAt)?.evidence : undefined;
   const currentBlocked = check.issues.length > 0 || promiseNeedsReview(promise) || financial.problems.length > 0;
@@ -75,19 +83,23 @@ export function DecisionBrief({ order, busy, compare, canSelect, locked, act, ch
         {promise.latest && <p className="mt-1 text-sm">Documented ETA {promise.earliest} to {promise.latest}</p>}<p className="mt-2 text-sm text-slate-700">{promise.evidence}</p>
         {info?.deliveryConditions && <p className="mt-1 text-sm">Conditions to verify: {info.deliveryConditions}</p>}
       </div>
-      <div className="rounded-xl bg-white p-3"><p className="font-bold">Estimated contribution</p>
+      <div className="rounded-xl bg-white p-3"><p className="font-bold">Per-Order Profitability Analysis</p>
         {financial.completeness === "COMPLETE" ? <><p className="mt-1 text-2xl font-black">{moneyMYR(financial.contribution)}</p><p className="text-sm">Margin {margin(financial.margin)} · revenue {moneyMYR(financial.revenue)} · direct costs {moneyMYR(financial.recordedCosts)}</p></>
           : <><p className="mt-2 font-bold">Profitability Cannot Be Verified</p><p className="text-sm">{financial.completeness === "PARTIAL" ? "Partial evidence recorded. " : ""}{financial.missing.length > 0 && `Missing: ${financial.missing.join(", ")}.`}</p></>}
         {financial.problems.map((problem) => <p className="mt-1 text-sm text-red-800" key={problem}>{problem}</p>)}
         {financial.belowThreshold && <p className="mt-2 text-sm font-semibold text-red-800">Below your recorded contribution or margin threshold.</p>}
         {info?.minimumContribution != null && <p className="text-sm">Minimum contribution {moneyMYR(info.minimumContribution)}</p>}
         {info?.minimumMargin != null && <p className="text-sm">Minimum margin {margin(info.minimumMargin / 100)}</p>}
+        {financial.contributionGap !== null && <p className="text-sm">Difference from contribution target {signed(financial.contributionGap)}</p>}
+        {financial.marginGap !== null && <p className="text-sm">Difference from margin target {financial.marginGap.toFixed(2)} percentage points</p>}
       </div>
     </div>
     <p className="text-sm text-slate-700">{dispatchSoon || majorLoss ? `Priority evidence: ${[dispatchSoon && "dispatch is due soon", majorLoss && "recorded shortfall reaches the seller’s financial priority threshold"].filter(Boolean).join("; ")}.` : "Priority reflects documented promise and financial conflicts. Unknown cost data is flagged for verification."}</p>
     {previouslyApproved && <p className="rounded-xl border border-orange-200 bg-white p-3 text-sm">Previously approved shipping {moneyMYR(previouslyApproved.nextCost ?? null)} · current shipping {moneyMYR(financial.shipping)}{previouslyApproved.nextContribution != null && financial.contribution != null ? ` · contribution change ${signed(financial.contribution - previouslyApproved.nextContribution)}` : ""}.</p>}
     <details className="rounded-xl border border-orange-200 bg-white p-3"><summary className="cursor-pointer font-bold">Order economics and source evidence</summary><div className="mt-3"><EvidenceFields fields={[
       ["Recorded revenue", moneyMYR(financial.revenue)], ...moneyFields.map(([key, title]): [string, string] => [title, moneyMYR(info?.[key] ?? null)]),
+      ...adjustmentFields.map(([key, title]): [string, string] => [title, moneyMYR(info?.[key] ?? null)]),
+      ["Revenue basis", info?.revenueBasis === "NET_AFTER_ADJUSTMENTS" ? "Already net of discounts and refunds" : "Gross item revenue less applicable recorded deductions"],
       ["Verified shipping expenditure", moneyMYR(financial.shipping)], ["Total documented direct costs", moneyMYR(financial.recordedCosts)],
     ]} /></div></details>
     <section className="rounded-xl border border-orange-200 bg-white p-3">
@@ -98,12 +110,30 @@ export function DecisionBrief({ order, busy, compare, canSelect, locked, act, ch
       {order.analysis.best?.risks.length ? <p className="mt-2 text-sm"><b>Watch out:</b> {order.analysis.best.risks.join(" ")}</p> : null}
       {choosing && !order.courier && canSelect && order.analysis.best && <Button className="mt-3" variant="secondary" disabled={busy} onClick={() => act("PROPOSE_DECISION", order.analysis.best?.code)}>Review recommended courier</Button>}
     </section>
-    {choosing && <><div className="flex flex-wrap gap-2">
-      <Button disabled={busy || locked} variant="secondary" onClick={compare}>Review financial trade-off</Button>
+    {options.some(({ suitability }) => suitability === "VERIFIED") && <section className="space-y-2">
+      <h4 className="font-black">Shipping Promise vs Profit Decision Comparison</h4>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <div className="rounded-xl border bg-white p-3 text-sm"><p className="font-bold">Current arrangement</p><p>{order.courier || "Courier unselected"}</p>
+          <p>Shipping {moneyMYR(financial.shipping)}</p><p>Contribution {moneyMYR(financial.contribution)} · {margin(financial.margin)}</p><PromiseBadge status={promise.status} /></div>
+        {options.filter(({ suitability, code }) => suitability === "VERIFIED" && code !== order.analysis.currentServiceCode).slice(0, 2).map((option) => {
+          const potential = option.business.financial;
+          const difference = potential.contribution === null || financial.contribution === null ? null : potential.contribution - financial.contribution;
+          return <div className="rounded-xl border bg-white p-3 text-sm" key={option.code}><p className="font-bold">{option.quote.courier} · {option.quote.service}</p>
+            <p>Shipping {moneyMYR(option.cost)} · {option.quote.minDays}–{option.days} days</p><p>Contribution {moneyMYR(potential.contribution)} · {margin(potential.margin)}</p>
+            {difference !== null && <p>{signed(difference)} contribution vs current</p>}
+            {potential.contributionGap !== null && <p>{signed(potential.contributionGap)} vs target</p>}
+            <p className="my-1"><PromiseBadge status={option.business.promise.status} /></p><p>Seller approval required before changing service.</p>
+          </div>;
+        })}
+      </div>
+    </section>}
+    <div className="flex flex-wrap gap-2">
+      {canSelect && <Button disabled={busy || locked} variant="secondary" onClick={compare}>Review financial trade-off</Button>}
+      {choosing && <>
       <Button disabled={busy || locked || !order.courier || currentBlocked} variant="secondary" onClick={() => act("PROPOSE_DECISION", "KEEP_SERVICE")}>Propose keeping current service</Button>
       <Button disabled={busy} variant="secondary" onClick={() => act("RECALCULATE")}><Calculator className="h-4 w-4" /> Recalculate and revalidate</Button>
+      </>}
     </div>
-    </>}
     {options.length > 0 && <CourierComparison rows={options.map((option) => {
       const alternative = option.business.financial;
       const change = alternative.contribution !== null && financial.contribution !== null ? alternative.contribution - financial.contribution : null;
@@ -130,8 +160,9 @@ export function DecisionBrief({ order, busy, compare, canSelect, locked, act, ch
       <Button className="mt-3" disabled={busy} onClick={() => act("APPROVE_DECISION", pending.id)}><ShieldCheck className="h-4 w-4" />{pending.evidence.previousCost != null && (pending.evidence.nextCost ?? 0) > pending.evidence.previousCost ? "Approve increased shipping cost" : "Approve shipping decision"}</Button>
     </section>}
     <details className="rounded-xl border bg-white p-3"><summary className="cursor-pointer font-bold">Customer message and commitment request</summary>
-      <div className="mt-3 flex flex-wrap gap-2"><Button disabled={busy} variant="secondary" onClick={async () => { if (await act("DRAFT_CUSTOMER")) setDraftEdit(null); }}><MessageSquare className="h-4 w-4" /> Generate editable draft</Button><Badge>Local draft · unsent</Badge></div>
-      {order.customerDraft !== null && <div className="mt-3"><label className="label" htmlFor="sme-customer-draft">Customer message</label><textarea id="sme-customer-draft" className="field min-h-24" value={draft} onChange={(event) => setDraftEdit(event.target.value)} /><Button className="mt-2" disabled={busy || !draft.trim()} variant="secondary" onClick={async () => { if (await act("SAVE_DRAFT", draft)) setDraftEdit(null); }}>Save draft</Button></div>}
+      <div className="mt-3"><CustomerCommunicationPanel key={order.updatedAt} workspace="SME" id={order.id} busy={busy} initialDetails={order.communication}
+        initialMessage={order.customerDraft || ""} subject={`Shipping update for ${order.orderNumber}`} onChanged={onCommunicationChange}
+        generate={(clarify) => act("DRAFT_CUSTOMER", clarify ? "CLARIFICATION" : undefined)} /></div>
       <label className="mt-3 block"><span className="label">Proposed commitment revision and reason</span><textarea className="field" value={revision} onChange={(event) => setRevision(event.target.value)} /></label>
       <Button className="mt-2" disabled={busy || !revision.trim()} variant="secondary" onClick={async () => { if (await act("REQUEST_COMMITMENT", revision)) setRevision(""); }}>Request authorised revision</Button>
     </details>

@@ -53,7 +53,7 @@ export function prioritiseIncident(input: IncidentInput) {
   const category = input.category.toLowerCase();
   const impact = (input.customerImpact || "").toLowerCase();
   const text = `${category} ${input.description.toLowerCase()} ${impact}`;
-  const severe = /missing parcel|parcel (?:missing|lost)|lost parcel|injury|theft|wrong delivery|medical equipment|breakdown|driver unavailable|staff safety|leaking unknown/.test(text);
+  const severe = /missing parcel|parcel (?:missing|lost)|lost parcel|injury|theft|wrong delivery|medical equipment|breakdown|driver unavailable|capacity shortage|sla escalation|staff safety|leaking unknown/.test(text);
   const cosmetic = category === "damaged packaging" && /(?:item|contents) (?:is |are )?intact/.test(text);
   const damaged = !cosmetic && /damage|broken|leak|crushed|torn/.test(text);
   const delayed = /\b(?:delay(?:ed)?|late|stuck)\b/.test(text);
@@ -70,6 +70,6 @@ export function prioritiseIncident(input: IncidentInput) {
           : "The reported severity or customer impact requires prompt review";
     return { priority: "HIGH", priorityReason: `${reason}${slaRisk === "AT_RISK" ? " and the supplied SLA is at risk" : ""}.`, slaRisk, nextAction: severe ? "Escalate and contact carrier immediately" : "Contact customer and obtain an updated ETA", requiresReview: false };
   }
-  if (damaged || delayed) return { priority: "MEDIUM", priorityReason: damaged ? "Damage was reported. Verify the affected item and supporting evidence before deciding a remedy." : "A delay was reported. Check tracking and any documented timing commitments.", slaRisk, nextAction: damaged ? "Review evidence and assess the appropriate remedy" : "Obtain carrier update and notify customer", requiresReview: false };
+  if (damaged || delayed || category === "hub congestion") return { priority: "MEDIUM", priorityReason: damaged ? "Damage was reported. Verify the affected item and supporting evidence before deciding a remedy." : category === "hub congestion" ? "A sorting backlog requires a verified priority-processing plan." : "A delay was reported. Check tracking and any documented timing commitments.", slaRisk, nextAction: damaged ? "Review evidence and assess the appropriate remedy" : "Obtain the next verified operating update", requiresReview: false };
   return { priority: "LOW", priorityReason: cosmetic ? "The customer reports cosmetic packaging damage and confirms the contents are intact." : "The supplied report indicates limited impact and does not establish urgency.", slaRisk, nextAction: "Verify status and monitor to completion", requiresReview: false };
 }

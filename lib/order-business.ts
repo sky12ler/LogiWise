@@ -7,6 +7,10 @@ export const moneyFields = [
   ["paymentFees", "Payment fees"], ["otherCosts", "Other fulfilment costs"], ["sellerShipping", "Recorded seller-paid shipping"],
   ["minimumContribution", "Minimum order contribution"],
 ] as const;
+export const adjustmentFields = [
+  ["refund", "Additional refund"], ["shippingSurcharge", "Separate shipping surcharge"],
+  ["maximumShippingIncrease", "Acceptable additional shipping cost"], ["highValueOrderThreshold", "High-value order review threshold"],
+] as const;
 export const commitmentTypes = ["SELLER", "MARKETPLACE", "REQUEST"] as const;
 const moneyInput = z.union([z.string(), z.number()]).nullish().transform((value, context) => {
   const raw = value == null ? "" : String(value).trim();
@@ -33,6 +37,10 @@ export const businessInput = z.object({
   commitmentSource: optionalText, platform: optionalText, deliveryConditions: optionalText,
   priority: z.preprocess((value) => value || "NORMAL", z.enum(["NORMAL", "TIME_CRITICAL"])),
   financialPriorityThreshold: moneyInput,
+  refund: moneyInput, shippingSurcharge: moneyInput, maximumShippingIncrease: moneyInput, highValueOrderThreshold: moneyInput,
+  revenueBasis: z.preprocess((value) => value || "GROSS", z.enum(["GROSS", "NET_AFTER_ADJUSTMENTS"])),
+  shippingCostBasis: z.preprocess((value) => value || "TOTAL", z.enum(["TOTAL", "BASE_PLUS_SURCHARGE"])),
+  refundTreatment: z.preprocess((value) => value || null, z.enum(["NONE", "ADDITIONAL"]).nullable()),
 });
 export const businessSchema = z.object({
   ...storedMoneyShape,
@@ -41,6 +49,11 @@ export const businessSchema = z.object({
   commitmentType: z.enum(commitmentTypes).nullable(), commitmentSource: z.string().nullable(), platform: z.string().nullable(),
   deliveryConditions: z.string().nullable(), priority: z.enum(["NORMAL", "TIME_CRITICAL"]),
   financialPriorityThreshold: cents.nullable(),
+  refund: cents.nullable().optional(), shippingSurcharge: cents.nullable().optional(),
+  maximumShippingIncrease: cents.nullable().optional(), highValueOrderThreshold: cents.nullable().optional(),
+  revenueBasis: z.enum(["GROSS", "NET_AFTER_ADJUSTMENTS"]).optional(),
+  shippingCostBasis: z.enum(["TOTAL", "BASE_PLUS_SURCHARGE"]).optional(),
+  refundTreatment: z.enum(["NONE", "ADDITIONAL"]).nullable().optional(),
 });
 export type BusinessFacts = z.infer<typeof businessSchema>;
 export function readBusiness(value: unknown) {
@@ -55,27 +68,43 @@ export const moneyMYR = (amount: number | null) => amount === null ? "Unavailabl
 export const malaysiaDate = (date: Date) => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Kuala_Lumpur" }).format(date);
 
 export function calculateContribution(business: BusinessFacts | null, quoteShipping: number | null = null, asAlternative = false) {
-  const zero = { currency: business?.currency || "MYR", revenue: null, recordedRevenue: 0, recordedCosts: 0, contribution: null, margin: null, shipping: null, belowThreshold: false };
+  const zero = { currency: business?.currency || "MYR", revenue: null, recordedRevenue: 0, recordedCosts: 0, contribution: null, margin: null, shipping: null, belowThreshold: false, contributionGap: null, marginGap: null, negative: false };
   if (!business || business.currency !== "MYR") {
     return { ...zero, completeness: "UNVERIFIED" as const, missing: [business ? "Supported currency (MYR)" : "Recorded order economics"], problems: [] as string[] };
   }
-  const shipping = asAlternative ? quoteShipping : business.sellerShipping ?? quoteShipping;
-  const revenueKeys = ["sellingPrice", "discount", "customerShipping"] as const;
+  const itemised = !asAlternative && business.shippingCostBasis === "BASE_PLUS_SURCHARGE";
+  const shipping = itemised ? business.sellerShipping != null && business.shippingSurcharge != null ? business.sellerShipping + business.shippingSurcharge : null
+    : asAlternative ? quoteShipping : business.sellerShipping ?? quoteShipping;
+  const net = business.revenueBasis === "NET_AFTER_ADJUSTMENTS";
+  const additionalRefund = !net && business.refundTreatment !== "NONE" && (business.refundTreatment === "ADDITIONAL" || business.refund != null);
+  const revenueKeys: Array<"sellingPrice" | "discount" | "customerShipping"> = net ? ["sellingPrice", "customerShipping"] : ["sellingPrice", "discount", "customerShipping"];
   const missing: string[] = [...revenueKeys, ...costs].filter((key) => business[key] === null).map((key) => labels[key]);
-  if (shipping === null) missing.push("Seller-paid shipping");
-  const recordedRevenue = (business.sellingPrice ?? 0) - (business.discount ?? 0) + (business.customerShipping ?? 0);
+  if (additionalRefund && business.refund == null) missing.push("Applicable refund amount");
+  if (shipping === null) {
+    if (!itemised || business.sellerShipping == null) missing.push("Seller-paid shipping");
+    if (itemised && business.shippingSurcharge == null) missing.push("Documented shipping surcharge");
+  }
+  const recordedRevenue = (business.sellingPrice ?? 0) - (net ? 0 : business.discount ?? 0)
+    - (additionalRefund ? business.refund ?? 0 : 0) + (business.customerShipping ?? 0);
   const recordedCosts = costs.reduce((sum, key) => sum + (business[key] ?? 0), 0) + (shipping ?? 0);
-  const revenue = revenueKeys.every((key) => business[key] !== null) ? recordedRevenue : null;
-  const problems = business.discount !== null && business.sellingPrice !== null && business.discount > business.sellingPrice ? ["Discount exceeds the recorded selling price."] : [];
+  const revenue = revenueKeys.every((key) => business[key] !== null) && (!additionalRefund || business.refund != null) ? recordedRevenue : null;
+  const problems = [
+    !net && business.discount !== null && business.sellingPrice !== null && business.discount > business.sellingPrice ? "Discount exceeds the recorded selling price." : "",
+    business.refundTreatment === "NONE" && (business.refund ?? 0) > 0 ? "A refund was entered even though the order says none applies." : "",
+    revenue !== null && revenue < 0 ? "The reviewed deductions exceed the recorded revenue." : "",
+  ].filter(Boolean);
   const complete = missing.length === 0 && !problems.length;
   const contribution = complete ? recordedRevenue - recordedCosts : null;
   const margin = contribution !== null && recordedRevenue > 0 ? Math.round(contribution * 10000 / recordedRevenue) / 100 : null;
   const marginBelow = contribution !== null && recordedRevenue > 0 && business.minimumMargin !== null
     && BigInt(contribution) * BigInt(10000) < BigInt(recordedRevenue) * BigInt(business.minimumMargin);
-  const belowThreshold = marginBelow || (contribution !== null && business.minimumContribution !== null && contribution < business.minimumContribution);
+  const negative = contribution !== null && contribution < 0;
+  const contributionGap = contribution !== null && business.minimumContribution !== null ? contribution - business.minimumContribution : null;
+  const marginGap = margin !== null && business.minimumMargin !== null ? Math.round((margin - business.minimumMargin / 100) * 100) / 100 : null;
+  const belowThreshold = negative || marginBelow || (contributionGap !== null && contributionGap < 0);
   const knownInputs = Object.values(business).some((field) => typeof field === "number");
   const completeness = complete ? "COMPLETE" : !problems.length && knownInputs ? "PARTIAL" : "UNVERIFIED";
-  return { currency: business.currency, completeness, missing, problems, revenue, recordedRevenue, recordedCosts, contribution, margin, shipping, belowThreshold } as const;
+  return { currency: business.currency, completeness, missing, problems, revenue, recordedRevenue, recordedCosts, contribution, margin, shipping, belowThreshold, contributionGap, marginGap, negative } as const;
 }
 
 export function promiseDeadline(order: BusinessOrder) {

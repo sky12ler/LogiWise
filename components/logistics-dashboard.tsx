@@ -13,6 +13,8 @@ import { Badge, Button, Empty } from "./ui";
 import { WorkflowSteps } from "./workflow-steps";
 import { sourceEvidence } from "@/lib/recovery-evidence";
 import { malaysiaDate } from "@/lib/order-business";
+import { RecoveryDetails, useRecoveryDetails } from "./detailed-recovery";
+import { CustomerCommunicationPanel } from "./customer-communication";
 import { useAssistantRecord } from "./assistant-workspace";
 
 type Incident = BootstrapData["incidents"][number];
@@ -72,7 +74,13 @@ export function LogisticsDashboard({ data, refresh }: { data: BootstrapData; ref
   const selected = data.incidents.find((incident) => incident.id === selectedId) || incidents[0];
   const assistantCase = stage > 1 && showCase && selected?.id === selectedId ? selected : undefined;
   useAssistantRecord(assistantCase?.id, assistantCase?.incidentNumber);
-  const pick = (id: string) => { setSelectedId(id); setStage(2); setShowCase(true); setFleet(undefined); };
+  const pick = (id: string) => {
+    const existing = data.incidents.find((entry) => entry.id === id);
+    setSelectedId(id);
+    setStage(existing?.actions.some(({ actionType }) => actionType === "APPROVE_PLAN") || existing?.status === "ESCALATED" ? 3 : 2);
+    setShowCase(true);
+    setFleet(undefined);
+  };
   useEffect(() => {
     const navigate = (event: Event) => {
       const id = (event as CustomEvent<string>).detail;
@@ -107,7 +115,7 @@ export function LogisticsDashboard({ data, refresh }: { data: BootstrapData; ref
     if (result.incidents.length) {
       await refresh();
       setManual(false); setSearch(""); setPriority("ALL"); setStatus("ALL");
-      const batchImport = payload.file instanceof File || Array.isArray(payload.rows) || payload.source === "REFERENCE_DEMO";
+      const batchImport = payload.file instanceof File || Array.isArray(payload.rows) || ["REFERENCE_DEMO", "OPS_DEMO"].includes(String(payload.source || ""));
       setBatch(batchImport ? result.rows.flatMap((row) => row.incidentNumber ? [row.incidentNumber] : []) : []);
       if (!batchImport) pick(result.incidents[0].id);
       else { setSelectedId(""); setShowCase(false); setStage(2); requestAnimationFrame(() => document.getElementById("incident-queue")?.scrollIntoView()); }
@@ -124,7 +132,8 @@ export function LogisticsDashboard({ data, refresh }: { data: BootstrapData; ref
   const action: IncidentActions = async (name, value, protectedAction = false) => {
     if (!selected) return;
     if (!value.trim()) { setError("Enter a finding or reason."); return; }
-    if (protectedAction && !window.confirm(`Confirm ${label(name).toLowerCase()} for ${selected.incidentNumber}?`)) return;
+    const specific = ["REASSIGN_DRIVER", "REROUTE", "PRIORITISE_HUB_QUEUE", "RECORD_SLA_ESCALATION", "SCHEDULE_REDELIVERY", "ARRANGE_PICKUP", "ARRANGE_RETURN"].includes(name);
+    if (protectedAction && !window.confirm(`Confirm ${label(name).toLowerCase()} for ${selected.incidentNumber}${specific ? ` using ${value}` : ""}?`)) return;
     await run(async () => {
       try {
         await json(`/api/incidents/${selected.id}`, {
@@ -155,7 +164,7 @@ export function LogisticsDashboard({ data, refresh }: { data: BootstrapData; ref
       <h2 className="mt-1 text-3xl font-black">Delivery Exception Management</h2>
       <p className="mt-2 text-slate-600">Identify urgent incidents, review evidence-backed recovery plans and coordinate resolution.</p>
     </header>
-    <WorkflowSteps labels={["Bring In Incidents", "Review Priority & Recovery Plan", "Approve & Track Resolution"]} current={stage} choose={(step) => {
+    <WorkflowSteps labels={["Import or Sync", "Analyse, Prioritise & Plan", "Approve, Execute & Monitor"]} current={stage} choose={(step) => {
       if (step === 3 && !selected) return;
       setStage(step); if (step > 1 && selected) setShowCase(true);
       if (step === 1) { setShowCase(false); document.getElementById("single-incident")?.scrollIntoView(); }
@@ -180,6 +189,7 @@ export function LogisticsDashboard({ data, refresh }: { data: BootstrapData; ref
           <Button disabled={busy} variant="secondary" onClick={() => submit({ source: "PLAYBOOK_DEMO" })}><RefreshCw className="h-4 w-4" /> Sync demo incidents</Button>
           <Button disabled={busy} variant="secondary" onClick={() => submit({ source: "REFERENCE_DEMO" })}>Load PartyRock 10-case queue</Button>
           <Button disabled={busy} variant="secondary" onClick={() => submit({ source: "DAMAGE_DEMO" })}>Try reported damage</Button>
+          <Button disabled={busy} variant="secondary" onClick={() => submit({ source: "OPS_DEMO" })}>Load advanced recovery demos</Button>
           <Button disabled={busy} variant="secondary" onClick={() => setManual(!manual)}>Add single incident</Button>
           <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm font-bold"><FileUp className="h-4 w-4" /> Import incident CSV<input className="sr-only" disabled={busy} type="file" accept=".csv,text/csv" onChange={(event) => { const file = event.target.files?.[0]; if (file) void previewFile(file); event.target.value = ""; }} /></label>
           <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm font-bold"><FileUp className="h-4 w-4" /> Import incident PDF<input className="sr-only" disabled={busy} type="file" accept=".pdf,application/pdf" onChange={(event) => { const file = event.target.files?.[0]; if (file) void previewPdf(file); event.target.value = ""; }} /></label>
@@ -224,7 +234,7 @@ export function LogisticsDashboard({ data, refresh }: { data: BootstrapData; ref
         </tr>)}</tbody></table></div></> : <div className="p-4"><Empty>No incidents match these filters.</Empty></div>}
       </section>
       <section id="case-management" className={`card min-w-0 scroll-mt-24 p-4 ${showCase ? "" : "hidden xl:block"}`}>
-        {selected && stage > 1 ? <IncidentDetails key={selected.id} incident={selected} busy={busy} action={action} attach={attach} stage={stage} advance={() => setStage(3)} back={() => { setStage(2); setShowCase(false); }} />
+        {selected && stage > 1 ? <IncidentDetails key={selected.id} incident={selected} busy={busy} action={action} attach={attach} refresh={refresh} stage={stage} advance={() => setStage(3)} back={() => { setStage(2); setShowCase(false); }} />
           : <Empty>Choose a case from the queue to review its recovery plan.</Empty>}
       </section>
     </div>
@@ -248,9 +258,9 @@ function Priority({ value }: { value: string }) {
   return <Badge tone={value === "HIGH" ? "red" : value === "MEDIUM" ? "orange" : value === "LOW" ? "green" : "purple"}>{label(value)}</Badge>;
 }
 
-function IncidentDetails({ incident, busy, action, stage, advance, back, attach }: {
+function IncidentDetails({ incident, busy, action, stage, advance, back, attach, refresh }: {
   incident: Incident; busy: boolean; action: IncidentActions; stage: number;
-  advance: () => void; back: () => void; attach: (file: File) => void;
+  advance: () => void; back: () => void; attach: (file: File) => void; refresh: () => Promise<void>;
 }) {
   const [staff, setStaff] = useState(incident.assignedStaff || "Aina Rahman");
   const [priority, setPriority] = useState(incident.analysis.priority);
@@ -260,6 +270,7 @@ function IncidentDetails({ incident, busy, action, stage, advance, back, attach 
   const [tab, setTab] = useState<"analysis" | "details" | "history">("analysis");
   const { plan, evidence, next, review, sla, priorityReason } = incident.analysis;
   const source = sourceEvidence(incident.trackingId);
+  const recovery = useRecoveryDetails(incident.id, incident.updatedAt);
   return <div className="space-y-4">
     <Button className="xl:hidden" variant="ghost" onClick={back}>Back to incident queue</Button>
     <div className="flex flex-wrap items-start justify-between gap-2"><div><p className="text-sm font-bold text-brand-600">Selected case</p><h3 className="text-xl font-black">{incident.incidentNumber} · {incident.category}</h3><p className="text-sm text-slate-600">Updated {formatDate(incident.updatedAt)}</p></div><Priority value={priorityOf(incident)} /></div>
@@ -285,9 +296,13 @@ function IncidentDetails({ incident, busy, action, stage, advance, back, attach 
           {plan.checks.length > 0 && plan.conditionalSteps.length > 0 && <details className="mt-2"><summary className="cursor-pointer font-semibold">Recovery after evidence review</summary><ol className="list-decimal pl-5">{plan.conditionalSteps.filter(({ optional }) => !optional).map(({ id, label }) => <li key={id}>{label}</li>)}</ol></details>}
         </div>}
       </div>
+      <RecoveryDetails {...recovery} />
       {stage < 3 ? <div className="flex flex-wrap gap-2"><Button onClick={advance}>Review recovery plan</Button><Button variant="secondary" onClick={() => setTab("details")}>View evidence</Button></div>
-        : <ResolutionPlan key={incident.category} incident={incident} busy={busy} onAction={action} />}
-      <CustomerResponseDraft incident={incident} busy={busy} choosing={stage === 3} action={action} />
+        : <ResolutionPlan key={incident.category} incident={incident} busy={busy} onAction={action} detailed={recovery?.plan} />}
+      <CustomerCommunicationPanel key={incident.updatedAt + (incident.actions[0]?.createdAt || "")} workspace="LOGISTICS" id={incident.id} busy={busy} readonly={resolved}
+        initialDetails={incident.communications[0]?.communication} initialMessage={incident.communications[0]?.message || ""}
+        subject={`Delivery update for ${incident.incidentNumber}`} onChanged={refresh}
+        generate={() => action("GENERATE_DRAFT", "Generate from documented case evidence")} />
     </>}
     {tab === "details" && <>
       <div className="rounded-xl bg-slate-50 p-3 text-sm"><b>Shipment:</b> {incident.shipmentStatus || "Not supplied"} · <b>Assignee:</b> {incident.assignedStaff || "Unassigned"}<p className="mt-2">{source ? `${source.event} · ${source.facility} · ${source.reason} · ${source.retrievedFrom}` : "There is no matching synthetic tracking record."}</p>
@@ -314,29 +329,4 @@ function IncidentDetails({ incident, busy, action, stage, advance, back, attach 
     </details>}
     {tab === "history" && <div className="border-t pt-4"><h4 className="font-bold">Case history</h4>{incident.actions.length ? <ul className="mt-2 max-h-60 divide-y overflow-auto text-sm">{incident.actions.map((entry, index) => <li className="py-2" key={`${entry.actionType}-${index}`}><b>{label(entry.actionType)}</b>{entry.createdAt && <> · {formatDate(entry.createdAt)}</>}<p className="break-words">{entry.details.replace(/^v\d+:[^\n]+\n/, "")}</p></li>)}</ul> : <p className="mt-2 text-sm text-slate-600">No recovery actions recorded.</p>}</div>}
   </div>;
-}
-
-function CustomerResponseDraft({ incident, busy, choosing, action }: { incident: Incident; busy: boolean; choosing: boolean; action: IncidentActions }) {
-  const draft = incident.communications[0];
-  const [edit, setEdit] = useState<{ message: string; original: string }>();
-  const [notice, setNotice] = useState("");
-  const saved = draft?.message || "";
-  const value = edit?.original === saved ? edit.message : saved;
-  const closed = incident.status === "RESOLVED";
-  return <section className="space-y-2 rounded-xl border border-slate-200 p-4" aria-label="Customer Response Draft">
-    <div className="flex flex-wrap justify-between gap-2"><h4 className="font-black">Customer Response Draft</h4><Badge tone={draft?.approvalState === "APPROVED" ? "green" : "slate"}>{draft?.approvalState === "APPROVED" ? "Approved · unsent" : "Local draft · unsent"}</Badge></div>
-    <textarea className="field min-h-36" aria-label="Edit customer draft" value={value} readOnly={closed}
-      maxLength={4000} onChange={(event) => setEdit({ original: saved, message: event.target.value })} />
-    <div className="flex flex-wrap gap-2">
-      {!closed && <><Button variant="secondary" disabled={busy} onClick={async () => { await action("GENERATE_DRAFT", "Generate from documented case evidence"); setEdit(undefined); }}>Regenerate Draft</Button>
-        <Button variant="secondary" disabled={busy || !value.trim() || value === saved} onClick={() => action("DRAFT_MESSAGE", value)}>Save Draft</Button>
-        {choosing && <Button disabled={busy || !value.trim()} onClick={() => action("APPROVE_DRAFT", value, true)}>Approve Message</Button>}</>}
-      <Button variant="secondary" disabled={!value.trim()} onClick={async () => {
-        try { await navigator.clipboard.writeText(value); setNotice("Message copied."); }
-        catch { setNotice("Select the draft text to copy it."); }
-      }}>Copy Message</Button>
-    </div>
-    <p className="text-sm text-slate-600">Gmail and WhatsApp sending are disconnected.</p>
-    {notice && <p role="status" className="text-sm">{notice}</p>}
-  </section>;
 }

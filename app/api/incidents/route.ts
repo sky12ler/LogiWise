@@ -22,8 +22,18 @@ const playbookSamples = [
   { incidentNumber: "ST-SAMPLE-REVIEW", trackingId: "ST-UNK-311", category: "Other", description: "The submitted notes do not establish what happened. Request the original dispatch record.", shipmentStatus: "Unknown" },
 ];
 const damageSample = { incidentNumber: "ST-SAMPLE-REPORTED-DAMAGE", category: "Damaged item", description: "Item inside parcel broken." };
+const operationsSamples = [
+  { incidentNumber: "ST-OPS-HUB-01", trackingId: "ST-OPS-HUB-01", category: "Hub congestion", description: "Verified Subang intake backlog and reserve lane require supervisor review.", shipmentStatus: "Held for sort" },
+  { incidentNumber: "ST-OPS-CAP-01", trackingId: "ST-OPS-CAP-01", category: "Capacity shortage", description: "Two domestic parcels are held after the assigned van became unavailable.", shipmentStatus: "Held for dispatcher review", affectedVehicleId: "ST-VAN-03" },
+  { incidentNumber: "ST-OPS-SLA-01", trackingId: "ST-OPS-SLA-01", category: "SLA escalation", description: "Documented priority service commitment requires service-owner review.", shipmentStatus: "Held pending source review", slaHours: 3 },
+  { incidentNumber: "ST-OPS-ATTEMPTS-01", trackingId: "ST-RED-EXHAUSTED", category: "Failed delivery", description: "The confirmed retry limit has been reached; parcel remains at the depot.", shipmentStatus: "Attempts exhausted" },
+  { incidentNumber: "ST-OPS-STALE-01", trackingId: "ST-OPS-STALE-01", category: "Delay", description: "Dispatch reported a delay and the location snapshot is stale.", shipmentStatus: "Held at hub", slaHours: 6 },
+];
 function classify(description: string) {
   const conditions = [
+    [/hub congestion|sorting backlog/i, "Hub congestion"],
+    [/capacity shortage/i, "Capacity shortage"],
+    [/sla escalation/i, "SLA escalation"],
     [/vehicle breakdown|van broke down/i, "Vehicle breakdown"],
     [/driver unavailable/i, "Driver unavailable"],
     [/parcel damaged|crushed|broken item|item inside parcel broken/i, "Damaged item"],
@@ -45,9 +55,10 @@ export async function POST(request: Request) {
   const payload = document ? { rows: parseIncidentDocument(document.text), source: "BATCH_PDF", preview: form?.get("preview") === "true" }
     : await request.json().catch(() => null);
   if (!payload || typeof payload !== "object") return Response.json({ error: "Provide incident records." }, { status: 400 });
-  const sync = ["DEMO_API", "PLAYBOOK_DEMO", "SAMPLE", "REFERENCE_DEMO", "DAMAGE_DEMO"].includes(payload.source);
+  const sync = ["DEMO_API", "PLAYBOOK_DEMO", "SAMPLE", "REFERENCE_DEMO", "DAMAGE_DEMO", "OPS_DEMO", "EVENT_DEMO"].includes(payload.source);
   const preview = payload.preview === true;
-  const items: unknown[] = payload.source === "REFERENCE_DEMO" ? referenceIncidentRows : payload.source === "DAMAGE_DEMO" ? [damageSample]
+  const items: unknown[] = payload.source === "OPS_DEMO" ? operationsSamples : payload.source === "EVENT_DEMO" ? operationsSamples.slice(0, 1)
+    : payload.source === "REFERENCE_DEMO" ? referenceIncidentRows : payload.source === "DAMAGE_DEMO" ? [damageSample]
     : payload.source === "SAMPLE" ? playbookSamples.slice(0, 1)
     : payload.source === "PLAYBOOK_DEMO" ? [...playbookSamples, ...demoIncidents]
       : sync ? demoIncidents : Array.isArray(payload.rows) ? payload.rows : Array.isArray(payload) ? payload : [payload];

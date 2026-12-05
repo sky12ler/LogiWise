@@ -6,6 +6,8 @@ import { buildResolutionPlan, incidentCategories, manualReviewSteps, resolutionP
 import { assessIncidentIntake, incidentAnalysis } from "@/lib/incident-analysis";
 import { ensureDemoFleet, executeDemoFleet, fleetContext } from "@/lib/demo-fleet";
 import { customerReply, executeDemoCaseOperation, sourceEvidence } from "@/lib/recovery-evidence";
+import { playbookResources } from "@/lib/operational-sources";
+import { communicationDetails } from "@/lib/customer-communication";
 
 const caseActions = ["ASSIGN", "STATUS", "ESCALATE", "RESOLVE", "NOTES", "APPROVE_PLAN", "RECLASSIFY", "PRIORITY", "DRAFT_MESSAGE", "EDIT_CASE", "REOPEN", "GENERATE_DRAFT", "APPROVE_DRAFT"];
 const fleetActions = ["REASSIGN_DRIVER", "REROUTE", "UPDATE_ETA"];
@@ -89,6 +91,25 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       if (execution.error) return failed(execution.error);
       data.recoveryShipmentIds = execution.ids;
       actionDetail = execution.detail;
+    }
+    if (action === "PRIORITISE_HUB_QUEUE" || action === "RECORD_SLA_ESCALATION") {
+      const resources = playbookResources(previous.category, previous.trackingId);
+      if (action === "PRIORITISE_HUB_QUEUE") {
+        const queue = resources.hubQueue;
+        if (!queue || value !== queue.destinationQueue || queue.priorityCount > queue.availableSlots || queue.priorityCount > queue.backlog) {
+          return failed("The selected reserve lane cannot accept this verified priority allocation.");
+        }
+        actionDetail = `Mock WMS accepted ${queue.priorityCount} parcels from ${queue.queueId} into ${queue.destinationQueue} · receipt ${previous.incidentNumber}-WMS. Review the next processing count to verify completion.`;
+      } else {
+        const policy = resources.service;
+        const remaining = previous.slaHours === null ? Infinity : previous.createdAt.getTime() + previous.slaHours * 3_600_000 - Date.now();
+        if (!policy || value !== policy.policyId || remaining > 4 * 3_600_000) return failed("No matching verified escalation policy or applicable service threshold.");
+        actionDetail = `Mock OMS assigned service escalation to ${policy.owner} under ${policy.policyId} · receipt ${previous.incidentNumber}-SLA.`;
+        data.assignedStaff = policy.owner;
+        await tx.incidentAssignment.updateMany({ where: { incidentId: id, active: true }, data: { active: false } });
+        await tx.incidentAssignment.create({ data: { incidentId: id, staffName: policy.owner } });
+        data.status = "ESCALATED";
+      }
     }
     if (step?.mode === "source") {
       const record = sourceEvidence(previous.trackingId);
@@ -178,6 +199,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     if (action === "RESOLVE") {
       if (previous.status === "RESOLVED") return { status: 409, error: "This case is already resolved." } as const;
       if (plan.checks.length) return { status: 409, error: "Correct the missing or conflicting case information before closing it." } as const;
+      if (!progress.approved || progress.next) return { status: 409, error: "Complete the approved recovery plan and record the supporting outcome before closing the case." } as const;
       data.status = "RESOLVED";
       data.resolutionNotes = value;
     }
@@ -194,7 +216,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       if (draft) {
         await tx.customerCommunicationDraft.update({
           where: { id: draft.id },
-          data: { message, approvalState: "DRAFT", deliveryState: "NOT_SENT" },
+          data: { message, approvalState: "DRAFT", deliveryState: "NOT_SENT",
+            communication: { ...communicationDetails(draft.communication, `Delivery update for ${previous.incidentNumber}`), approvedFingerprint: null, lastOpened: null } },
         });
       } else {
         await tx.customerCommunicationDraft.create({
