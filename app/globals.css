@@ -21,3 +21,31 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 @media (max-width: 768px) {
   .desktop-table { min-width: 740px; }
 }
+
+.logiwise-chat-launcher, .logiwise-chat-panel {
+  right: max(1rem, env(safe-area-inset-right));
+}
+.logiwise-chat-launcher {
+  bottom: max(1rem, env(safe-area-inset-bottom));
+}
+.logiwise-chat-panel {
+  bottom: calc(max(1rem, env(safe-area-inset-bottom)) + 4.25rem);
+  width: min(25rem, calc(100vw - 2rem));
+  height: min(34rem, calc(100dvh - 6.25rem));
+  border-radius: 1.25rem;
+}
+@media (max-width: 639px) {
+  .logiwise-chat-panel {
+    inset: var(--chat-viewport-top, 0px) auto auto var(--chat-viewport-left, 0px);
+    width: var(--chat-viewport-width, 100%);
+    height: var(--chat-viewport-height, 100dvh);
+    border: 0;
+    border-radius: 0;
+  }
+  .logiwise-chat-header { padding-top: max(.75rem, env(safe-area-inset-top)); }
+  .logiwise-chat-form { padding-bottom: max(.75rem, env(safe-area-inset-bottom)); }
+  .logiwise-chat-header, .logiwise-chat-form {
+    padding-left: max(.75rem, env(safe-area-inset-left));
+    padding-right: max(.75rem, env(safe-area-inset-right));
+  }
+}

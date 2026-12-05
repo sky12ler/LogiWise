@@ -1,16 +1,49 @@
-import { NextResponse } from "next/server";
-import pdf from "pdf-parse";
+import { db } from "@/lib/db";
+import { extractPdf } from "@/lib/document-extraction";
+import { quotationClarification } from "@/lib/quotation-analysis";
+import { demoQuotationText, findQuotationReview, quotationReview } from "@/lib/quotation-reviews";
+import { smeOrganisation } from "@/lib/sme-orders";
 
 export const runtime = "nodejs";
 
+export async function GET(request: Request) {
+  const id = new URL(request.url).searchParams.get("id");
+  if (id) {
+    const review = await findQuotationReview(id);
+    return review ? Response.json(review) : Response.json({ error: "Quotation review not found." }, { status: 404 });
+  }
+  const organisation = await smeOrganisation();
+  return Response.json(await db.quotationReview.findMany({
+    where: { organisationId: organisation.id }, select: { id: true, fileName: true, createdAt: true },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 20,
+  }));
+}
+
 export async function POST(request: Request) {
-  const form = await request.formData();
-  const file = form.get("file");
-  if (!(file instanceof File)) return NextResponse.json({ error: "Choose a PDF file." }, { status: 400 });
-  if (file.type !== "application/pdf") return NextResponse.json({ error: "Only PDF files are accepted." }, { status: 400 });
-  if (file.size > 5 * 1024 * 1024) return NextResponse.json({ error: "PDF must be 5 MB or smaller." }, { status: 400 });
-  const result = await pdf(Buffer.from(await file.arrayBuffer()));
-  const text = result.text.trim();
-  const missing = ["courier", "price or total", "delivery estimate"].filter((field) => field === "courier" ? !/(j&t|dhl|pos malaysia|ninja|courier)/i.test(text) : field.startsWith("price") ? !/(rm\s?\d|total)/i.test(text) : !/(day|eta|delivery)/i.test(text));
-  return NextResponse.json({ fileName: file.name, pageCount: result.numpages, text, missing, confidence: missing.length ? "Requires review" : "Fields detected", notice: "Text was extracted only. Values were not invented or automatically converted into a quotation." });
+  const form = await request.formData().catch(() => null);
+  if (!form) return Response.json({ error: "Provide a quotation PDF." }, { status: 400 });
+  const scenario = form.get("demo");
+  const document = scenario === "complete" || scenario === "incomplete" || scenario === "conflicting"
+    ? { fileName: `PartyRock synthetic quotation · ${scenario}`, pageCount: 0, text: demoQuotationText(scenario) }
+    : await extractPdf(form.get("file"));
+  if ("error" in document) return Response.json({ error: document.error }, { status: 400 });
+  const organisation = await smeOrganisation();
+  const row = await db.quotationReview.create({
+    data: { organisationId: organisation.id, fileName: document.fileName, extractedText: document.text, pageCount: document.pageCount, clarification: {} },
+  });
+  return Response.json(quotationReview(row), { status: 201 });
+}
+
+export async function PATCH(request: Request) {
+  const id = new URL(request.url).searchParams.get("id");
+  if (!id) return Response.json({ error: "Choose a quotation review." }, { status: 400 });
+  const clarified = quotationClarification.safeParse(await request.json().catch(() => null));
+  if (!clarified.success) return Response.json({ error: "Provide a valid budget in MYR and a delivery timeframe between 1 and 90 days." }, { status: 400 });
+  const organisation = await smeOrganisation();
+  const previous = await db.quotationReview.findFirst({ where: { id, organisationId: organisation.id } });
+  if (!previous) return Response.json({ error: "Quotation review not found." }, { status: 404 });
+  const revision = await db.quotationReview.create({
+    data: { organisationId: organisation.id, fileName: previous.fileName, extractedText: previous.extractedText, pageCount: previous.pageCount, clarification: clarified.data },
+  });
+  return Response.json(quotationReview(revision));
 }

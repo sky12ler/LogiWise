@@ -38,4 +38,5 @@ export type IncidentInput = {
   shipmentStatus: string;
   customerImpact?: string;
   slaHours?: number;
+  sourceReference?: string | null;
 };

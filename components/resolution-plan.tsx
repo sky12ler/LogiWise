@@ -2,8 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { CheckCircle2, ClipboardCheck } from "lucide-react";
-import { buildResolutionPlan, incidentCategories, resolutionProgress } from "@/lib/resolution-plan";
+import { buildResolutionPlan, incidentCategories, manualReviewSteps, resolutionProgress, type RecoveryCapability } from "@/lib/resolution-plan";
 import { Badge, Button } from "./ui";
+import type { IncidentAnalysis } from "@/lib/incident-analysis";
 
 export type PlanIncident = Parameters<typeof buildResolutionPlan>[0] & {
   incidentNumber: string;
@@ -13,7 +14,8 @@ export type PlanIncident = Parameters<typeof buildResolutionPlan>[0] & {
   slaHours: number | null;
   actions: Array<Parameters<typeof resolutionProgress>[1][number] & { createdAt?: string }>;
   communications: { message: string; approvalState: string; deliveryState: string }[];
-  evidences?: { id: string; note: string | null }[];
+  evidences?: { id: string; note: string | null; fileName: string; mimeType: string }[];
+  analysis?: IncidentAnalysis;
 };
 
 export type FleetView = {
@@ -22,6 +24,8 @@ export type FleetView = {
   shipments: { id: string; trackingId: string; weightKg: number; route: string; driverId: string | null; estimatedArrival: string | null }[];
   drivers: { id: string; name: string; registration: string; remainingKg: number; eligible: boolean }[];
   routes: { id: string; name: string; etaHours: number }[];
+  capabilities: RecoveryCapability[];
+  source: { event: string; facility: string; reason: string; eventAt: string; retrievedFrom: string } | null;
 };
 
 export function FleetSummary({ fleet }: { fleet: FleetView }) {
@@ -37,7 +41,7 @@ export function ResolutionPlan({ incident, busy, onAction }: {
   busy: boolean;
   onAction: (action: string, value: string, requireApproval?: boolean) => Promise<void>;
 }) {
-  const plan = buildResolutionPlan(incident);
+  const plan = incident.analysis?.plan ?? buildResolutionPlan(incident);
   const { approved, completed, next } = resolutionProgress(plan, incident.actions);
   const [reviewNote, setReviewNote] = useState("");
   const [stepNotes, setStepNotes] = useState<Record<string, string>>({});
@@ -46,7 +50,7 @@ export function ResolutionPlan({ incident, busy, onAction }: {
   const draft = incident.communications[0];
   const closed = incident.status === "RESOLVED";
   const systems = [...new Set(plan.steps.flatMap((step) => step.systems || []))];
-  const hasFleetSteps = plan.steps.some((step) => step.mode === "demo");
+  const hasFleetSteps = plan.steps.some((step) => step.capability);
   const revision = incident.actions.length;
   useEffect(() => {
     if (!hasFleetSteps) return;
@@ -60,6 +64,7 @@ export function ResolutionPlan({ incident, busy, onAction }: {
     return () => controller.abort();
   }, [hasFleetSteps, incident.id, revision]);
   const fleet = fleetQuery.fleet;
+  const unavailable = next?.capability && fleet && !fleet.capabilities.includes(next.capability);
 
   return (
     <section aria-label="Condition-based resolution plan" className="space-y-4 rounded-2xl border border-slate-200 p-4">
@@ -75,14 +80,26 @@ export function ResolutionPlan({ incident, busy, onAction }: {
         <p className="mt-2 text-slate-700">SLA impact: {incident.slaRisk === "UNKNOWN" ? "SLA not supplied" : `${incident.slaRisk === "AT_RISK" ? "At risk" : "On track"} · ${incident.slaHours} hours reported`}</p>
       </div>
       {plan.checks.length > 0 && <ul className="list-disc space-y-1 rounded-xl bg-red-50 py-3 pl-8 pr-3 text-sm text-red-800">{plan.checks.map((check) => <li key={check}>{check}</li>)}</ul>}
-      {systems.length > 0 && <div><p className="mb-1 text-sm font-bold">Required integrations</p><div className="flex flex-wrap gap-1">{systems.map((system) => <Badge key={system} tone="blue">{system}</Badge>)}</div><p className="mt-2 text-sm text-slate-600">Record verified findings manually. Fleet actions use SwiftTrack’s simulated records.</p></div>}
-      {hasFleetSteps && <div className="rounded-xl bg-blue-50 p-3">{fleet ? <FleetSummary fleet={fleet} /> : <p className="text-sm">{fleetQuery.error || "Loading SwiftTrack demo fleet…"}</p>}</div>}
-      {plan.steps.length > 0 && <ol className="space-y-2">{plan.steps.map((step) => {
+      {systems.length > 0 && <details className="text-sm"><summary className="cursor-pointer font-semibold">Required integrations</summary><div className="my-2 flex flex-wrap gap-1">{systems.map((system) => <Badge key={system} tone="blue">{system}</Badge>)}</div>Demo adapters and operator-recorded evidence.</details>}
+      {hasFleetSteps && <details className="rounded-xl bg-blue-50 p-3 text-sm" open={unavailable ? true : undefined}><summary className="cursor-pointer font-bold">Verified demo source and available operations</summary>
+        {fleet ? <div className="mt-2 space-y-2">{fleet.source ? <p>{fleet.source.event} · {fleet.source.facility} · {fleet.source.reason} · {fleet.source.eventAt}</p> : <p>There is no matching synthetic tracking event.</p>}{fleet.shipments.length > 0 && <FleetSummary fleet={fleet} />}</div> : <p>{fleetQuery.error || "Loading demo evidence…"}</p>}
+      </details>}
+      {!approved && !plan.checks.length && <div className="rounded-xl border border-blue-100 p-3 text-sm">
+        <p className="font-bold">Plan to approve</p>
+        <ol className="my-2 list-decimal space-y-1 pl-5">{plan.steps.filter((step) => !step.optional).map((step) => <li key={step.id}>{step.label}</li>)}</ol>
+        {plan.steps.some((step) => step.optional) && <details><summary className="cursor-pointer font-semibold">Conditional options</summary><ul className="mt-2 list-disc pl-5">{plan.steps.filter((step) => step.optional).map((step) => <li key={step.id}>{step.label}{step.capability && !fleet?.capabilities.includes(step.capability) ? " · source or eligibility check required" : ""}</li>)}</ul></details>}
+      </div>}
+      {unavailable && !closed && <div className="rounded-xl bg-orange-50 p-3 text-sm"><p className="font-semibold">No supported option for {next?.label.toLowerCase()}.</p><Button className="mt-2" variant="secondary" disabled={busy || incident.status === "ESCALATED"} onClick={() => onAction("ESCALATE", "No compatible option in the verified demo dataset. Dispatcher review requested.", true)}>Escalate to dispatcher</Button></div>}
+      {(approved || plan.checks.length > 0) && <ol className="space-y-2">{plan.steps.map((step) => {
         const done = completed.has(step.id);
-        const enabled = approved && !closed && !done && (step.optional ? !step.after || completed.has(step.after) : next?.id === step.id);
+        const safeManual = plan.checks.length > 0 && manualReviewSteps.has(step.id);
+        const available = !step.capability || fleet?.capabilities.includes(step.capability);
+        const enabled = !closed && !!available && (safeManual || approved && (!done || step.mode === "source") && (step.optional ? !step.after || completed.has(step.after) : next?.id === step.id));
+        if (!enabled && !done) return null;
         const value = stepNotes[step.id] ?? (step.mode === "draft" ? draft?.message ?? "" : "");
-        const demoValue = step.id === "UPDATE_ETA" ? "RECALCULATE" : value;
+        const demoValue = step.id === "UPDATE_ETA" ? "RECALCULATE" : step.mode === "source" ? "REFRESH" : value;
         const recorded = done ? incident.actions.find(({ actionType }) => actionType === step.id) : undefined;
+        const failed = !done && incident.actions.find(({ actionType }) => actionType === `${step.id}_FAILED`);
         return <li key={step.id} className="rounded-xl border border-slate-200 p-3">
           <div className="flex flex-wrap items-center gap-2 text-sm font-semibold">
             {done && <CheckCircle2 aria-label="Recorded" className="h-4 w-4 text-emerald-700" />}
@@ -90,22 +107,30 @@ export function ResolutionPlan({ incident, busy, onAction }: {
             {step.optional && <Badge>Optional</Badge>}
             {step.mode === "demo" && <Badge tone="orange">Demo</Badge>}
             {step.mode === "draft" && <Badge>Draft only</Badge>}
+            {done && <Badge tone="green">Confirmed</Badge>}
+            {failed && <Badge tone="red">Failed</Badge>}
           </div>
           {recorded && <p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-600">{recorded.details}</p>}
+          {failed && <p className="mt-1 text-sm text-red-800">{failed.details}</p>}
           {step.mode === "draft" && <p className="mt-1 text-sm text-slate-600">Gmail and WhatsApp disconnected · {draft?.approvalState === "APPROVED" ? "Approved draft" : "Pending draft"} · unsent</p>}
           {enabled && <div className="mt-3">
             {step.id === "REASSIGN_DRIVER" || step.id === "REROUTE" ? <>
+              <p className="mb-2 text-sm"><b>Affected demo shipments:</b> {fleet?.shipments.map(({ trackingId }) => trackingId).join(", ")} · {fleet?.requiredKg} kg</p>
               <label className="label" htmlFor={`step-${step.id}`}>{step.id === "REASSIGN_DRIVER" ? "Eligible driver" : "Compatible route"}</label>
               <select id={`step-${step.id}`} className="field" value={value} onChange={(event) => setStepNotes((notes) => ({ ...notes, [step.id]: event.target.value }))}>
                 <option value="">Choose a demo option</option>
                 {step.id === "REASSIGN_DRIVER" ? fleet?.drivers.filter(({ eligible }) => eligible).map((driver) => <option key={driver.id} value={driver.id}>{driver.name} · {driver.remainingKg} kg free</option>) : fleet?.routes.map((route) => <option key={route.id} value={route.id}>{route.name} · {route.etaHours} hours</option>)}
               </select>
-            </> : step.id === "UPDATE_ETA" ? <p className="text-sm">Calculate the new demo ETA from the saved route durations.</p> : <>
+            </> : step.id === "UPDATE_ETA" || step.mode === "source" ? <p className="text-sm">{step.mode === "source" ? "Read the synthetic source and record its result." : "Calculate a demo ETA from the saved route durations."}</p> : <>
               <label className="label" htmlFor={`step-${step.id}`}>{step.mode === "draft" ? "Customer draft" : "Finding or decision"}</label>
               <textarea id={`step-${step.id}`} className="field min-h-20" maxLength={4000} value={value} placeholder="Record the verified details and evidence source." onChange={(event) => setStepNotes((notes) => ({ ...notes, [step.id]: event.target.value }))} />
-              {step.mode === "draft" && <Button className="mt-2 mr-2" variant="secondary" disabled={busy || !value.trim()} onClick={() => onAction("DRAFT_MESSAGE", value)}>Save draft</Button>}
+              {step.mode === "draft" && <div className="mt-2 flex flex-wrap items-center gap-2">
+                <Button variant="secondary" disabled={busy} onClick={() => { setStepNotes(({ [step.id]: discarded, ...rest }) => { void discarded; return rest; }); return onAction("GENERATE_DRAFT", "Generate from case evidence"); }}>Generate reply</Button>
+                <Button variant="secondary" disabled={busy || !value.trim()} onClick={() => onAction("DRAFT_MESSAGE", value)}>Save draft</Button>
+                {value && <a className="px-2 py-2 text-sm font-semibold underline" download={`${incident.incidentNumber}-draft.txt`} href={`data:text/plain;charset=utf-8,${encodeURIComponent(value)}`}>Export draft</a>}
+              </div>}
             </>}
-            <Button className="mt-2" variant="secondary" disabled={busy || !demoValue.trim() || (step.mode === "demo" && !fleet?.shipments.length)} onClick={() => onAction(step.id, demoValue, true)}>
+            <Button className="mt-2" variant="secondary" disabled={busy || !demoValue.trim()} onClick={() => onAction(step.id, demoValue, true)}>
               {step.mode === "draft" ? "Approve draft" : step.mode === "demo" ? "Approve demo action" : "Record step"}
             </Button>
           </div>}

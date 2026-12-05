@@ -2,7 +2,7 @@ import { z } from "zod";
 
 export const bookingStates = ["NOT_BOOKED", "COURIER_SELECTED", "BOOKING_PENDING", "BOOKED", "HANDED_OVER", "DISPATCHED"] as const;
 export const parcelCategories = ["General goods", "Fragile goods", "Perishable goods", "Restricted goods"] as const;
-export const orderActions = ["EDIT", "REFRESH_QUOTE", "SIMULATE_QUOTE_CHANGE", "COMPARE", "SELECT_SERVICE", "REVISE_COMMITMENT", "HOLD", "RELEASE", "APPROVE_READINESS", "BOOK", "VERIFY_BOOKING", "ESCALATE", "APPROVE_BUDGET_EXCEPTION", "RECALCULATE", "PROPOSE_DECISION", "APPROVE_DECISION", "REQUEST_COMMITMENT", "DRAFT_CUSTOMER", "SAVE_DRAFT"] as const;
+export const orderActions = ["EDIT", "REFRESH_QUOTE", "SIMULATE_QUOTE_CHANGE", "COMPARE", "SELECT_SERVICE", "REVISE_COMMITMENT", "HOLD", "RELEASE", "APPROVE_READINESS", "BOOK", "CHECK_BOOKING", "VERIFY_BOOKING", "ESCALATE", "APPROVE_BUDGET_EXCEPTION", "RECALCULATE", "PROPOSE_DECISION", "APPROVE_DECISION", "REQUEST_COMMITMENT", "DRAFT_CUSTOMER", "SAVE_DRAFT"] as const;
 
 const text = z.string().trim().max(160).nullish().transform((value) => value || null);
 const number = z.preprocess((value) => {
@@ -12,7 +12,7 @@ const number = z.preprocess((value) => {
 const day = z.iso.date().transform((value) => new Date(`${value}T23:59:59+08:00`));
 export const orderInput = z.object({
   orderNumber: z.string().trim().min(1).max(80).transform((value) => value.toUpperCase()),
-  recipient: text, destination: text, postcode: text, parcelCategory: text,
+  recipient: text, origin: text, servicePreference: text, destination: text, postcode: text, parcelCategory: text,
   weightKg: number, lengthCm: number, widthCm: number, heightCm: number,
   budget: number,
   requiredBy: z.preprocess((value) => value === "" || value == null ? null : value, day.nullable()),
@@ -49,8 +49,11 @@ const services = [
 
 export const demoServices = services.map(({ code, courier, service }) => ({ code, courier, service }));
 
-export function demoQuotations(now = new Date()): ShippingQuote[] {
-  return services.map((service) => ({
+export function demoQuotations(now = new Date(), scenario?: string): ShippingQuote[] {
+  const catalogue = scenario === "TRADEOFF_DEMO" ? services.slice(0, 2).map((service, index) => ({
+    ...service, base: index === 0 ? 8 : 14, surcharge: index === 0 ? 0 : 1,
+  })) : services;
+  return catalogue.map((service) => ({
     ...service, total: service.base + service.surcharge, source: "Synthetic courier catalogue",
     reference: `${service.code}-${now.getTime()}`, retrievedAt: now.toISOString(),
     expiresAt: new Date(now.getTime() + dayMs).toISOString(),

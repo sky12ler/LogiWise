@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { db, ensureSeeded } from "@/lib/db";
 import { listOrders } from "@/lib/sme-orders";
+import { incidentAnalysis } from "@/lib/incident-analysis";
+import { assistantProvider } from "@/lib/assistant-service";
 
 export async function GET(request: Request) {
   await ensureSeeded();
@@ -9,13 +11,13 @@ export async function GET(request: Request) {
   const [organisations, shipments, incidents, bookings, audits, approvals] = await Promise.all([
     db.organisation.findMany(),
     logisticsOnly ? [] : db.shipment.findMany({ include: { quotations: true, recommendation: true, bookings: true }, orderBy: { createdAt: "desc" } }),
-    db.incident.findMany({ include: { communications: true, evidences: true, actions: { orderBy: [{ createdAt: "desc" }, { id: "desc" }] }, assignments: true }, orderBy: [{ priority: "asc" }, { createdAt: "desc" }] }),
+    db.incident.findMany({ where: logisticsOnly ? { organisation: { type: "LOGISTICS", name: "SwiftTrack Logistics" } } : undefined, include: { communications: true, evidences: true, actions: { orderBy: [{ createdAt: "desc" }, { id: "desc" }] }, assignments: true }, orderBy: [{ priority: "asc" }, { createdAt: "desc" }] }),
     logisticsOnly ? [] : db.bookingRequest.findMany({ orderBy: { createdAt: "desc" } }),
     db.auditEvent.findMany({ where: logisticsOnly ? { demoRole: "LOGISTICS" } : undefined, orderBy: { createdAt: "desc" }, take: 30 }),
     db.approvalRecord.findMany({ where: logisticsOnly ? { entityType: "INCIDENT" } : undefined, orderBy: { createdAt: "desc" }, take: 30 }),
   ]);
   return NextResponse.json({
-    organisations, shipments, incidents, bookings, audits, approvals,
+    organisations, shipments, incidents: incidents.map((incident) => ({ ...incident, analysis: incidentAnalysis(incident) })), bookings, audits, approvals,
     orderSummary: {
       total: orders.length,
       ready: orders.filter((order) => order.readiness === "READY_FOR_DISPATCH_REVIEW").length,
@@ -24,8 +26,8 @@ export async function GET(request: Request) {
       bookings: orders.filter((order) => order.bookingReference && ["BOOKED", "HANDED_OVER", "DISPATCHED"].includes(order.bookingState)).length,
     },
     integrations: {
-      courierApi: "Demo data", incidentApi: "Demo data", ai: "Deterministic guidance",
-      orderApi: "Demo data", oms: "Not connected", trackingApi: "Not connected", tms: "Not connected",
+      courierApi: "Demo data", incidentApi: "Demo data", ai: assistantProvider() === "amazon-bedrock" ? "Amazon Bedrock chat · deterministic verification" : "Deterministic guidance",
+      orderApi: "Demo data", oms: "Not connected", trackingApi: "Demo data", tms: "Demo adapter",
       fleet: "Demo data", crm: "Not connected", gmail: "Not connected", whatsapp: "Not connected",
     },
   });

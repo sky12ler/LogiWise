@@ -53,17 +53,23 @@ export function prioritiseIncident(input: IncidentInput) {
   const category = input.category.toLowerCase();
   const impact = (input.customerImpact || "").toLowerCase();
   const text = `${category} ${input.description.toLowerCase()} ${impact}`;
-  const severe = /(lost|missing|injury|theft|wrong delivery|temperature|medical|breakdown|driver unavailable)/.test(text);
-  const damaged = /(damage|broken|leak)/.test(text);
-  const delayed = /(delay|late|stuck)/.test(text);
+  const severe = /missing parcel|parcel (?:missing|lost)|lost parcel|injury|theft|wrong delivery|medical equipment|breakdown|driver unavailable|staff safety|leaking unknown/.test(text);
+  const cosmetic = category === "damaged packaging" && /(?:item|contents) (?:is |are )?intact/.test(text);
+  const damaged = !cosmetic && /damage|broken|leak|crushed|torn/.test(text);
+  const delayed = /\b(?:delay(?:ed)?|late|stuck)\b/.test(text);
   const highImpact = /(urgent|critical|business stopped|customer waiting|high|replacement)/.test(impact);
   const slaRisk = input.slaHours === undefined ? "UNKNOWN" : input.slaHours <= 8 ? "AT_RISK" : "ON_TRACK";
-  const incomplete = !input.description.trim() || !input.trackingId.trim();
+  const incomplete = !input.description.trim() || (!input.trackingId.trim() && !input.sourceReference)
+    || !input.shipmentStatus.trim() || /^(unknown|not provided)$/i.test(input.shipmentStatus.trim());
 
-  if (incomplete) return { priority: "REQUIRES_REVIEW", priorityReason: "Missing tracking ID or incident description", slaRisk, nextAction: "Complete required incident information", requiresReview: true };
+  if (incomplete) return { priority: "REQUIRES_REVIEW", priorityReason: "Verify the tracking reference, reported issue and current shipment status before routing this case.", slaRisk, nextAction: "Complete required incident information", requiresReview: true };
   if (severe || highImpact || (slaRisk === "AT_RISK" && (damaged || delayed))) {
-    return { priority: "HIGH", priorityReason: `High customer or operational impact${slaRisk === "AT_RISK" ? " with supplied SLA at risk" : ""}`, slaRisk, nextAction: severe ? "Escalate and contact carrier immediately" : "Contact customer and obtain an updated ETA", requiresReview: false };
+    const reason = /missing parcel|parcel (?:missing|lost)|lost parcel/.test(text) ? "A missing shipment requires prompt tracing"
+      : /medical equipment/.test(text) ? "Reported medical equipment delay has a time-sensitive customer impact"
+        : /breakdown|driver unavailable/.test(text) ? "A reported resource failure can interrupt the affected shipments"
+          : "The reported severity or customer impact requires prompt review";
+    return { priority: "HIGH", priorityReason: `${reason}${slaRisk === "AT_RISK" ? " and the supplied SLA is at risk" : ""}.`, slaRisk, nextAction: severe ? "Escalate and contact carrier immediately" : "Contact customer and obtain an updated ETA", requiresReview: false };
   }
-  if (damaged || delayed) return { priority: "MEDIUM", priorityReason: "Material delivery exception requiring timely intervention", slaRisk, nextAction: damaged ? "Review evidence and arrange replacement" : "Obtain carrier update and notify customer", requiresReview: false };
-  return { priority: "LOW", priorityReason: "Limited impact indicated by the available record", slaRisk, nextAction: "Verify status and monitor to completion", requiresReview: false };
+  if (damaged || delayed) return { priority: "MEDIUM", priorityReason: damaged ? "Damage was reported. Verify the affected item and supporting evidence before deciding a remedy." : "A delay was reported. Check tracking and any documented timing commitments.", slaRisk, nextAction: damaged ? "Review evidence and assess the appropriate remedy" : "Obtain carrier update and notify customer", requiresReview: false };
+  return { priority: "LOW", priorityReason: cosmetic ? "The customer reports cosmetic packaging damage and confirms the contents are intact." : "The supplied report indicates limited impact and does not establish urgency.", slaRisk, nextAction: "Verify status and monitor to completion", requiresReview: false };
 }

@@ -78,6 +78,8 @@ model SmeOrder {
   organisationId    String
   organisation      Organisation @relation(fields: [organisationId], references: [id])
   orderNumber       String
+  origin            String?
+  servicePreference String?
   recipient         String?
   destination       String?
   postcode          String?
@@ -233,6 +235,9 @@ model BookingRequest {
 model Incident {
   id              String                       @id @default(cuid())
   incidentNumber  String                       @unique
+  intakeSource    String?
+  sourceReference String?
+  reportedAtText  String?
   organisationId  String
   organisation    Organisation                 @relation(fields: [organisationId], references: [id])
   trackingId      String
@@ -258,6 +263,18 @@ model Incident {
   communications CustomerCommunicationDraft[]
   createdAt       DateTime                     @default(now())
   updatedAt       DateTime                     @updatedAt
+}
+
+model QuotationReview {
+  id             String   @id @default(cuid())
+  organisationId String
+  fileName       String
+  pageCount      Int
+  extractedText  String
+  clarification  Json
+  createdAt      DateTime @default(now())
+
+  @@index([organisationId, createdAt])
 }
 
 model IncidentEvidence {

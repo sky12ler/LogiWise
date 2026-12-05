@@ -3,10 +3,13 @@
 import { useState } from "react";
 import { Calculator, ClipboardCheck, MessageSquare, ShieldCheck } from "lucide-react";
 import { commitmentTypes, moneyFields, moneyMYR, promiseNeedsReview, readBusiness, type BusinessAssessment } from "@/lib/order-business";
-import type { ShippingIssue, ShippingQuote } from "@/lib/shipping-readiness";
+import type { ShippingQuote } from "@/lib/shipping-readiness";
+import type { OrderAnalysis, OrderQuoteOption } from "@/lib/sme-orders";
+import { orderRecommendation } from "@/lib/shipping-output";
+import { CourierComparison, EvidenceFields } from "./shipping-output";
 import { Badge, Button } from "./ui";
 
-export type QuoteOption = { quote: ShippingQuote; issues: ShippingIssue[]; business: BusinessAssessment };
+export type QuoteOption = OrderQuoteOption;
 export type SellerDecision = {
   id: string; state: string; kind: string; outcome: string | null; createdAt: string;
   evidence: { quote?: ShippingQuote; previousCost?: number | null; nextCost?: number; previousContribution?: number | null; nextContribution?: number | null; promise?: string; reviewedAt?: string };
@@ -46,38 +49,25 @@ export function BusinessFields({ value }: { value?: unknown }) {
 
 type DecisionOrder = {
   courier: string | null; bookingState: string; business: unknown; businessAssessment: BusinessAssessment;
-  financialReview: boolean; decisions: SellerDecision[]; customerDraft: string | null; exceptions: ShippingIssue[];
+  financialReview: boolean; decisions: SellerDecision[]; customerDraft: string | null; analysis: OrderAnalysis;
 };
-export function DecisionBrief({ order, options, busy, compare, canSelect, locked, act }: {
-  order: DecisionOrder; options: QuoteOption[]; busy: boolean; compare: () => void; canSelect: boolean; locked: boolean;
+export function DecisionBrief({ order, busy, compare, canSelect, locked, act, choosing = true }: {
+  order: DecisionOrder; busy: boolean; compare: () => void; canSelect: boolean; locked: boolean;
   act: (action: string, value?: string) => Promise<unknown>;
+  choosing?: boolean;
 }) {
-  const { financial, promise, priority, dispatchSoon, majorLoss } = order.businessAssessment;
+  const { business: { financial, promise, priority, dispatchSoon, majorLoss }, options, check } = order.analysis;
   const info = readBusiness(order.business);
   const [revision, setRevision] = useState("");
   const [draftEdit, setDraftEdit] = useState<string | null>(null);
   const draft = draftEdit ?? order.customerDraft ?? "";
   const pending = order.decisions.find((decision) => decision.state === "PENDING_APPROVAL");
   const previouslyApproved = order.financialReview ? order.decisions.find(({ evidence }) => evidence.reviewedAt)?.evidence : undefined;
-  const currentBlocked = order.exceptions.length > 0 || promiseNeedsReview(promise) || financial.problems.length > 0;
-  const optionsInOrder = [...options].sort((a, b) => {
-    const risk = (option: QuoteOption) => Number(option.issues.length > 0) * 8 + Number(promiseNeedsReview(option.business.promise)) * 4 + Number(option.business.financial.belowThreshold) * 2 + Number(option.business.financial.contribution === null);
-    return risk(a) - risk(b)
-      || (b.business.financial.contribution ?? -Infinity) - (a.business.financial.contribution ?? -Infinity)
-      || a.quote.total - b.quote.total;
-  });
-  const suggested = optionsInOrder.find((option) => !option.issues.length && (!option.business.promise.date || option.business.promise.status === "COMPATIBLE"));
-  const recommendation = order.financialReview
-    ? "Review the updated quotation and approve a fresh decision before requesting a booking."
-    : suggested && canSelect
-      ? `${suggested.quote.courier} ${suggested.quote.service} fits the documented shipping checks${suggested.business.financial.belowThreshold ? " but falls below your financial target" : ""}. Review its contribution and ETA before selecting.`
-      : !order.courier ? "Review eligible courier options and their expected contribution."
-        : currentBlocked ? "Review the evidence below. Consider an eligible alternative, an authorised revised commitment, or a hold while you confirm the requirements."
-          : financial.belowThreshold ? "The courier fits the documented requirements, but contribution is below your target. Review alternatives or explicitly approve the trade-off."
-            : "Keep the current courier if you approve the documented cost and delivery estimate.";
+  const currentBlocked = check.issues.length > 0 || promiseNeedsReview(promise) || financial.problems.length > 0;
+  const recommendation = orderRecommendation(order.analysis, order.courier);
   return <section id="decision-brief" className="my-5 space-y-4 rounded-2xl border border-orange-200 bg-orange-50/70 p-4 sm:p-5">
     <header className="flex flex-wrap items-center justify-between gap-2">
-      <h4 className="flex items-center gap-2 text-lg font-black"><ClipboardCheck className="h-5 w-5 text-brand-600" /> Shipping decision brief</h4>
+      <h4 className="flex items-center gap-2 text-lg font-black"><ClipboardCheck className="h-5 w-5 text-brand-600" /> Shipping Promise &amp; Profit Decision Brief</h4>
       <div className="flex gap-2"><Badge tone={priority === "HIGH" ? "red" : priority === "MEDIUM" ? "orange" : "slate"}>{label(priority)} priority</Badge>{order.financialReview && <Badge tone="red">Reapproval required</Badge>}</div>
     </header>
     <div className="grid gap-3 sm:grid-cols-2">
@@ -96,27 +86,42 @@ export function DecisionBrief({ order, options, busy, compare, canSelect, locked
     </div>
     <p className="text-sm text-slate-700">{dispatchSoon || majorLoss ? `Priority evidence: ${[dispatchSoon && "dispatch is due soon", majorLoss && "recorded shortfall reaches the seller’s financial priority threshold"].filter(Boolean).join("; ")}.` : "Priority reflects documented promise and financial conflicts. Unknown cost data is flagged for verification."}</p>
     {previouslyApproved && <p className="rounded-xl border border-orange-200 bg-white p-3 text-sm">Previously approved shipping {moneyMYR(previouslyApproved.nextCost ?? null)} · current shipping {moneyMYR(financial.shipping)}{previouslyApproved.nextContribution != null && financial.contribution != null ? ` · contribution change ${signed(financial.contribution - previouslyApproved.nextContribution)}` : ""}.</p>}
-    <div className="rounded-xl border border-orange-200 bg-white p-3"><p className="font-bold">Recommended next step</p><p className="mt-1 text-sm">{recommendation}</p></div>
-    <div className="flex flex-wrap gap-2">
+    <details className="rounded-xl border border-orange-200 bg-white p-3"><summary className="cursor-pointer font-bold">Order economics and source evidence</summary><div className="mt-3"><EvidenceFields fields={[
+      ["Recorded revenue", moneyMYR(financial.revenue)], ...moneyFields.map(([key, title]): [string, string] => [title, moneyMYR(info?.[key] ?? null)]),
+      ["Verified shipping expenditure", moneyMYR(financial.shipping)], ["Total documented direct costs", moneyMYR(financial.recordedCosts)],
+    ]} /></div></details>
+    <section className="rounded-xl border border-orange-200 bg-white p-3">
+      <h4 className="font-black">{order.courier ? "Recommended Corrective Decision" : "Best Shipping Decision / Courier Recommendation"}</h4>
+      <p className="mt-1 text-sm">{recommendation.summary}</p>
+      {recommendation.alternative && <p className="mt-2 text-sm">{recommendation.alternative}</p>}
+      <p className="mt-2 text-sm"><b>Next step:</b> {recommendation.next}</p>
+      {order.analysis.best?.risks.length ? <p className="mt-2 text-sm"><b>Watch out:</b> {order.analysis.best.risks.join(" ")}</p> : null}
+      {choosing && !order.courier && canSelect && order.analysis.best && <Button className="mt-3" variant="secondary" disabled={busy} onClick={() => act("PROPOSE_DECISION", order.analysis.best?.code)}>Review recommended courier</Button>}
+    </section>
+    {choosing && <><div className="flex flex-wrap gap-2">
       <Button disabled={busy || locked} variant="secondary" onClick={compare}>Review financial trade-off</Button>
       <Button disabled={busy || locked || !order.courier || currentBlocked} variant="secondary" onClick={() => act("PROPOSE_DECISION", "KEEP_SERVICE")}>Propose keeping current service</Button>
       <Button disabled={busy} variant="secondary" onClick={() => act("RECALCULATE")}><Calculator className="h-4 w-4" /> Recalculate and revalidate</Button>
     </div>
-    {optionsInOrder.length > 0 && <div className="space-y-2"><h5 className="font-black">Courier alternatives · demo quotations</h5>{optionsInOrder.map((option) => {
+    </>}
+    {options.length > 0 && <CourierComparison rows={options.map((option) => {
       const alternative = option.business.financial;
       const change = alternative.contribution !== null && financial.contribution !== null ? alternative.contribution - financial.contribution : null;
       const marginChange = alternative.margin !== null && financial.margin !== null ? alternative.margin - financial.margin : null;
-      const allowed = !option.issues.length && !promiseNeedsReview(option.business.promise) && !alternative.problems.length;
-      return <div key={option.quote.code} className="rounded-xl border bg-white p-3">
-        <div className="flex flex-wrap justify-between gap-2"><strong>{option.quote.courier} · {option.quote.service}</strong><PromiseBadge status={option.business.promise.status} /></div>
-        <p className="mt-1 text-sm">{moneyMYR(Math.round(option.quote.total * 100))} · {option.quote.minDays}–{option.quote.maxDays} days · {option.quote.regions.join(" / ")} · {option.quote.maxWeight} kg limit · {option.quote.maxSide} cm per side · {option.quote.categories.join(", ")}</p>
-        <p className="mt-1 text-sm">{option.quote.reference} · valid until {new Date(option.quote.expiresAt).toLocaleString("en-MY", { timeZone: "Asia/Kuala_Lumpur" })}</p>
-        <p className="mt-2 text-sm font-semibold">{alternative.contribution === null ? "Contribution cannot be verified" : `Estimated contribution ${moneyMYR(alternative.contribution)} · margin ${margin(alternative.margin)}`}{change !== null && ` · ${signed(change)} vs current`}{marginChange !== null && ` · ${marginChange > 0 ? "+" : ""}${marginChange.toFixed(2)} pp`}</p>
-        <p className="mt-1 text-sm">{option.issues.length ? option.issues.map(({ evidence }) => evidence).join(" ") : option.business.promise.evidence}</p>
-        {alternative.belowThreshold && <p className="text-sm text-orange-800">Below seller threshold. Review the impact before approving.</p>}
-        <Button className="mt-2" variant="secondary" disabled={busy || !canSelect || !allowed} onClick={() => act("PROPOSE_DECISION", option.quote.code)}>Review and request approval</Button>
-      </div>;
-    })}</div>}
+      const { quote } = option;
+      return { ...option, courier: quote.courier, service: quote.service, minDays: quote.minDays, details: <>
+        <EvidenceFields fields={[
+          ["Base price", moneyMYR(Math.round(quote.base * 100))], ["Additional fees", moneyMYR(Math.round(quote.surcharge * 100))],
+          ["Eligible parcel limits", `${quote.maxWeight} kg · ${quote.maxSide} cm per side · ${quote.categories.join(", ")}`],
+          ["Coverage", quote.regions.join(" / ")], ["Source", `${quote.source} · ${quote.reference}`],
+          ["Validity", new Date(quote.expiresAt).toLocaleString("en-MY", { timeZone: "Asia/Kuala_Lumpur" })], ["Promise", option.business.promise.evidence],
+          ["Estimated contribution", moneyMYR(alternative.contribution)], ["Contribution change", change === null ? null : signed(change)],
+          ["Margin change", marginChange === null ? null : `${marginChange > 0 ? "+" : ""}${marginChange.toFixed(2)} percentage points`],
+        ]} />
+        {choosing && option.suitability === "VERIFIED" && canSelect && <Button className="mt-2" variant="secondary" disabled={busy} onClick={() => act("PROPOSE_DECISION", quote.code)}>Review and request approval</Button>}
+      </> };
+    })} />}
+    {choosing && <>
     {pending && <section className="rounded-xl border-2 border-brand-500 bg-white p-4" aria-label="Pending approval">
       <div className="flex justify-between gap-2"><h5 className="font-black">Seller approval</h5><Badge tone="orange">Pending approval</Badge></div>
       <p className="mt-2 text-sm">{pending.evidence.quote?.courier} · {pending.evidence.quote?.service} · proposed cost {moneyMYR(pending.evidence.nextCost ?? null)}.</p>
@@ -130,6 +135,6 @@ export function DecisionBrief({ order, options, busy, compare, canSelect, locked
       <label className="mt-3 block"><span className="label">Proposed commitment revision and reason</span><textarea className="field" value={revision} onChange={(event) => setRevision(event.target.value)} /></label>
       <Button className="mt-2" disabled={busy || !revision.trim()} variant="secondary" onClick={async () => { if (await act("REQUEST_COMMITMENT", revision)) setRevision(""); }}>Request authorised revision</Button>
     </details>
-    {order.decisions.length > 0 && <details className="rounded-xl border bg-white p-3"><summary className="cursor-pointer font-bold">Seller decision history</summary><ul className="divide-y">{order.decisions.map((decision) => <li className="py-2 text-sm" key={decision.id}><strong>{label(decision.kind)}</strong> · {label(decision.state)} · {new Date(decision.createdAt).toLocaleString("en-MY", { timeZone: "Asia/Kuala_Lumpur" })}<p>{decision.outcome || "Awaiting seller decision"}</p></li>)}</ul></details>}
+    {order.decisions.length > 0 && <details className="rounded-xl border bg-white p-3"><summary className="cursor-pointer font-bold">Seller decision history</summary><ul className="divide-y">{order.decisions.map((decision) => <li className="py-2 text-sm" key={decision.id}><strong>{label(decision.kind)}</strong> · {label(decision.state)} · {new Date(decision.createdAt).toLocaleString("en-MY", { timeZone: "Asia/Kuala_Lumpur" })}<p>{decision.outcome || "Awaiting seller decision"}</p></li>)}</ul></details>}</>}
   </section>;
 }

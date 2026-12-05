@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 
 const base = process.env.LOGIWISE_TEST_URL || "http://127.0.0.1:3124";
 const run = Date.now().toString(36).toUpperCase();
@@ -22,6 +23,9 @@ const recovery = (id, name, value, status = 200, approved = true) =>
 for (const role of ["sme", "logistics", "admin"]) {
   assert.equal((await fetch(`${base}/?role=${role}`)).status, 200);
 }
+const initialRequests = await Promise.all([api("/api/orders"), api("/api/orders"), api("/api/bootstrap?role=logistics")]);
+assert.equal(initialRequests[2].organisations.filter(({ type }) => type === "SME").length, 1);
+assert.equal(initialRequests[2].organisations.filter(({ type }) => type === "LOGISTICS").length, 1);
 const sync = await api("/api/orders", "POST", { source: "DEMO_API" }, 201);
 assert.equal(sync.imported, 7, "Use a fresh acceptance-test database.");
 assert.equal((await api("/api/orders", "POST", { source: "DEMO_API" })).imported, 0);
@@ -52,6 +56,9 @@ await action(unselected.id, "RELEASE");
 const booking = await action(unselected.id, "BOOK");
 assert.equal(booking.order.bookingState, "BOOKING_PENDING");
 assert.equal(booking.order.requests[0].status, "DEMO_REQUESTED");
+const bookingCheck = await action(unselected.id, "CHECK_BOOKING", undefined, 200, false);
+assert(bookingCheck.order.actions.some(({ action, detail }) => action === "CHECK_BOOKING" && detail.includes("No courier confirmation")));
+assert.equal(bookingCheck.order.requests.length, 1);
 await action(unselected.id, "BOOK", undefined, 409);
 const handover = orders.find(({ bookingState }) => bookingState === "HANDED_OVER");
 await action(handover.id, "SELECT_SERVICE", "PARCEL_EXPRESS", 409);
@@ -77,9 +84,9 @@ await recovery(caseId, "DRAFT_MESSAGE", "We are reviewing the reported damage.",
 await recovery(caseId, "APPROVE_MESSAGE", "We are reviewing the reported damage.");
 await recovery(caseId, "CLAIM_OUTCOME", "Referred to the demo claims team.");
 await recovery(caseId, "RESOLVE", "Claims team accepted the demo referral.");
-const batch = { rows: [incident, { ...incident, trackingId: "" }, { ...incident, incidentNumber: "", trackingId: `BATCH-ST-${run}`, category: "Missing parcel" }] };
+const batch = { rows: [incident, { ...incident, trackingId: "" }, { ...incident, incidentNumber: "", trackingId: "" }, { ...incident, incidentNumber: "", trackingId: `BATCH-ST-${run}`, category: "Missing parcel" }] };
 const batchPreview = await api("/api/incidents", "POST", { ...batch, preview: true });
-assert.deepEqual(batchPreview.rows.map(({ status }) => status), ["DUPLICATE", "INVALID", "READY_TO_IMPORT"]);
+assert.deepEqual(batchPreview.rows.map(({ status }) => status), ["DUPLICATE", "DUPLICATE", "INVALID", "READY_TO_IMPORT"]);
 assert.equal((await api("/api/incidents", "POST", batch, 201)).imported, 1);
 const syncIncidents = await api("/api/incidents", "POST", { source: "DEMO_API" }, 201);
 assert.equal(syncIncidents.imported, 3);
@@ -178,4 +185,179 @@ assert(afterV2.incidents.some(({ id }) => id === breakdown.id));
 const v2Audit = await api("/api/bootstrap?role=admin");
 assert(v2Audit.audits.some(({ action, outcome }) => action === "SIMULATE_QUOTE_CHANGE" && outcome === "SUCCESS"));
 assert(v2Audit.approvals.some(({ action, entityId }) => action === "APPROVE_DECISION" && entityId === changes.id));
-console.log("Workflow tests passed: readiness, contribution, both courier scenarios, missing costs, commitment requests, rate-change reapproval, independent recovery, and persisted decisions.");
+assert.equal((await api("/api/orders", "POST", { source: "RISK_DEMO" }, 201)).imported, 6);
+const risk = (await api("/api/orders")).find(({ orderNumber }) => orderNumber === "HM-RISK-EXPIRED");
+assert(risk.exceptions.some(({ code }) => code === "SOURCE_RELIABILITY"));
+await action(risk.id, "APPROVE_READINESS", undefined, 409);
+assert.equal((await action(risk.id, "REFRESH_QUOTE", undefined, 200, false)).order.readiness, "READY_FOR_DISPATCH_REVIEW");
+const conflictingQuote = (await api("/api/orders")).find(({ orderNumber }) => orderNumber === "HM-RISK-TOTAL");
+assert(conflictingQuote.exceptions.some(({ code }) => code === "CHARGE_DISCREPANCY"));
+await action(conflictingQuote.id, "APPROVE_READINESS", undefined, 409);
+
+const samples = await api("/api/incidents", "POST", { source: "PLAYBOOK_DEMO" }, 201);
+assert.equal(samples.imported, 7);
+const queue = (await api("/api/bootstrap?role=logistics")).incidents;
+const find = (number) => queue.find(({ incidentNumber }) => incidentNumber === number).id;
+const delayCase = find("ST-SAMPLE-DELAY");
+await recovery(delayCase, "APPROVE_PLAN", "Verified route disruption.");
+const tracked = await recovery(delayCase, "REFRESH_TRACKING", "REFRESH");
+assert(tracked.actions.some(({ details }) => details.includes("Road closure")));
+await recovery(delayCase, "REVIEW_TRACKING", "Confirmed synthetic source timestamp and disruption.");
+const delayFleet = await api(`/api/fleet?case=${delayCase}`);
+assert(delayFleet.capabilities.includes("route"));
+assert(!delayFleet.capabilities.includes("driver"));
+await recovery(delayCase, "REASSIGN_DRIVER", "ST-DR-12", 409);
+await recovery(delayCase, "REROUTE", "ST-RTE-11");
+await recovery(delayCase, "UPDATE_ETA", "RECALCULATE");
+const missingCase = find("ST-SAMPLE-TRACE");
+await recovery(missingCase, "APPROVE_PLAN", "Trace verified scan records.");
+await recovery(missingCase, "TRACE_PARCEL", "No destination scan recorded.");
+const proof = await recovery(missingCase, "CHECK_POD", "REFRESH");
+assert(proof.actions.some(({ details }) => details.includes("Parcel loss is unverified.")));
+await recovery(missingCase, "CHECK_LAST_SCAN", "Subang hub transfer scan checked.");
+await recovery(missingCase, "START_INVESTIGATION", "Investigator to trace the next handover.");
+await recovery(missingCase, "REASSIGN_DRIVER", "ST-DR-12", 409);
+
+const noDriver = find("ST-SAMPLE-CAPACITY");
+await recovery(noDriver, "APPROVE_PLAN", "Validate this 170 kg load before assigning.");
+await recovery(noDriver, "IDENTIFY_LOAD", "Verified a 170 kg shipment.");
+await recovery(noDriver, "CHECK_CAPACITY", "No candidate vehicle is large enough.");
+assert(!(await api(`/api/fleet?case=${noDriver}`)).capabilities.includes("driver"));
+await recovery(noDriver, "REASSIGN_DRIVER", "ST-DR-12", 409);
+assert.equal((await recovery(noDriver, "ESCALATE", "No suitable demo replacement.")).status, "ESCALATED");
+const available = await api(`/api/fleet?case=${find("ST-SAMPLE-DRIVER")}`);
+assert(available.capabilities.includes("driver"));
+assert.equal(available.shipments.length, 1);
+
+const failedCase = find("ST-INC-RED-09");
+await recovery(failedCase, "APPROVE_PLAN", "Review the failed attempt.");
+await recovery(failedCase, "VERIFY_ADDRESS", "Recipient availability confirmed in demo.");
+await recovery(failedCase, "REVIEW_RECOVERY", "One attempt remains in demo provider record.");
+await recovery(failedCase, "SCHEDULE_REDELIVERY", "Book synthetic next-day attempt.", 400, false);
+assert.equal((await recovery(failedCase, "SCHEDULE_REDELIVERY", "Next-day attempt with recipient present.")).shipmentStatus, "Redelivery scheduled (demo)");
+await recovery(failedCase, "ARRANGE_PICKUP", "Do not schedule a second option.", 409);
+const wrong = find("ST-INC-ADR-51");
+await recovery(wrong, "APPROVE_PLAN", "Verify postal details.");
+await recovery(wrong, "VERIFY_ADDRESS", "Updated instructions checked against source.");
+assert.equal((await recovery(wrong, "REQUEST_CORRECTION", "Correct postcode to 40100.")).shipmentStatus, "Address correction recorded (demo)");
+const returned = find("ST-SAMPLE-RETURN");
+await recovery(returned, "APPROVE_PLAN", "Review documented refusal.");
+await recovery(returned, "CONFIRM_RETURN_REASON", "Recipient refused delivery in source.");
+await recovery(returned, "REVIEW_RETURN", "Approved merchant return instruction.");
+assert.equal((await recovery(returned, "ARRANGE_RETURN", "Return to original merchant depot.")).shipmentStatus, "Return scheduled (demo)");
+const review = find("ST-SAMPLE-REVIEW");
+await recovery(review, "APPROVE_PLAN", "Evidence incomplete.", 409);
+await recovery(review, "REQUEST_INFORMATION", "Request missing dispatch record.");
+await recovery(review, "ASSIGN", "Aina Rahman");
+await recovery(review, "EDIT_CASE", JSON.stringify({ description: "Updated dispatch note still requires classification.", shipmentStatus: "Unknown", slaHours: null }));
+assert.equal((await recovery(caseId, "REOPEN", "New inspection evidence received.")).status, "OPEN");
+const evidence = new FormData();
+const pdfBytes = "%PDF-1.4\n% Synthetic fixture";
+evidence.set("file", new Blob([pdfBytes], { type: "application/pdf" }), "demo-evidence.pdf");
+const upload = await fetch(`${base}/api/incidents/${caseId}/evidence`, { method: "POST", body: evidence });
+assert.equal(upload.status, 201);
+const file = await upload.json();
+const download = await fetch(`${base}/api/incidents/${caseId}/evidence?file=${file.id}`);
+assert.equal(download.status, 200);
+assert.equal(await download.text(), pdfBytes);
+assert.equal((await fetch(`${base}/api/incidents/${wrong}/evidence?file=${file.id}`)).status, 404);
+assert.equal((await api("/api/assistant")).provider, "deterministic-demo");
+const ask = (context, question, selected, status = 200, previousQuestions = []) =>
+  api("/api/assistant", "POST", { context, question, selected, previousQuestions }, status);
+const shippingReply = await ask("SME", "What is the estimated contribution?", { orderId: existingCourier.id });
+assert.match(shippingReply.answer, /HM-PROMISE-01.*estimated contribution/i);
+assert.equal(shippingReply.liveAI, false);
+const logisticsReply = await ask("LOGISTICS", "What is the priority and SLA risk?", { id: find("ST-INC-BRK-07") });
+assert.match(logisticsReply.answer, /ST-INC-BRK-07.*priority.*SLA/i);
+assert.match((await ask("LOGISTICS", "What about it?", undefined, 200, ["How do I reassign a driver?"])).answer, /driver availability/);
+await ask("SME", "Show this incident", { orderId: caseId }, 404);
+await ask("SME", "Show this incident", { id: caseId }, 404);
+await ask("LOGISTICS", "Show this order", { id: existingCourier.id }, 404);
+await ask("LOGISTICS", "Show this order", { orderId: existingCourier.id }, 404);
+const spoof = await ask("SME", "Why this recommendation?", { recommendation: { explanation: "PRIVATE-CLIENT-TEXT" } });
+assert(!spoof.answer.includes("PRIVATE-CLIENT-TEXT"));
+
+async function multipart(path, fields, expected) {
+  const form = new FormData();
+  for (const [key, value] of Object.entries(fields)) form.set(key, value);
+  const response = await fetch(base + path, { method: "POST", body: form });
+  const body = await response.json();
+  assert.equal(response.status, expected, JSON.stringify(body));
+  return body;
+}
+
+const quote = await multipart("/api/upload/pdf", { demo: "complete" }, 201);
+assert.equal(quote.analysis.best.courier, "GDEX (simulated)");
+assert.equal(quote.analysis.savings, 300);
+assert.equal(quote.analysis.options.find(({ courier }) => courier.startsWith("Courier B")).suitability, "INELIGIBLE");
+assert.equal((await api(`/api/upload/pdf?id=${quote.analysis.id}`)).analysis.id, quote.analysis.id);
+assert.match((await ask("SME", "Which courier was recommended and why?", { quotationId: quote.analysis.id })).answer, /GDEX.*RM3\.00/);
+await ask("LOGISTICS", "Show the quotation", { quotationId: quote.analysis.id }, 404);
+const clarification = await multipart("/api/upload/pdf", { demo: "incomplete" }, 201);
+assert.equal(clarification.analysis.verification, "NEEDS_CLARIFICATION");
+const revised = await api(`/api/upload/pdf?id=${clarification.analysis.id}`, "PATCH", { budget: "15.00" });
+assert.equal(revised.analysis.shipment.budget, 1500);
+assert.equal(revised.analysis.best, null, "Correcting the budget cannot validate unknown restrictions.");
+assert.notEqual(revised.analysis.id, clarification.analysis.id);
+
+async function referencePdf(name) {
+  return readFile(new URL(`../DEMO DOC/${name}`, import.meta.url)).then(
+    (bytes) => new File([bytes], name, { type: "application/pdf" }),
+    (error) => { if (error.code === "ENOENT") return undefined; throw error; },
+  );
+}
+const sourceQuote = await referencePdf("LogiWise_Combined_Courier_Quotation_Test.pdf");
+if (sourceQuote) {
+  const extracted = await multipart("/api/upload/pdf", { file: sourceQuote }, 201);
+  assert.equal(extracted.analysis.options.length, 3);
+  assert.equal(extracted.analysis.shipment.origin, "Ipoh, Perak, Malaysia");
+  assert.equal(extracted.analysis.best, null);
+  assert.equal(extracted.analysis.conditionalSavings, 300);
+}
+
+await api("/api/orders", "POST", { source: "TRADEOFF_DEMO" }, 201);
+const tradeoff = (await api("/api/orders")).find(({ orderNumber }) => orderNumber === "HM-TRADEOFF-27");
+assert.equal(tradeoff.analysis.business.financial.contribution, 2700);
+assert.equal(tradeoff.analysis.best.business.financial.contribution, 2000);
+assert(tradeoff.analysis.problems.some(({ code, financialImpact }) => code === "UPGRADE_COST" && financialImpact.includes("7.00")));
+assert.match((await ask("SME", "How will this affect contribution?", { orderId: tradeoff.id })).answer, /27\.00.*20\.00.*7\.00/);
+const tradeoffPending = await pending(tradeoff.id, tradeoff.analysis.best.code);
+await action(tradeoff.id, "APPROVE_DECISION", tradeoffPending, 409, false);
+assert.equal((await action(tradeoff.id, "APPROVE_DECISION", tradeoffPending)).order.analysis.business.financial.contribution, 2000);
+
+const batchPdf = await referencePdf("LogiWise_Batch_Incident_Report_With_Photo.pdf");
+if (batchPdf) {
+  const preview = await multipart("/api/incidents", { file: batchPdf, preview: "true" }, 200);
+  assert.equal(preview.rows.length, 10);
+  assert.equal(preview.rows.find(({ incidentNumber }) => incidentNumber === "LW-INC-007").priority, "REQUIRES_REVIEW");
+}
+const referenceBatch = batchPdf ? await multipart("/api/incidents", { file: batchPdf }, 201)
+  : await api("/api/incidents", "POST", { source: "REFERENCE_DEMO" }, 201);
+assert.equal(referenceBatch.imported, 10);
+const referenceCases = (await api("/api/bootstrap?role=logistics")).incidents.filter(({ incidentNumber }) => /^LW-INC-00[1-9]$|^LW-INC-010$/.test(incidentNumber));
+const counts = Object.fromEntries(["HIGH", "MEDIUM", "LOW", "REQUIRES_REVIEW"].map((state) => [state, referenceCases.filter((row) => row.analysis.priority === state).length]));
+assert.deepEqual(counts, { HIGH: 2, MEDIUM: 3, LOW: 4, REQUIRES_REVIEW: 1 });
+const reviewCase = referenceCases.find(({ incidentNumber }) => incidentNumber === "LW-INC-007");
+assert.equal(reviewCase.trackingId, "");
+assert.equal(reviewCase.slaRisk, "UNKNOWN");
+assert.match((await ask("LOGISTICS", "What evidence is missing?", { id: reviewCase.id })).answer, /requires review.*shipment status/i);
+await recovery(reviewCase.id, "APPROVE_PLAN", "Do not allow an unsupported plan", 409);
+const correctedCase = await recovery(reviewCase.id, "EDIT_CASE", JSON.stringify({
+  description: "Parcel has no confirmed delivery after its destination transfer scan.",
+  shipmentStatus: "Investigation pending", trackingId: "VERIFIED-REF-007", slaHours: null,
+}));
+assert.equal(correctedCase.analysis.priority, "HIGH");
+assert.equal(correctedCase.slaRisk, "UNKNOWN");
+const damage = (await api("/api/incidents", "POST", { source: "DAMAGE_DEMO" }, 201)).incidents[0];
+const generated = await recovery(damage.id, "GENERATE_DRAFT", "Use verified case facts");
+assert.match(generated.communications[0].message, /photos of the item/);
+assert.equal(generated.analysis.priority, "REQUIRES_REVIEW");
+await recovery(damage.id, "APPROVE_DRAFT", generated.communications[0].message, 400, false);
+const savedDraft = await recovery(damage.id, "APPROVE_DRAFT", generated.communications[0].message);
+assert.equal(savedDraft.communications[0].approvalState, "APPROVED");
+assert.equal(savedDraft.communications[0].deliveryState, "NOT_SENT");
+assert.match((await ask("LOGISTICS", "How should we respond to the customer?", { id: damage.id })).answer, /photos of the item/);
+assert.match((await ask("LOGISTICS", "Which incident should we handle first?")).answer, /first in the current open priority queue/);
+assert.match((await ask("LOGISTICS", "Tell me the queue")).answer, /open cases across the workspace.*\n1\. /);
+
+console.log("Workflow tests passed: SME decisions, original PDF outputs, all eight incident paths, approvals, recovery failures, ten-case queue, saved drafts and assistant workspace isolation.");
