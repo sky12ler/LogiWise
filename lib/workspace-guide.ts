@@ -15,7 +15,7 @@ export const guideExample = { SME: "promise-profit", LOGISTICS: "vehicle-breakdo
 
 export const guideSteps: Record<GuideRole, GuideStep[]> = {
   SME: [
-    { title: "Your SME dashboard", target: "seller-overview", view: "overview", text: "The overview follows three stages: Before Booking, During Shipping and Problem Resolution. Priority orders explain why each order ranks first." },
+    { title: "Your SME dashboard", target: "seller-overview", view: "overview", text: "The overview follows two stages: Before Booking and During Shipping. Delivery problems are flagged inside During Shipping. Priority orders explain why each order ranks first." },
     { title: "Find features easily", target: "nav-shipping-decisions", related: "explore-shipping-decisions", view: "overview", text: "Open Shipping Decisions to explore a feature, choose a matching saved order or try its example." },
     { title: "Try Promise vs Profit", target: "example-promise-profit", related: "seller-tradeoff", sample: true, text: "Try Example opens the RM7 contribution trade-off using one synthetic order. You can retry if loading fails." },
     { title: "Read the decision", target: "seller-tradeoff", related: "seller-recommendation", sample: true, text: "Read the commitment, ETA and financial impact. The verified faster example changes estimated contribution from RM27 to RM20 against a RM22 target. Read the recommended decision and its evidence." },

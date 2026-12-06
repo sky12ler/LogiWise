@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { CheckCircle2, Truck } from "lucide-react";
+import { CheckCircle2, Sparkles, Truck } from "lucide-react";
 import { moneyMYR } from "@/lib/order-business";
 import { quoteSchema } from "@/lib/shipping-readiness";
 import type { OrderAnalysis } from "@/lib/sme-orders";
@@ -14,7 +14,7 @@ import { Badge, Button } from "./ui";
 type Act = (action: string, value?: string, confirmed?: boolean) => Promise<{ order: StepOrder } | undefined>;
 export type StepOrder = {
   id: string; orderNumber: string; courier: string | null; bookingState: string; held: boolean; quote: unknown;
-  customerDraft: string | null; business: unknown; analysis: OrderAnalysis;
+  customerDraft: string | null; business: unknown; analysis: OrderAnalysis; manuallyEscalated?: boolean;
   requests: { reference: string }[];
   actions: { action: string; detail: string; createdAt: string }[];
   decisions: { id: string; state: string; kind: string; outcome: string | null; createdAt: string; evidence: { quote?: { code: string; courier: string; service: string } } }[];
@@ -85,23 +85,29 @@ export function NextStep({ order, row, busy, act, openEditor, openCompare, chose
   const record = (choice: SellerChoice, why?: string) => condition ? act("SELLER_DECISION", sellerDecisionDetail(choice, condition, why)) : Promise.resolve(undefined);
   const guard = async (work: () => Promise<void>) => { setWorking(true); setProblem(""); try { await work(); } finally { setWorking(false); } };
 
-  const book = (target: Plan) => guard(async () => {
+  // Fixing a problem and booking are separate steps: switching only changes the courier, nothing is booked.
+  const changesCourier = (target: Plan | null) => Boolean(target && (target.code ? target.code !== analysis.currentServiceCode : pending));
+  const applyChoice = async (target: Plan) => {
     if (target.code && target.code !== analysis.currentServiceCode) {
       let decision = order.decisions.find(({ state, evidence }) => state === "PENDING_APPROVAL" && evidence.quote?.code === target.code)?.id;
       if (!decision) {
         const proposed = await act("PROPOSE_DECISION", target.code);
-        if (!proposed) return;
+        if (!proposed) return false;
         const saved = proposed.order.decisions.find(({ state, evidence }) => state === "PENDING_APPROVAL" && evidence.quote?.code === target.code);
         if (!saved) {
           setProblem(proposed.order.decisions[0]?.outcome || "This option no longer passes the checks. Compare the options again.");
-          return;
+          return false;
         }
         decision = saved.id;
       }
-      if (!await act("APPROVE_DECISION", decision, true)) return;
-    } else if (pending) {
-      if (!await act("APPROVE_DECISION", pending.id, true)) return;
+      return Boolean(await act("APPROVE_DECISION", decision, true));
     }
+    if (pending) return Boolean(await act("APPROVE_DECISION", pending.id, true));
+    return true;
+  };
+  const switchTo = (target: Plan) => guard(async () => { if (await applyChoice(target)) clearChosen(); });
+  const book = (target: Plan) => guard(async () => {
+    if (!await applyChoice(target)) return;
     if (condition === 9) await act("APPROVE_BUDGET_EXCEPTION", "Seller approved the verified shipping cost above the recorded budget.", true);
     const bookedResult = await act("BOOK", undefined, true);
     if (!bookedResult) return;
@@ -122,13 +128,56 @@ export function NextStep({ order, row, busy, act, openEditor, openCompare, chose
 
   // ---------- Before booking ----------
   if (!booked) {
-    const courierDecision = condition !== null && [5, 6, 7, 8, 9, 11].includes(condition);
-    const fix = condition === 1 || condition === 2 || condition === 10 ? { label: "Fix order details", run: openEditor }
-      : condition === 3 ? { label: "Get a new price", run: () => guard(async () => { await act("REFRESH_QUOTE"); }) }
-        : condition === 4 ? { label: "Ask the courier to check the price", run: () => guard(async () => { await act("ESCALATE", "Charge discrepancy: check the quoted items against the accepted total.", true); }) }
-          : undefined;
+    // Each problem follows the steps in its row of the 18-condition table: do the fix, it gets checked, then book.
+    const since = seller?.createdAt ?? "";
+    const did = (...names: string[]) => order.actions.some(({ action, createdAt }) => names.includes(action) && createdAt >= since);
+    const switching = changesCourier(recommended);
+    const currentPlan = plan(null);
     const reasonText = condition === 7 && recommended ? `${recommended.name} arrives ${recommended.arrives ? `by ${recommended.arrives}` : "faster"}, ${fits(recommended.status)} for the customer.`
-      : condition === 7 ? "None of the available couriers arrives on time. Compare the options or agree a new date with the customer." : row.impact + ".";
+      : condition === 7 ? "None of the available couriers arrives on time. Compare the options or agree a new date with the customer." : "";
+    const refreshQuote = () => guard(async () => { await act("REFRESH_QUOTE"); });
+    const askCharges = () => guard(async () => { await act("ESCALATE", "Charge discrepancy: check the quoted items against the accepted total.", true); });
+    const acceptProfit = () => guard(async () => { await record("ACCEPT", "Seller accepted the lower profit"); });
+    const approveExtra = () => guard(async () => { await act("APPROVE_BUDGET_EXCEPTION", "Seller approved the verified shipping cost above the recorded budget.", true); });
+    const choiceBox = recommended && <div id="promise-tradeoff" tabIndex={-1} data-tour="seller-tradeoff" className="decision-anchor rounded-xl bg-orange-50 p-3">
+      <p className="text-sm font-bold text-orange-900">{chosen ? "Your choice" : pendingCode ? "You picked" : "We recommend"}</p>
+      <p className="text-lg font-black">{recommended.name}</p>
+      <PlanFacts plan={recommended} />
+      {reasonText && <p className="mt-1 text-sm">{reasonText}</p>}
+      {switching && <p className="mt-1 text-sm text-slate-700">This only changes the courier. Nothing is booked yet: you book it in the next step.</p>}
+    </div>;
+    const currentBox = currentPlan && <div className="rounded-xl bg-orange-50 p-3"><p className="text-sm font-bold text-orange-900">Current courier</p><p className="text-lg font-black">{currentPlan.name}</p><PlanFacts plan={currentPlan} /></div>;
+    const primary = recommended ? switching
+      ? <Button data-tour="seller-actions" disabled={disabled} loading={working} onClick={() => switchTo(recommended)}>Switch to {recommended.name}</Button>
+      : <Button data-tour="seller-actions" disabled={disabled} onClick={() => setReview(recommended)}>Book {recommended.name}</Button>
+      : <Button data-tour="seller-actions" disabled={disabled} onClick={openCompare}><Truck className="h-4 w-4" aria-hidden="true" />Compare couriers</Button>;
+    const others = recommended && <Button data-tour="seller-compare" variant="secondary" disabled={disabled} onClick={openCompare}>See other options</Button>;
+    const choose = <div className="space-y-2">{choiceBox}<div className="flex flex-wrap gap-2">{primary}{others}</div></div>;
+    const doThis = (text: string, label: string, run: () => void) => <div className="space-y-2"><p>{text}</p>
+      <Button data-tour="seller-actions" disabled={disabled} loading={working} onClick={run}>{label}</Button></div>;
+    // Decide between a cheaper courier and keeping the current one with an exception (conditions 8 and 9).
+    const tradeOff = (keepLabel: string, keep: () => void) => <div className="space-y-2">{switching ? choiceBox : currentBox}
+      <div className="flex flex-wrap gap-2">{switching && primary}<Button data-tour={switching ? undefined : "seller-actions"} variant={switching ? "secondary" : "primary"} disabled={disabled} loading={working} onClick={keep}>{keepLabel}</Button>{others}</div></div>;
+    const later = (title: string, hint: string): FlowStep => ({ title, hint });
+    const bookLater = later("Book the courier", "Once the problem is fixed, you check the courier and price once and we book it.");
+    const recheck = later("We check the order again", "This happens automatically when you save. The problem disappears once everything is correct.");
+    const steps: FlowStep[] = condition === 1 ? [{ title: "Fill in the missing details", body: doThis("Open the order, fill in the empty fields and save.", "Fix order details", openEditor) }, recheck, bookLater]
+      : condition === 2 ? [{ title: "Keep the correct details", body: doThis("Your order sources show different values. Open the order, keep the right value and save.", row.next, openEditor) }, recheck, bookLater]
+      : condition === 3 ? [{ title: "Get a new price", body: doThis("The courier price has expired. Ask for today's price.", "Get a new price", refreshQuote) },
+        later("Check the new price", "We compare it with your budget and delivery date. The old price is kept only as history."), bookLater]
+      : condition === 4 ? [{ title: "Ask the courier to check the charges", done: did("ESCALATE") || Boolean(order.manuallyEscalated), body: doThis("The listed charges don't add up to the total. Ask the courier to check them.", "Ask the courier to check", askCharges) },
+        { title: "Get the corrected price", hint: "After the courier replies, get the updated price.", body: doThis("Once the courier has replied, get the corrected price.", "Get the corrected price", refreshQuote) }, bookLater]
+      : condition === 5 ? [{ title: "Choose a courier", body: choose }, bookLater]
+      : condition === 6 ? [{ title: "Switch to a courier that can take it", body: choose }, bookLater]
+      : condition === 7 ? [{ title: recommended ? "Switch to a faster courier" : "Compare couriers", body: choose }, bookLater,
+        later("Tell the customer if the date changes", "If the parcel will still be late, send the customer a short update.")]
+      : condition === 8 ? [{ title: switching ? "Pick a cheaper courier, or accept the lower profit" : "Accept the lower profit?", done: seller?.choice === "ACCEPT", body: tradeOff("Accept the lower profit", acceptProfit) },
+        { title: "Book the courier", hint: bookLater.hint, body: currentPlan ? <Button data-tour="seller-actions" disabled={disabled} onClick={() => setReview(currentPlan)}>Book {currentPlan.name}</Button> : choose }]
+      : condition === 9 ? [{ title: switching ? "Pick a cheaper courier, or approve the extra cost" : "Approve the extra cost?", body: tradeOff("Approve the extra cost", approveExtra) }, bookLater]
+      : condition === 10 ? [{ title: "Add the missing costs", body: doThis("Enter your product and other costs so we can work out your profit.", "Add costs", openEditor) },
+        later("We work out your profit again", "Your profit is recalculated as soon as you save."), bookLater]
+      : [{ title: switching ? "Confirm your courier" : "Check and book", body: choose },
+        later("Courier confirms the booking", "In the demo this takes a few seconds."), later("Hand over the parcel", "Tracking appears here after pickup.")];
     return <section id="seller-recommendation" tabIndex={-1} data-tour="seller-recommendation" aria-labelledby="next-step-title" className="decision-anchor my-4 space-y-4 rounded-2xl border-2 border-brand-500 bg-surface p-4 shadow-sm sm:p-5">
       <Journey phase={0} />
       <div>
@@ -146,24 +195,13 @@ export function NextStep({ order, row, busy, act, openEditor, openCompare, chose
       </div>
       : review ? <ConfirmPanel plan={review} busy={disabled} budget={condition === 9} confirm={() => book(review)} back={() => setReview(null)} />
       : <>
-        {courierDecision && recommended && <div id="promise-tradeoff" tabIndex={-1} data-tour="seller-tradeoff" className="decision-anchor rounded-xl bg-orange-50 p-3">
-          <p className="text-sm font-bold text-orange-900">{chosen ? "Your choice" : pendingCode ? "You picked" : "We recommend"}</p>
-          <p className="text-lg font-black">{recommended.name}</p>
-          <PlanFacts plan={recommended} />
-          {condition === 7 && <p className="mt-1 text-sm">{reasonText}</p>}
-        </div>}
-        {fix && <p className="rounded-xl bg-orange-50 p-3 text-sm">{spec?.action}.</p>}
-        <div className="flex flex-wrap gap-2">
-          {courierDecision && recommended && <Button data-tour="seller-actions" disabled={disabled} onClick={() => setReview(recommended)}>Book {recommended.name}</Button>}
-          {courierDecision && !recommended && <Button data-tour="seller-actions" disabled={disabled} onClick={openCompare}><Truck className="h-4 w-4" aria-hidden="true" />Compare couriers</Button>}
-          {fix && <Button data-tour="seller-actions" disabled={disabled} onClick={fix.run}>{fix.label}</Button>}
-          {courierDecision && recommended && <Button data-tour="seller-compare" variant="secondary" disabled={disabled} onClick={openCompare}>See other options</Button>}
-          <Button variant="ghost" disabled={disabled} onClick={() => setDeclining(!declining)}>Other choices</Button>
-        </div>
+        <FlowSteps steps={steps} />
+        <Button variant="ghost" disabled={disabled} onClick={() => setDeclining(!declining)}>Other choices</Button>
         {declining && <OtherChoices busy={disabled} reason={reason} setReason={setReason} keepLabel={condition === 7 ? `Keep ${order.courier || "current courier"} (arrives late)` : "Don't follow this advice"}
           keep={(why) => decline("REJECT", why)} hold={() => decline("HOLD", "Seller put the order on hold")} />}
       </>}
       {problem && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-800">{problem}</p>}
+      {condition && condition !== 11 && <AiIdeas key={`${order.id}-${condition}`} orderId={order.id} condition={condition} />}
       {spec && <WhyDetails spec={spec} />}
     </section>;
   }
@@ -181,7 +219,7 @@ export function NextStep({ order, row, busy, act, openEditor, openCompare, chose
   const cancel = () => guard(async () => { await act("CANCEL_BOOKING", undefined, true); });
   const refresh = () => guard(async () => { await act("REFRESH_TRACKING"); });
   const incident = issue && !pendingBooking;
-  const steps = incident ? [
+  const steps: FlowStep[] = incident ? [
     { title: issue.kind ? askCourier[issue.kind] : "Check with the courier", done: request?.state === "CONFIRMED", body: !request
       ? canAsk ? <Button disabled={disabled} onClick={() => guard(async () => { await act("REQUEST_COURIER", issue.kind!, true); })}>{askCourier[issue.kind!]}</Button>
         : <p>Contact {order.courier || "the courier"} through its own support channel. This courier isn&apos;t connected to LogiWise for direct requests.</p>
@@ -191,7 +229,6 @@ export function NextStep({ order, row, busy, act, openEditor, openCompare, chose
     { title: "Confirm it's solved", done: delivered, body: <><p>{lifecycle.events[0] ? `Latest update: ${lifecycle.events[0].description}` : "No tracking update yet."}</p>
       {lifecycle.simulated && <Button className="mt-2" variant="secondary" disabled={disabled} onClick={refresh}>Refresh tracking</Button>}</> },
   ] : [];
-  const active = steps.findIndex(({ done }) => !done);
   return <section id="seller-operations" tabIndex={-1} aria-labelledby="next-step-title" className={`decision-anchor my-4 space-y-4 rounded-2xl border-2 bg-surface p-4 shadow-sm sm:p-5 ${incident ? "border-brand-500" : "border-emerald-500"}`}>
     <Journey phase={journey} />
     <div>
@@ -204,11 +241,10 @@ export function NextStep({ order, row, busy, act, openEditor, openCompare, chose
       {demoBooking ? <Button disabled={disabled} onClick={() => guard(async () => { await act("CONFIRM_BOOKING"); })}>Check now</Button>
         : <p className="text-sm">Confirm the booking in the courier&apos;s system, then record its reference under Advanced options.</p>}
     </div>}
-    {incident && <ol className="space-y-2">{steps.map((step, index) => <li key={step.title} className={`rounded-xl border p-3 ${index === active ? "border-brand-500" : "border-slate-200 bg-slate-50"}`}>
-      <div className="flex items-center gap-2">{step.done ? <CheckCircle2 className="h-5 w-5 text-emerald-600" aria-hidden="true" /> : <span className={`grid h-6 w-6 place-items-center rounded-full text-xs font-black ${index === active ? "bg-brand-600 text-white" : "bg-slate-200"}`}>{index + 1}</span>}
-        <b>{step.title}</b>{step.done && <span className="sr-only">done</span>}</div>
-      <div className="mt-2 pl-8 text-sm">{step.body}</div>
-    </li>)}</ol>}
+    {incident && <FlowSteps steps={steps} showAll />}
+    {incident && (order.manuallyEscalated ? <p className="rounded-xl bg-slate-50 p-3 text-sm"><b>Sent for review.</b> The case is marked for follow-up with the courier.</p>
+      : <div className="flex flex-wrap items-center gap-2 text-sm"><span className="text-slate-600">Courier not helping?</span>
+        <Button variant="ghost" disabled={disabled} onClick={() => guard(async () => { await act("ESCALATE", `Seller sent the delivery problem (${issue.code.toLowerCase().replaceAll("_", " ")}) for review.`, true); })}>Send for review</Button></div>)}
     {!incident && !pendingBooking && <div className="flex flex-wrap gap-2">
       {lifecycle.simulated && !delivered && <Button variant="secondary" disabled={disabled} onClick={refresh}>Refresh tracking</Button>}
       {customerUpdate}
@@ -216,6 +252,7 @@ export function NextStep({ order, row, busy, act, openEditor, openCompare, chose
     {cancellable && <div className="flex flex-wrap items-center gap-2 border-t pt-3 text-sm"><span className="text-slate-600">Booked the wrong courier? You can cancel until the parcel is picked up.</span>
       <Button variant="ghost" disabled={disabled} onClick={cancel}>Cancel booking</Button></div>}
     {problem && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-800">{problem}</p>}
+    {incident && condition && <AiIdeas key={`${order.id}-${condition}`} orderId={order.id} condition={condition} />}
     {spec && <WhyDetails spec={spec} />}
     <details className="text-sm"><summary className="cursor-pointer font-bold">Booking details and tracking history</summary>
       <div className="mt-2"><EvidenceFields fields={[
@@ -226,6 +263,23 @@ export function NextStep({ order, row, busy, act, openEditor, openCompare, chose
       {lifecycle.simulated && <a className="mt-2 inline-block font-bold underline" href={`/api/orders/${encodeURIComponent(order.id)}/label`}>Download demo shipping label</a>}
     </details>
   </section>;
+}
+
+type FlowStep = { title: string; done?: boolean; body?: ReactNode; hint?: string };
+
+/** Numbered steps. The current step shows its action; later steps say what will happen. showAll opens every unfinished step. */
+function FlowSteps({ steps, showAll = false }: { steps: FlowStep[]; showAll?: boolean }) {
+  const active = steps.findIndex(({ done }) => !done);
+  return <ol className="space-y-2" aria-label="Steps to fix this">{steps.map((step, index) => {
+    const current = index === active;
+    const open = !step.done && step.body && (current || showAll);
+    return <li key={step.title} aria-current={current ? "step" : undefined} className={`rounded-xl border p-3 ${current ? "border-brand-500" : "border-slate-200 bg-slate-50"}`}>
+      <div className="flex items-center gap-2">{step.done ? <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" aria-hidden="true" />
+        : <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-xs font-black ${current ? "bg-brand-600 text-white" : "bg-slate-200"}`}>{index + 1}</span>}
+        <b className={!current && !step.done ? "text-slate-600" : undefined}>{step.title}</b>{step.done && <span className="sr-only">done</span>}</div>
+      {open ? <div className="mt-2 pl-8 text-sm">{step.body}</div> : !step.done && step.hint ? <p className="mt-1 pl-8 text-sm text-slate-600">{step.hint}</p> : null}
+    </li>;
+  })}</ol>;
 }
 
 function Journey({ phase }: { phase: number }) {
@@ -248,7 +302,7 @@ function ConfirmPanel({ plan, busy, budget, confirm, back }: { plan: Plan; busy:
     <h5 id="confirm-title" className="font-black">Check and confirm</h5>
     <p className="text-lg font-black">{plan.name}</p>
     <PlanFacts plan={plan} />
-    <p className="text-sm text-slate-700">{budget ? "This approves the cost above your budget and books the parcel. " : "This approves the choice and books the parcel with the courier (demo). "}You can cancel until the parcel is picked up.</p>
+    <p className="text-sm text-slate-700">{budget ? "This approves the cost above your budget and books the parcel. " : "This books the parcel with the courier (demo). "}You can cancel until the parcel is picked up.</p>
     <div className="flex flex-wrap gap-2"><Button disabled={busy} loading={busy} onClick={confirm}>Confirm and book</Button><Button variant="secondary" disabled={busy} onClick={back}>Back</Button></div>
   </div>;
 }
@@ -263,6 +317,34 @@ function OtherChoices({ busy, reason, setReason, keepLabel, keep, hold }: {
       <Button className="mt-2" variant="secondary" disabled={busy || !reason.trim()} onClick={() => keep(reason)}>Save my decision</Button></div>
     <div className="border-t pt-3"><p className="font-bold">Not ready yet?</p><p className="text-slate-600">Put the order on hold. Nothing is booked until you resume it.</p>
       <Button className="mt-2" variant="secondary" disabled={busy} onClick={hold}>Put on hold</Button></div>
+  </div>;
+}
+
+/** Asks the shipping assistant (Claude on Amazon Bedrock when configured) for ideas to solve this problem. */
+function AiIdeas({ orderId, condition }: { orderId: string; condition: number }) {
+  const [state, setState] = useState<{ loading: boolean; answer?: string; live?: boolean; error?: string }>({ loading: false });
+  const ask = async () => {
+    setState({ loading: true });
+    try {
+      const response = await fetch("/api/assistant", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ context: "SME", question: "Give me ideas to solve this problem", selected: { orderId }, ideas: condition }) });
+      const result = await response.json() as { answer?: string; liveAI?: boolean; error?: string };
+      setState(result.answer ? { loading: false, answer: result.answer, live: result.liveAI } : { loading: false, error: result.error || "No ideas right now. Try again." });
+    } catch {
+      setState({ loading: false, error: "Couldn't reach the assistant. Try again." });
+    }
+  };
+  return <div className="rounded-xl border border-purple-200 bg-purple-50 p-3 text-sm">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <p className="font-bold text-purple-900">Not sure what to do? Get ideas from AI.</p>
+      <Button variant="secondary" className="min-h-9 px-3 py-1" disabled={state.loading} loading={state.loading} onClick={ask}>
+        {!state.loading && <Sparkles className="h-4 w-4" aria-hidden="true" />}{state.answer ? "Ask again" : "Ask AI for ideas"}</Button>
+    </div>
+    {state.answer && <div className="mt-2" aria-live="polite">
+      <p className="whitespace-pre-line text-slate-800">{state.answer}</p>
+      <p className="mt-1 text-xs text-slate-500">{state.live ? "Suggested by AI from this order's details. Check before acting: nothing has been done yet." : "Built-in suggestions (live AI is off). Nothing has been done yet."}</p>
+    </div>}
+    {state.error && <p role="alert" className="mt-2 text-red-800">{state.error}</p>}
   </div>;
 }
 

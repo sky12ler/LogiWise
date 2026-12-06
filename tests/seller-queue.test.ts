@@ -60,7 +60,7 @@ describe("seller priority queue", () => {
     expect(sellerQueueRow(order({ manuallyEscalated: true })).resolution).toBe("Escalated");
     expect(sellerQueueRow(order({ bookingState: "DISPATCHED", analysis: { lifecycle: { status: "Delivered", issues: [], requests: [] } } }))).toMatchObject({ issue: "Delivered", resolution: "Resolved" });
   });
-  it("classifies orders into the three shipping stages without re-offering booking", () => {
+  it("classifies orders into the two shipping stages without re-offering booking", () => {
     const lifecycle = (code?: string) => ({ status: "In transit", issues: code ? [{ code }] : [], requests: [] });
     expect(sellerQueueRow(order()).phase).toBe("BEFORE_BOOKING");
     const shipping = [sellerQueueRow(order({ bookingState: "BOOKING_PENDING", analysis: { lifecycle: lifecycle("UNCONFIRMED_BOOKING") } })),
@@ -68,7 +68,7 @@ describe("seller priority queue", () => {
       sellerQueueRow(order({ bookingState: "BOOKED", analysis: { lifecycle: lifecycle("PICKUP_WINDOW") } }))];
     for (const row of shipping) expect(row).toMatchObject({ phase: "DURING_SHIPPING" });
     for (const code of ["DELAY", "FAILED_ATTEMPT", "DAMAGE", "RETURNED"]) {
-      expect(sellerQueueRow(order({ bookingState: "DISPATCHED", analysis: { lifecycle: lifecycle(code) } })).phase).toBe("PROBLEM_RESOLUTION");
+      expect(sellerQueueRow(order({ bookingState: "DISPATCHED", analysis: { lifecycle: lifecycle(code) } }))).toMatchObject({ phase: "DURING_SHIPPING", resolution: "Needs Attention" });
     }
     for (const row of [...shipping, sellerQueueRow(order({ bookingState: "DISPATCHED", analysis: { lifecycle: lifecycle("DELAY") } }))]) expect(row.next).not.toBe("Book courier");
   });

@@ -5,7 +5,6 @@ import { ClipboardCheck, FileUp, PackageCheck, Plus, RefreshCw, Search } from "l
 import { parseCsv } from "@/lib/csv";
 import { destinations, getFeature, type WorkspaceNavigation } from "@/lib/workspace-navigation";
 import { FeatureExplorer, FeatureTabs, FilterChips, useFeatureExample } from "./workspace-features";
-import { ContextHelp } from "./context-help";
 import { bookingStates, canChangeService, demoServices, isHandedOver, parcelCategories, quoteSchema } from "@/lib/shipping-readiness";
 import type { ShippingIssue } from "@/lib/shipping-readiness";
 import { moneyMYR, readBusiness, type BusinessAssessment } from "@/lib/order-business";
@@ -14,6 +13,7 @@ import { AiAnalysis, BusinessFields, CustomerDraftDialog, DecisionBrief, type Qu
 import { compareBusinessPriority } from "@/lib/business-priority";
 import { phaseLabels, sellerQueueRow, type QueuePhase } from "@/lib/seller-queue";
 import { Badge, Button, Empty, focusSection } from "./ui";
+import { HeaderContext } from "./header-context";
 import { useAssistantRecord } from "./assistant-workspace";
 import type { OrderAnalysis } from "@/lib/sme-orders";
 import type { quotationReview } from "@/lib/quotation-reviews";
@@ -238,7 +238,7 @@ export function ShippingOperations({ navigation }: { navigation: WorkspaceNaviga
   const extraFilter = phase ? "" : businessFilter;
   const inPhase = queueRows.filter(({ item, row }) => (!phase || row.phase === phase) && (!extraFilter || matchesBusinessFilter(item, extraFilter)));
   const matchesChip = ({ item, row }: (typeof queueRows)[number], chip: string) => chip === "ALL" ? true
-    : chip === "ATTENTION" ? item.analysis.priority.attention || row.resolution === "Needs Attention" : item.analysis.priority.priority === chip;
+    : chip === "ATTENTION" ? row.resolution === "Needs Attention" : item.analysis.priority.priority === chip;
   const shown = inPhase.filter((entry) => matchesChip(entry, priorityChip)).filter(({ item, row }) => {
     const searchable = `${item.orderNumber} ${item.recipient || ""} ${item.courier || ""} ${item.destination || ""} ${item.analysis.lifecycle.trackingId || ""} ${row.issue}`.toLowerCase();
     return searchable.includes(search.trim().toLowerCase());
@@ -248,10 +248,10 @@ export function ShippingOperations({ navigation }: { navigation: WorkspaceNaviga
   const includedContribution = orders.filter((item) => item.businessAssessment.financial.completeness === "COMPLETE");
   const pillars = phaseKeys.map(([key, filterKey, text]) => {
     const rows = queueRows.filter(({ row }) => row.phase === key);
-    return { title: phaseLabels[key], count: rows.filter(({ item, row }) => item.analysis.priority.attention || row.resolution === "Needs Attention").length,
+    return { title: phaseLabels[key], count: rows.filter(({ row }) => row.resolution === "Needs Attention").length,
       total: rows.length, text, go: () => goToOrders(filterKey) };
   });
-  const urgent = orders.filter(({ analysis }) => analysis.priority.attention).sort((a, b) => compareBusinessPriority(a.analysis.priority, b.analysis.priority)).slice(0, 5);
+  const urgent = queueRows.filter(({ row }) => row.resolution === "Needs Attention").sort((a, b) => compareBusinessPriority(a.item.analysis.priority, b.item.analysis.priority)).slice(0, 5);
   const goToOrders = (value = "") => navigate({ view: "orders", filter: value });
   const viewTitle = destinations.SME.find(({ id }) => id === route.view)?.label;
   return <div className="mx-auto max-w-[1500px] space-y-5">
@@ -260,7 +260,7 @@ export function ShippingOperations({ navigation }: { navigation: WorkspaceNaviga
       <h2 className="text-2xl font-black sm:text-3xl">{route.view === "overview" ? "Shipping Promise & Profit Protection" : viewTitle}</h2>
     </header>
     {route.view === "overview" && <>
-      <section aria-label="Shipping promise and profit summary" data-tour="seller-overview" className="grid gap-3 lg:grid-cols-3">
+      <section aria-label="Shipping promise and profit summary" data-tour="seller-overview" className="grid gap-3 lg:grid-cols-2">
         {pillars.map(({ title, text, count, total, go }, index) => <div key={title} className="card flex min-w-0 flex-col gap-2 p-4">
           <p className="text-sm font-black text-slate-600">{index + 1} · {title}</p>
           <p><strong className="text-3xl">{loading || loadError ? "—" : count}</strong> <span className="text-sm text-slate-600">need attention · {loading || loadError ? "—" : total} orders</span></p>
@@ -272,11 +272,11 @@ export function ShippingOperations({ navigation }: { navigation: WorkspaceNaviga
         <div className="flex flex-wrap items-end justify-between gap-2"><div><h3 className="font-black">Priority orders</h3>
           <p className="text-sm text-slate-600">Ranked by delivery promise, contribution at stake and delivery problems.</p></div>
           <Button variant="ghost" onClick={() => goToOrders("attention")}>View all orders needing attention</Button></div>
-        {urgent.length ? <ul className="divide-y">{urgent.map((item) => <li key={item.id}><button type="button" className="decision-row" onClick={() => reviewOrder(item.id, canChangeService(item.bookingState) ? 2 : 3)}>
-          <span className="flex flex-wrap items-center justify-between gap-2"><strong>{item.orderNumber}</strong><BusinessPriority value={item.analysis.priority.priority} /></span>
-          {item.analysis.priority.reasons[0] && <span className="block text-sm">{item.analysis.priority.reasons[0]}</span>}
-          <span className="block text-sm text-slate-600">{moneyMYR(item.analysis.priority.financialImpact)} contribution · Promise {item.analysis.priority.commitment || "unverified"}</span>
-          <span className="block text-sm font-semibold text-orange-900">Next: {item.analysis.priority.next}</span>
+        {urgent.length ? <ul className="divide-y">{urgent.map(({ item, row }) => <li key={item.id}><button type="button" className="decision-row" onClick={() => reviewOrder(item.id, row.stage)}>
+          <span className="flex flex-wrap items-center justify-between gap-2"><strong>{item.orderNumber}{item.recipient && <span className="font-normal text-slate-600"> · {item.recipient}</span>}</strong><BusinessPriority value={item.analysis.priority.priority} /></span>
+          <span className="block text-sm"><b>{row.issue}</b> · {row.impact}</span>
+          <OrderFacts item={item} />
+          <span className="block text-sm font-semibold text-brand-600">Next: {row.next}</span>
         </button></li>)}</ul>
           : !loading && !loadError && <p className="text-sm text-slate-600">{orders.length ? "No orders need attention." : "Import existing orders or open an example in Shipping Decisions."}</p>}
       </section>
@@ -320,7 +320,7 @@ export function ShippingOperations({ navigation }: { navigation: WorkspaceNaviga
           className={`rounded-xl p-3 text-left ${priorityChip === chip ? "bg-brand-50 ring-2 ring-brand-500" : "bg-slate-50 hover:bg-slate-100"}`}>
           <strong className="block text-2xl">{loading ? "—" : inPhase.filter((entry) => matchesChip(entry, chip)).length}</strong><span className="text-sm text-slate-600">{title}</span>
         </button>)}</div>
-      <div className="grid grid-cols-2 gap-1 rounded-2xl bg-slate-100 p-1 sm:grid-cols-4" role="tablist" aria-label="Shipping stage">
+      <div className="grid grid-cols-3 gap-1 rounded-2xl bg-slate-100 p-1" role="tablist" aria-label="Shipping stage">
         {([["", "", "All stages"], ...phaseKeys.map(([key, filterKey]) => [key, filterKey, phaseLabels[key]])] as [string, string, string][]).map(([key, filterKey, title]) => {
           const active = (phase ?? "") === key && (key !== "" || !extraFilter);
           return <button type="button" role="tab" key={title} aria-selected={active} onClick={() => goToOrders(filterKey)}
@@ -336,9 +336,16 @@ export function ShippingOperations({ navigation }: { navigation: WorkspaceNaviga
       </div>
       {extraFilter && <p className="flex flex-wrap items-center gap-2 text-sm">Showing: <Badge tone="blue">{filterNames[extraFilter] || extraFilter}</Badge><Button variant="ghost" className="min-h-9 px-3 py-1" onClick={() => goToOrders("")}>Clear</Button></p>}
       {loading ? <p role="status">Loading orders…</p> : loadError ? <div role="alert" className="decision-warning"><p>{loadError}</p><Button className="mt-2" variant="secondary" disabled={busy} onClick={() => run(async () => { try { await loadOrders(); } catch (problem) { setLoadError(problem instanceof Error ? problem.message : "The order service is unavailable."); } })}>Retry loading orders</Button></div> : !shown.length ? <Empty>{!orders.length ? "Start by trying a sample order or importing your existing orders." : search ? "No orders match this search." : priorityChip === "ATTENTION" ? "No orders in this stage need attention." : "No orders match these filters."}</Empty> :
-        <div className="-mx-3 overflow-x-auto sm:mx-0"><table className="w-full min-w-[60rem] text-left text-sm">
+        <><ul className="divide-y divide-slate-200 md:hidden" aria-label="Orders">{shown.map(({ item, row }, index) => <li key={item.id}>
+          <button type="button" disabled={busy} className="block w-full space-y-1 py-3 text-left" onClick={() => reviewOrder(item.id, row.stage)}>
+            <span className="flex items-start justify-between gap-2"><b className="text-navy-950">{index + 1} · {item.orderNumber}</b><BusinessPriority value={item.analysis.priority.priority} /></span>
+            <span className="block text-sm"><b>{row.issue}</b> · {row.impact}</span>
+            <OrderFacts item={item} />
+            <span className="flex flex-wrap items-center justify-between gap-2 pt-1"><Badge tone={statusTone(row.resolution)}>{statusText[row.resolution]}</Badge><span className="rounded-xl border border-slate-200 px-3 py-1.5 text-sm font-bold">{row.next} →</span></span>
+          </button></li>)}</ul>
+        <div className="-mx-3 hidden overflow-x-auto sm:mx-0 md:block"><table className="w-full min-w-[46rem] text-left text-sm">
           <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-600"><tr>
-            {["Order", "Problem", "Priority", "What can be done", "Next step", "Progress"].map((title) => <th key={title} scope="col" className="px-3 py-2 font-black">{title}</th>)}
+            {["Order", "Problem", "Priority", "Next step", "Progress"].map((title) => <th key={title} scope="col" className="px-3 py-2 font-black">{title}</th>)}
           </tr></thead>
           <tbody className="divide-y divide-slate-200">{shown.map(({ item, row }, index) => {
             const priority = item.analysis.priority;
@@ -348,17 +355,15 @@ export function ShippingOperations({ navigation }: { navigation: WorkspaceNaviga
                 {index + 1} · {item.orderNumber}</button>
                 <p className="mt-1 text-xs font-bold text-slate-700">{phaseLabels[row.phase]}</p>
                 <p className="text-xs text-slate-600">{item.courier || "No courier"} · {row.phase === "BEFORE_BOOKING" ? label(item.bookingState) : item.analysis.lifecycle.status}</p></td>
-              <td className="px-3 py-3"><p className="font-bold">{row.issue}</p><p>{row.impact}</p>{(priority.commitment || priority.financialImpact !== null) && <p className="mt-1 text-xs text-slate-600">{[priority.commitment && `Promised by ${priority.commitment}`, priority.financialImpact !== null && `${moneyMYR(priority.financialImpact)} at stake`].filter(Boolean).join(" · ")}</p>}</td>
+              <td className="px-3 py-3"><p className="font-bold">{row.issue}</p><p>{row.impact}</p><p className="mt-1 text-xs font-semibold text-slate-700">→ {row.feasibility}</p><OrderFacts item={item} /></td>
               <td className="px-3 py-3"><BusinessPriority value={priority.priority} /></td>
-              <td className="px-3 py-3">{row.feasibility}</td>
               <td className="px-3 py-3"><Button variant="secondary" className="min-h-9 whitespace-nowrap px-3 py-1" disabled={busy} onClick={(event) => { event.stopPropagation(); open(); }}>{row.next}</Button></td>
-              <td className="px-3 py-3 text-xs"><dl className="space-y-1">
-                {([["Decision", row.decision], ["Booking", row.execution], ["Overall", row.resolution]] as const).map(([name, value]) =>
-                  <div key={name} className="flex items-center gap-1"><dt className="w-16 text-slate-500">{name}</dt><dd className="whitespace-nowrap"><Badge tone={statusTone(value)}>{statusText[value] ?? value}</Badge></dd></div>)}
-              </dl></td>
+              <td className="px-3 py-3 text-xs"><Badge tone={statusTone(row.resolution)}>{statusText[row.resolution]}</Badge>
+                <dl className="mt-1.5 space-y-0.5 text-slate-600">{([["Decision", row.decision], ["Booking", row.execution]] as const).map(([name, value]) =>
+                  <div key={name} className="flex gap-1 whitespace-nowrap"><dt>{name}:</dt><dd className="font-semibold text-slate-700">{statusText[value] ?? value}</dd></div>)}</dl></td>
             </tr>;
           })}</tbody>
-        </table></div>}
+        </table></div></>}
     </section>}
     {order && <OrderDecision key={order.id} order={order} stage={stage} changeStage={setStage} featureId={feature?.id}
       close={() => navigate({ view: route.view, feature: route.feature, filter: route.filter })} runAction={runAction} refresh={loadOrders}
@@ -400,7 +405,7 @@ function needsSellerDecision(order: Order) {
 function matchesBusinessFilter(order: Order, filter: string) {
   const { promise, financial, fasterReducesContribution } = order.businessAssessment;
   switch (filter) {
-    case "attention": return order.analysis.priority.attention;
+    case "attention": return sellerQueueRow(order).resolution === "Needs Attention";
     case "selected": return Boolean(order.courier);
     case "unselected": return !order.courier;
     case "promise": return ["CONFLICT", "AT_RISK"].includes(promise.status);
@@ -414,10 +419,6 @@ function matchesBusinessFilter(order: Order, filter: string) {
     case "open": return order.decisions.some(({ state }) => state === "PENDING_APPROVAL") || order.analysis.lifecycle.requests.some(({ state }) => state === "EXECUTION_PENDING");
     default: return true;
   }
-}
-
-function Readiness({ value, help = false }: { value: string; help?: boolean }) {
-  return <><Badge tone={value === "READY_FOR_DISPATCH_REVIEW" ? "green" : value === "REQUIRES_REVIEW" ? "red" : "orange"}>{names[value] || value}</Badge>{help && value === "REQUIRES_REVIEW" && <ContextHelp term="review" />}</>;
 }
 
 function OrderDecision({ order, close, busy, error, notice, runAction, refresh, importTracking, featureId }: {
@@ -461,16 +462,18 @@ function OrderDecision({ order, close, busy, error, notice, runAction, refresh, 
     compareSignal={compareSignal} onCompareHandled={() => setCompareSignal(0)} onChoose={(code) => { setChosen(code); focusSection("seller-recommendation"); }} />;
   return <article aria-labelledby="order-title" aria-busy={busy} className="card min-w-0 p-3 sm:p-5">
       <Button variant="ghost" className="mb-2" onClick={close}>Back to List</Button>
+      {/* Once the title scrolls away, the order name stays visible in the app header. */}
+      <HeaderContext targetId="order-title"><span className="truncate text-sm font-black"><span className="sm:hidden">{order.orderNumber}</span><span className="hidden sm:inline">{order.orderNumber} · {order.recipient || "Order detail"}</span></span><Badge tone={statusTone(row.resolution)}>{statusText[row.resolution]}</Badge></HeaderContext>
       <header className="mb-3 flex flex-wrap items-start justify-between gap-2">
         <div><h3 id="order-title" tabIndex={-1} className="decision-anchor text-xl font-black sm:text-2xl">{order.orderNumber} · {order.recipient || "Order detail"}</h3>
           <p className="mt-1 break-words text-sm text-slate-600">{((source) => /^[A-Z_]+$/.test(source) ? label(source) : source)(order.analysis.sourceVerification.provenance[0]?.source || order.source)} · {order.courier || "No courier yet"}</p>
         </div>
-        <div className="flex flex-col items-end gap-2">
+        <div className="flex items-center gap-2 sm:flex-col sm:items-end">
           <CustomerDraftDialog order={order} busy={busy} act={runAction} onCommunicationChange={refresh} choosing={!changeable} />
           <BusinessPriority value={order.analysis.priority.priority} />
         </div>
       </header>
-      <div className="mb-3 flex flex-wrap gap-2">{isExample && <Badge tone="orange">Synthetic order example</Badge>}<Readiness value={order.readiness} help /><Badge tone="blue">{label(order.bookingState)}</Badge>{order.held && <Badge tone="orange">On hold</Badge>}{changeable && order.readinessApprovedAt && <Badge tone="green">Readiness approved</Badge>}</div>
+      <div className="mb-3 flex flex-wrap gap-2">{isExample && <Badge tone="orange">Synthetic order example</Badge>}<Badge tone={statusTone(row.resolution)}>{statusText[row.resolution]}</Badge><Badge tone="blue">{phaseLabels[row.phase]} · {statusText[row.execution] ?? row.execution}</Badge>{order.held && <Badge tone="orange">On hold</Badge>}</div>
       {(error || notice) && <p role={error ? "alert" : "status"} className={`mb-4 rounded-xl p-3 text-sm ${error ? "bg-red-50 text-red-800" : "bg-emerald-50 text-emerald-800"}`}>{error || notice}</p>}
       <AiAnalysis analysis={order.analysis} booked={!changeable} />
       <NextStep order={order} row={row} busy={busy} act={act} openEditor={openEditor} openCompare={openCompare} chosen={chosen} clearChosen={() => setChosen(null)} customerUpdate={customerUpdate} />
@@ -519,8 +522,7 @@ function OrderDecision({ order, close, busy, error, notice, runAction, refresh, 
 
 const phaseKeys: [QueuePhase, string, string][] = [
   ["BEFORE_BOOKING", "before-booking", "Verify the order, choose a courier and approve a decision that protects the customer promise and contribution."],
-  ["DURING_SHIPPING", "during-shipping", "Booking confirmation, pickup and tracking ranked by customer promise and business impact."],
-  ["PROBLEM_RESOLUTION", "problem-resolution", "Delays, failed deliveries, damage and returns: decide the corrective action and track it to a verified outcome."],
+  ["DURING_SHIPPING", "during-shipping", "Booking, pickup and tracking. Delays, failed deliveries, damage and returns are flagged here with the next step to fix them."],
 ];
 const filterNames: Record<string, string> = {
   attention: "Orders needing attention", decision: "Pending seller decision", open: "Open resolutions", promise: "Promise conflict or risk",
@@ -530,15 +532,22 @@ const filterNames: Record<string, string> = {
 /** What the seller sees after each action, in plain words. */
 const actionNotices: Record<string, string> = {
   REFRESH_TRACKING: "Tracking updated.", REFRESH_QUOTE: "New price received.", EDIT: "Order details saved.", PROPOSE_DECISION: "Courier choice saved.",
-  APPROVE_DECISION: "Courier choice approved.", REQUEST_COURIER: "Request sent to the courier.", CHECK_COURIER_REQUEST: "Checked for the courier's reply.",
+  APPROVE_DECISION: "Courier changed. Nothing is booked yet: book it when you're ready.", REQUEST_COURIER: "Request sent to the courier.", CHECK_COURIER_REQUEST: "Checked for the courier's reply.",
   ESCALATE: "Sent for review.", APPROVE_BUDGET_EXCEPTION: "Extra shipping cost approved.", RECALCULATE: "Order checked again.", CHECK_BOOKING: "Booking status checked.",
   SAVE_DRAFT: "Customer message saved.", REVISE_COMMITMENT: "New delivery date saved.", APPROVE_READINESS: "Order marked ready to ship.", VERIFY_BOOKING: "Booking confirmation recorded.",
   SIMULATE_QUOTE_CHANGE: "Demo: shipping price raised by RM3.",
 };
 
+/** Delivery date and money at stake, shown under an order's problem. */
+function OrderFacts({ item }: { item: Order }) {
+  const { commitment, financialImpact } = item.analysis.priority;
+  const facts = [commitment && `Promised by ${commitment}`, financialImpact !== null && `${moneyMYR(financialImpact)} at stake`].filter(Boolean);
+  return facts.length ? <span className="mt-1 block text-xs text-slate-600">{facts.join(" · ")}</span> : null;
+}
+
 /** Plain words for the queue statuses, so a seller with no training can read them. */
 const statusText: Record<string, string> = {
-  Proposed: "Waiting for you", Accepted: "Agreed", Rejected: "Not followed", Replanning: "Choosing again", Approved: "Approved", "On hold": "On hold", "Not required": "Nothing needed",
+  Proposed: "Waiting for you", Accepted: "Agreed", Rejected: "Not followed", Replanning: "Choosing again", Approved: "Agreed", "On hold": "On hold", "Not required": "Nothing needed",
   "Not Started": "Not booked", Submitted: "Asked courier", "Pending Confirmation": "Waiting for courier", Confirmed: "Booked", Failed: "Failed",
   "Needs Attention": "Needs you", Monitoring: "Being watched", Resolved: "Done", Escalated: "Sent for review",
 };

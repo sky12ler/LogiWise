@@ -24,10 +24,9 @@ export type QueueOrder = {
   };
 };
 
-export type QueuePhase = "BEFORE_BOOKING" | "DURING_SHIPPING" | "PROBLEM_RESOLUTION";
-export const phaseLabels: Record<QueuePhase, string> = { BEFORE_BOOKING: "Before Booking", DURING_SHIPPING: "During Shipping", PROBLEM_RESOLUTION: "Problem Resolution" };
-/** Courier-reported incidents that need a corrective decision. Booking, pickup and tracking risks stay in During Shipping. */
-const incidentCodes = new Set(["DELAY", "ETA_PASSED", "FAILED_ATTEMPT", "REPEATED_FAILURE", "ADDRESS", "DAMAGE", "TRACE_REQUIRED", "RETURNED", "CHARGE_MISMATCH", "COURIER_CASE_OPEN"]);
+/** Two stages: before the courier is booked, and after. Delivery problems stay in During Shipping and are flagged there. */
+export type QueuePhase = "BEFORE_BOOKING" | "DURING_SHIPPING";
+export const phaseLabels: Record<QueuePhase, string> = { BEFORE_BOOKING: "Before Booking", DURING_SHIPPING: "During Shipping" };
 
 export type QueueRow = {
   phase: QueuePhase;
@@ -101,6 +100,9 @@ function planningCase(order: QueueOrder): Case {
       feasibility: !compared ? notChecked : !best ? "No courier arrives on time" : meetsBoth ? "A faster courier fits" : "Faster courier lowers profit",
       next: "Fix late delivery", stage: 2 };
   }
+  if (business.financial.belowThreshold && latestSellerDecision(order.actions ?? [], 8)?.choice === "ACCEPT") {
+    return { condition: 8, issue: "Lower profit accepted", impact: "You chose to ship at this profit", feasibility: "Ready to book", next: "Book courier", stage: 3 };
+  }
   if (business.financial.belowThreshold) return { condition: 8, issue: "Low profit", impact: "Below your profit target", feasibility: verified ? "A cheaper courier may help" : "Accept it or change the plan", next: "Review profit", stage: 2 };
   if (codes.has("BUDGET_CONFLICT")) return { condition: 9, issue: "Over budget", impact: "Shipping costs more than your budget", feasibility: verified ? "Cheaper courier available" : "Approve the extra cost or change", next: "Review cost", stage: 2 };
   if (codes.has("FINANCIAL_EVIDENCE")) return { condition: 10, issue: "Costs missing", impact: "Profit can't be worked out", feasibility: "Add the costs first", next: "Add costs", stage: 2 };
@@ -143,9 +145,10 @@ export function sellerQueueRow(order: QueueOrder): QueueRow {
   const resolution: ResolutionStatus = order.manuallyEscalated ? "Escalated"
     : delivered && !order.analysis.lifecycle.issues.length ? "Resolved"
       : ["Rejected", "On hold"].includes(decision) ? "Needs Attention"
-        : execution === "Submitted" || (booked && !order.analysis.priority.attention) ? "Monitoring"
-          : order.analysis.priority.attention || needsDecision ? "Needs Attention" : "Monitoring";
-  const primary = order.analysis.lifecycle.issues.find(({ code }) => code !== "COURIER_CASE_OPEN") ?? order.analysis.lifecycle.issues[0];
-  const phase: QueuePhase = !booked ? "BEFORE_BOOKING" : primary && incidentCodes.has(primary.code) ? "PROBLEM_RESOLUTION" : "DURING_SHIPPING";
+        // Once booked, only a live delivery problem needs the seller; earlier profit or promise flags were already decided.
+        : execution === "Submitted" ? "Monitoring"
+          : booked ? order.analysis.lifecycle.issues.length ? "Needs Attention" : "Monitoring"
+            : order.analysis.priority.attention || needsDecision ? "Needs Attention" : "Monitoring";
+  const phase: QueuePhase = booked ? "DURING_SHIPPING" : "BEFORE_BOOKING";
   return { ...row, phase, decision, execution, resolution };
 }

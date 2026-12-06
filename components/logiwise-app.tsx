@@ -9,6 +9,7 @@ import { destinations, featureRoute, readWorkspaceRoute, workspaceHref, type Wor
 import { focusSection } from "./ui";
 import { Logo } from "./logo";
 import { ThemeToggle } from "./theme-toggle";
+import { HeaderContextSlot } from "./header-context";
 import { RoleSelector } from "./role-selector";
 import { ShippingOperations } from "./shipping-operations";
 import { LogisticsDashboard } from "./logistics-dashboard";
@@ -170,6 +171,7 @@ export function LogiWiseApp() {
     <div className="min-w-0 lg:pl-56">
       <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-slate-200 bg-surface/95 px-4 backdrop-blur sm:px-6">
         <div className="flex min-w-0 items-center gap-2 sm:gap-3"><button ref={menuButton} type="button" className="grid h-11 w-11 shrink-0 place-items-center lg:hidden" onClick={() => setMobileNav(true)} aria-label="Open navigation" aria-controls="workspace-navigation" aria-expanded={mobileNav}><Menu /></button><div className="min-w-0"><h1 className="text-sm font-black text-navy-950 sm:text-lg">{title}</h1><p className="hidden text-xs text-slate-500 sm:block">{role === "SME" ? "Compare, decide and ship with confidence" : role === "LOGISTICS" ? "Prioritise and resolve delivery exceptions" : "Operational health and responsible AI controls"}</p></div></div>
+        <HeaderContextSlot />
         <div className="flex shrink-0 items-center gap-1.5 border-l border-slate-200 pl-2 sm:gap-2 sm:pl-3"><ThemeToggle />
           <span className="hidden h-9 w-9 place-items-center rounded-xl bg-ink text-white dark:bg-slate-200 sm:grid">{role === "SME" ? <ShoppingBag className="h-4 w-4" /> : role === "LOGISTICS" ? <Truck className="h-4 w-4" /> : <ShieldCheck className="h-4 w-4" />}</span>
           <div className="hidden sm:block"><p className="text-sm font-bold">{org}</p><p className="text-xs text-slate-500">{role} demo role</p></div>

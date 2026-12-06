@@ -14,6 +14,7 @@ import { formatDate } from "@/lib/utils";
 import type { BootstrapData } from "./logiwise-app";
 import { ResolutionPlan } from "./resolution-plan";
 import { Badge, Button, Empty, focusSection } from "./ui";
+import { HeaderContext } from "./header-context";
 import { WorkflowSteps } from "./workflow-steps";
 import { sourceEvidence } from "@/lib/recovery-evidence";
 import { RecoveryDetails, useRecoveryDetails } from "./detailed-recovery";
@@ -324,6 +325,7 @@ function IncidentDetails({ incident, busy, action, stage, advance, review: retur
   const attachmentNeeded = review.length > 0 || /damaged|missing parcel/i.test(incident.category);
   return <div className="space-y-4" aria-busy={busy}>
     <div className="flex flex-wrap gap-2"><Button variant="ghost" onClick={back}>Back to List</Button>{stage === 3 && <Button variant="secondary" onClick={returnToReview}>Review decision</Button>}</div>
+    <HeaderContext targetId="incident-title"><span className="truncate text-sm font-black">{incident.incidentNumber}<span className="hidden sm:inline"> · {incident.category}</span></span><Priority value={priorityOf(incident)} /></HeaderContext>
     <header className="flex flex-wrap items-start justify-between gap-2">
       <div><h3 id="incident-title" tabIndex={-1} className="decision-anchor text-xl font-black sm:text-2xl">{incident.incidentNumber} · {incident.category}</h3>
         <p className="text-sm text-slate-600">{label(incident.status)} · {shipmentCount == null || shipmentCount === 0 ? "Affected shipment count unverified" : `${shipmentCount} affected shipment${shipmentCount === 1 ? "" : "s"}`}</p></div>
