@@ -32,7 +32,7 @@ export const mockCarrier: CarrierAdapter = {
     if (timeout) return { status: "UNCERTAIN", detail: "Mock carrier lookup timed out. Keep the existing request reference and verify before retrying." };
     return { status: "CONFIRMED", trackingId: `LW-${reference}`, confirmedAt: now,
       pickupBy: new Date(requestedAt.getTime() + 24 * 3_600_000),
-      expectedDelivery: new Date(requestedAt.getTime() + (maxDays + 1) * 86_400_000) };
+      expectedDelivery: new Date(requestedAt.getTime() + maxDays * 86_400_000) };
   },
   nextEvent({ reference, confirmedAt, step, scenario, now }) {
     const automatic: [TrackingKind, string][] = [["PICKED_UP", "The mock courier collected the parcel."],

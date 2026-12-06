@@ -7,7 +7,7 @@ export function Logo() {
       src={verticalLogo}
       alt="LogiWise"
       sizes="96px"
-      className="block h-auto w-24"
+      className="block h-auto w-24 dark:rounded-xl dark:bg-white dark:p-1"
     />
   );
 }

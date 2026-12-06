@@ -146,13 +146,13 @@ export function FloatingAssistant({ role, record }: {
   }}>
     <button ref={launcher} type="button" aria-label={open ? "Minimise LogiWise AI Assistant" : "Open LogiWise AI Assistant"}
       aria-controls={open ? id : undefined} aria-expanded={open} onClick={open ? close : () => setOpen(true)}
-      className="logiwise-chat-launcher fixed z-[60] grid h-14 w-14 place-items-center rounded-full bg-brand-500 text-navy-950 shadow-lg shadow-orange-950/20 transition hover:bg-orange-400 motion-safe:hover:-translate-y-1">
+      className="logiwise-chat-launcher fixed z-[60] grid h-14 w-14 place-items-center rounded-full bg-brand-500 text-ink shadow-lg shadow-orange-950/20 transition hover:bg-orange-400 motion-safe:hover:-translate-y-1">
       {open ? <Minus aria-hidden="true" /> : <MessageCircle aria-hidden="true" />}
     </button>
     {open && <section ref={panel} id={id} role="region" aria-labelledby={`${id}-title`}
-      className="logiwise-chat-panel fixed z-[61] flex min-w-0 flex-col overflow-hidden border border-slate-200 bg-white text-navy-950 shadow-2xl">
-      <header className="logiwise-chat-header flex shrink-0 items-center gap-3 bg-navy-950 px-4 py-3 text-white">
-        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-brand-500 text-navy-950"><Bot size={20} aria-hidden="true" /></span>
+      className="logiwise-chat-panel fixed z-[61] flex min-w-0 flex-col overflow-hidden border border-slate-200 bg-surface text-navy-950 shadow-2xl">
+      <header className="logiwise-chat-header flex shrink-0 items-center gap-3 bg-ink px-4 py-3 text-white dark:bg-slate-200">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-brand-500 text-ink"><Bot size={20} aria-hidden="true" /></span>
         <div className="min-w-0 flex-1">
           <h2 id={`${id}-title`} className="text-sm font-bold sm:text-base">{workspace.title}</h2>
           {provider && <p className="text-xs text-slate-300">{providerLabel[provider]}</p>}
@@ -161,13 +161,13 @@ export function FloatingAssistant({ role, record }: {
       </header>
       {record && <p className="shrink-0 break-words border-b border-orange-100 bg-orange-50 px-4 py-2 text-xs font-semibold">{record.kind === "quotation" ? "Quotation" : workspace.record} {record.reference}</p>}
       <div ref={history} role="log" aria-label="Conversation" className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain bg-slate-50 p-4 text-sm">
-        <p className="w-fit max-w-[90%] rounded-2xl rounded-tl-sm border border-slate-200 bg-white px-3 py-2 leading-relaxed">{workspace.greeting}</p>
+        <p className="w-fit max-w-[90%] rounded-2xl rounded-tl-sm border border-slate-200 bg-surface px-3 py-2 leading-relaxed">{workspace.greeting}</p>
         {turns.map((turn) => <div key={turn.id} className="space-y-2">
           <div className="ml-auto w-fit max-w-[90%] rounded-2xl rounded-tr-sm bg-orange-100 px-3 py-2">
             {turn.record && <p className="mb-1 break-words text-xs font-bold text-slate-600">{turn.record.kind === "quotation" ? "Quotation" : workspace.record} {turn.record.reference}</p>}
             <p className="whitespace-pre-wrap break-words leading-relaxed">{turn.question}</p>
           </div>
-          {turn.reply && <div className="w-fit max-w-[90%] rounded-2xl rounded-tl-sm border border-slate-200 bg-white px-3 py-2">
+          {turn.reply && <div className="w-fit max-w-[90%] rounded-2xl rounded-tl-sm border border-slate-200 bg-surface px-3 py-2">
             <p className="mb-1 text-xs font-semibold text-slate-600">{providerLabel[turn.reply.provider]}</p>
             <p className="whitespace-pre-wrap break-words leading-relaxed">{turn.reply.answer}</p>
           </div>}
@@ -188,7 +188,7 @@ export function FloatingAssistant({ role, record }: {
             }
           }} />
         <button type="submit" aria-label="Send message" disabled={pending !== undefined || draft.trim().length < 2}
-          className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-brand-500 text-navy-950 enabled:hover:bg-orange-400 disabled:opacity-45"><Send size={19} aria-hidden="true" /></button>
+          className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-brand-500 text-ink enabled:hover:bg-orange-400 disabled:opacity-45"><Send size={19} aria-hidden="true" /></button>
       </form>
     </section>}
   </div>;

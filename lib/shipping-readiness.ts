@@ -2,7 +2,7 @@ import { z } from "zod";
 
 export const bookingStates = ["NOT_BOOKED", "COURIER_SELECTED", "BOOKING_PENDING", "BOOKED", "HANDED_OVER", "DISPATCHED"] as const;
 export const parcelCategories = ["General goods", "Fragile goods", "Perishable goods", "Restricted goods"] as const;
-export const orderActions = ["EDIT", "REFRESH_QUOTE", "SIMULATE_QUOTE_CHANGE", "COMPARE", "SELECT_SERVICE", "REVISE_COMMITMENT", "ACCEPT_SOURCE_COMMITMENT", "HOLD", "RELEASE", "APPROVE_READINESS", "BOOK", "CHECK_BOOKING", "VERIFY_BOOKING", "CONFIRM_BOOKING", "REFRESH_TRACKING", "REQUEST_COURIER", "CHECK_COURIER_REQUEST", "ESCALATE", "APPROVE_BUDGET_EXCEPTION", "RECALCULATE", "PROPOSE_DECISION", "APPROVE_DECISION", "REQUEST_COMMITMENT", "DRAFT_CUSTOMER", "SAVE_DRAFT"] as const;
+export const orderActions = ["EDIT", "REFRESH_QUOTE", "SIMULATE_QUOTE_CHANGE", "COMPARE", "SELECT_SERVICE", "REVISE_COMMITMENT", "ACCEPT_SOURCE_COMMITMENT", "HOLD", "RELEASE", "APPROVE_READINESS", "BOOK", "CHECK_BOOKING", "VERIFY_BOOKING", "CONFIRM_BOOKING", "REFRESH_TRACKING", "REQUEST_COURIER", "CHECK_COURIER_REQUEST", "ESCALATE", "APPROVE_BUDGET_EXCEPTION", "RECALCULATE", "PROPOSE_DECISION", "APPROVE_DECISION", "REQUEST_COMMITMENT", "DRAFT_CUSTOMER", "SAVE_DRAFT", "SELLER_DECISION", "CANCEL_BOOKING"] as const;
 
 const text = z.string().trim().max(160).nullish().transform((value) => value || null);
 const number = z.preprocess((value) => {
@@ -85,7 +85,7 @@ export function validateQuote(order: ShipmentFacts, quote: ShippingQuote, now = 
   ].filter(Boolean);
   if (reasons.length) add("SERVICE_ELIGIBILITY", "BLOCKING", reasons.join(", "), "Review an eligible service or hold the order");
   if (!quoteUnreliable && order.requiredBy && estimateDate(quote) > order.requiredBy) {
-    add("DEADLINE_CONFLICT", "BLOCKING", `The latest estimate (${estimateDate(quote).toISOString().slice(0, 10)}) exceeds the required delivery date.`, "Review a faster service or revise the delivery commitment");
+    add("DEADLINE_CONFLICT", "BLOCKING", `Estimated delivery (${estimateDate(quote).toISOString().slice(0, 10)}) is later than the customer's required date.`, "Review a faster service or revise the delivery commitment");
   }
   if (!quoteUnreliable && !chargeMismatch && !budgetException && order.budget != null && order.budget > 0 && cents(quote.total) > cents(order.budget)) {
     add("BUDGET_CONFLICT", "BLOCKING", `The verified demo quote of RM ${quote.total.toFixed(2)} exceeds the RM ${order.budget.toFixed(2)} budget.`, "Review alternatives, edit the budget, or approve an exception");
