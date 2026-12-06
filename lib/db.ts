@@ -12,7 +12,11 @@ const hostedConfigReady = Boolean(validHostedUrl && hostedToken);
 
 function createDatabase() {
   if (hostedUrl && hostedToken && validHostedUrl) {
-    return new PrismaClient({ adapter: new PrismaLibSQL({ url: hostedUrl, authToken: hostedToken }) });
+    return new PrismaClient({
+      adapter: new PrismaLibSQL({ url: hostedUrl, authToken: hostedToken }),
+      // Demo imports and first startup perform several writes over a hosted connection.
+      transactionOptions: { maxWait: 10_000, timeout: 30_000 },
+    });
   }
   return new PrismaClient();
 }
