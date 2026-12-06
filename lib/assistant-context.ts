@@ -8,7 +8,7 @@ import { orderRecommendation } from "./shipping-output";
 import { incidentAnalysis, rankIncidents } from "./incident-analysis";
 import { findQuotationReview } from "./quotation-reviews";
 import { quotationSummary } from "./quotation-analysis";
-import { fleetContext } from "./demo-fleet";
+import { evaluateIncident } from "./recovery-evaluation";
 import { detailedRecovery } from "./detailed-recovery";
 
 export type AssistantContext = {
@@ -152,11 +152,12 @@ export async function resolveAssistantContext(
   const draft = incident.communications[0];
   const response = draft ? `Saved ${label(draft.approvalState)} customer message · ${label(draft.deliveryState)}. ${draft.message}` : "There is no saved customer response.";
   const operationalTopic = /driver|reassign|rerout|route|hub|investigat|claim|plan|next action|slot|redeliver|availability|capacity/.test(topic);
-  const detailed = operationalTopic ? detailedRecovery(incident, await fleetContext(db, incident)) : null;
+  const detailed = operationalTopic ? detailedRecovery(incident, await evaluateIncident(db, incident)) : null;
   const resourceSummary = detailed ? [
     detailed.recommended.summary,
     detailed.recommended.route?.spec ? `${detailed.recommended.route.id} · ${detailed.recommended.route.spec.distanceKm} km · ${detailed.recommended.route.spec.minutes} min · ${detailed.recommended.route.spec.stops.join(" → ")}.` : "",
     detailed.candidates.partial.length ? `Partial option: ${detailed.candidates.partial[0].driverId} can cover ${detailed.candidates.partial[0].covered.join(", ")}. Escalate ${detailed.candidates.partial[0].uncovered.join(", ")}.` : "",
+    `Feasibility: ${detailed.feasibility.label}.`,
     `Next review: ${detailed.monitoring.trigger}.`,
   ].filter(Boolean).join(" ") : "";
   const guidance = /reply|draft|respond|customer message/.test(topic) ? response

@@ -2,15 +2,19 @@ import { NextResponse } from "next/server";
 import type { Prisma } from "@logiwise/prisma";
 import { z } from "zod";
 import { db, ensureSeeded } from "@/lib/db";
-import { buildResolutionPlan, incidentCategories, manualReviewSteps, resolutionProgress, resolutionStepIds } from "@/lib/resolution-plan";
+import { buildResolutionPlan, incidentCategories, manualReviewSteps, resolutionStepIds } from "@/lib/resolution-plan";
 import { assessIncidentIntake, incidentAnalysis } from "@/lib/incident-analysis";
-import { ensureDemoFleet, executeDemoFleet, fleetContext } from "@/lib/demo-fleet";
+import { ensureDemoFleet, executeDemoFleet } from "@/lib/demo-fleet";
 import { customerReply, executeDemoCaseOperation, sourceEvidence } from "@/lib/recovery-evidence";
-import { playbookResources } from "@/lib/operational-sources";
 import { communicationDetails } from "@/lib/customer-communication";
+import { actionBlockers } from "@/lib/action-registry";
+import { evaluateIncident, persistEvaluation } from "@/lib/recovery-evaluation";
+import { acceptPlan, approvePlan, closeActivePlan, rejectPlan, replanPlan } from "@/lib/plan-lifecycle";
 
-const caseActions = ["ASSIGN", "STATUS", "ESCALATE", "RESOLVE", "NOTES", "APPROVE_PLAN", "RECLASSIFY", "PRIORITY", "DRAFT_MESSAGE", "EDIT_CASE", "REOPEN", "GENERATE_DRAFT", "APPROVE_DRAFT"];
-const fleetActions = ["REASSIGN_DRIVER", "REROUTE", "UPDATE_ETA"];
+const lifecycleActions = ["ACCEPT_PLAN", "APPROVE_PLAN", "REJECT_PLAN", "REPLAN"];
+const caseActions = ["ASSIGN", "STATUS", "ESCALATE", "RESOLVE", "NOTES", "RECLASSIFY", "PRIORITY", "DRAFT_MESSAGE", "EDIT_CASE", "REOPEN", "GENERATE_DRAFT", "APPROVE_DRAFT", ...lifecycleActions];
+const fleetActions = ["REASSIGN_DRIVER", "REROUTE", "UPDATE_ETA", "PREPARE_TRANSFER", "ALLOCATE_CAPACITY", "SPLIT_LOAD"];
+const acceptSchema = z.object({ note: z.string().trim().max(2000).default(""), driverId: z.string().trim().max(40).optional(), routeId: z.string().trim().max(40).optional() });
 const actionSchema = z.object({
   action: z.string().refine((action) => caseActions.includes(action) || resolutionStepIds.has(action)),
   value: z.string().trim().min(1).max(4000),
@@ -36,30 +40,31 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   const { id } = await params;
   const { action, value, approved } = parsed.data;
   const isStep = resolutionStepIds.has(action);
-  const approvalRequired = isStep || ["APPROVE_PLAN", "APPROVE_DRAFT", "ASSIGN", "RESOLVE", "RECLASSIFY", "PRIORITY", "REOPEN", "EDIT_CASE", "ESCALATE"].includes(action);
+  const approvalRequired = isStep || ["APPROVE_DRAFT", "ASSIGN", "RESOLVE", "RECLASSIFY", "PRIORITY", "REOPEN", "EDIT_CASE", "ESCALATE", ...lifecycleActions].includes(action);
   if (approvalRequired && !approved) return NextResponse.json({ error: "Human approval is required for this action." }, { status: 400 });
   if (action === "STATUS" && !["OPEN", "IN_PROGRESS"].includes(value)) {
     return NextResponse.json({ error: "Choose Open or In progress. Use escalation and resolution controls for those outcomes." }, { status: 400 });
   }
 
   await ensureSeeded();
-  if (fleetActions.includes(action) || action === "CHECK_CAPACITY") await ensureDemoFleet();
+  await ensureDemoFleet();
   const result = await db.$transaction(async (tx) => {
-    const previous = await tx.incident.findFirst({ where: { id, organisation: { type: "LOGISTICS", name: "SwiftTrack Logistics" } }, include });
-    if (!previous) return { status: 404, error: "Incident not found." } as const;
-    const plan = incidentAnalysis(previous).plan;
-    const progress = resolutionProgress(plan, previous.actions);
+    const stored = await tx.incident.findFirst({ where: { id, organisation: { type: "LOGISTICS", name: "SwiftTrack Logistics" } }, include });
+    if (!stored) return { status: 404, error: "Incident not found." } as const;
+    // Re-evaluate the case against current fleet and source evidence before every change.
+    const evaluation = await evaluateIncident(tx, stored);
+    await persistEvaluation(tx, stored, evaluation);
+    const previous = { ...stored, recoveryCondition: evaluation.plan.condition?.id ?? null };
+    const { plan, progress } = evaluation;
     const step = plan.steps.find(({ id }) => id === action);
-    const safeManualStep = manualReviewSteps.has(action) && plan.checks.length > 0;
+    const safeManualStep = manualReviewSteps.has(action) && plan.checks.length > 0
+      || Boolean(step && step.phase === "verify" && evaluation.state.state === "REQUIRES_REVERIFICATION" && !progress.approved);
 
     if (previous.status === "RESOLVED" && action !== "REOPEN") {
       return { status: 409, error: "Reopen this resolved case before changing it." } as const;
     }
-    if ((isStep && !safeManualStep) || action === "APPROVE_PLAN") {
+    if ((isStep && !safeManualStep) || action === "APPROVE_PLAN" || action === "ACCEPT_PLAN") {
       if (plan.checks.length) return { status: 409, error: plan.checks.join(" ") } as const;
-    }
-    if (action === "APPROVE_PLAN" && progress.approved) {
-      return { status: 409, error: "This resolution plan is already approved." } as const;
     }
     if (isStep && !safeManualStep) {
       if (!step) return { status: 409, error: "This action does not apply to the case’s resolution path." } as const;
@@ -71,29 +76,62 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       if (step.after && !progress.completed.has(step.after)) {
         return { status: 409, error: "Complete the prerequisite recovery step first." } as const;
       }
+      if (step.phase === "execute" && evaluation.selectionIssues.length) {
+        // The approved selection no longer passes the fleet checks: block execution and require a replan.
+        const reason = `Revalidation required before ${step.label.toLowerCase()}: ${evaluation.selectionIssues.join(" ")} Replan to choose another option. Executed steps stay recorded.`;
+        await tx.incidentAction.create({ data: { incidentId: id, actionType: "REVALIDATION_FAILED", details: reason, simulated: true, approvalState: "NOT_REQUIRED", planVersion: evaluation.active?.version ?? null, actionKey: step.action ?? null } });
+        await tx.incident.update({ where: { id }, data: { feasibilityState: "REVALIDATION_REQUIRED" } });
+        await tx.auditEvent.create({ data: { action, demoRole: "LOGISTICS", entityType: "INCIDENT", entityId: id, outcome: "BLOCKED_REVALIDATION", newState: JSON.stringify({ issues: evaluation.selectionIssues, planVersion: evaluation.active?.version }) } });
+        return { status: 409, error: reason } as const;
+      }
+      const blockers = step.action && step.phase === "execute" ? actionBlockers(step.action, evaluation.checklist) : [];
+      if (blockers.length) return { status: 409, error: `Precondition not met: ${blockers.join(" ")}` } as const;
     }
 
     const data: Prisma.IncidentUpdateInput = { updatedAt: new Date() };
     let actionDetail = value;
+    let planVersion = evaluation.active?.version ?? null;
     const failed = async (error: string) => {
       await tx.incidentAction.create({ data: { incidentId: id, actionType: `${action}_FAILED`, details: error, simulated: true, approvalState: "APPROVED" } });
       await tx.approvalRecord.create({ data: { entityType: "INCIDENT", entityId: id, action, approvedBy: "Logistics demo dispatcher", state: "APPROVED" } });
       await tx.auditEvent.create({ data: { action, demoRole: "LOGISTICS", entityType: "INCIDENT", entityId: id, outcome: "SIMULATED_FAILURE", newState: JSON.stringify({ option: value, error }) } });
       return { status: 409, error } as const;
     };
-    if (action === "CHECK_CAPACITY") {
-      const fleet = await fleetContext(tx, previous);
-      data.recoveryShipmentIds = fleet.shipments.map(({ id }) => id);
-      actionDetail = `${value} · Reviewed load: ${fleet.shipments.map(({ trackingId }) => trackingId).join(", ") || "no matching shipments"} · ${fleet.requiredKg} kg.`;
+    if (lifecycleActions.includes(action)) {
+      let outcome;
+      if (action === "ACCEPT_PLAN") {
+        const parsedAccept = acceptSchema.safeParse(await Promise.resolve().then(() => JSON.parse(value)).catch(() => ({ note: value })));
+        if (!parsedAccept.success) return { status: 400, error: "Provide an acceptance note and, optionally, an eligible driver or route." } as const;
+        outcome = await acceptPlan(tx, previous, evaluation, parsedAccept.data.note, parsedAccept.data);
+      } else if (action === "APPROVE_PLAN") outcome = await approvePlan(tx, previous, evaluation, value);
+      else if (action === "REJECT_PLAN") outcome = await rejectPlan(tx, previous, evaluation, value);
+      else outcome = await replanPlan(tx, previous, evaluation, value);
+      if ("error" in outcome) return { status: outcome.status, error: outcome.error } as const;
+      actionDetail = outcome.details;
+      planVersion = outcome.planVersion;
+      Object.assign(data, outcome.data);
+    }
+    if (action === "IDENTIFY_LOAD") {
+      data.recoveryShipmentIds = evaluation.fleet.shipments.map(({ id }) => id);
+      actionDetail = `${value} · Reviewed load: ${evaluation.fleet.shipments.map(({ trackingId }) => trackingId).join(", ") || "no matching shipments"} · ${evaluation.fleet.requiredKg} kg.`;
     }
     if (fleetActions.includes(action)) {
-      const execution = await executeDemoFleet(tx, previous, action, value);
-      if (execution.error) return failed(execution.error);
+      const execution = await executeDemoFleet(tx, previous, action, value, evaluation.active?.selection as Parameters<typeof executeDemoFleet>[4]);
+      if ("error" in execution) return failed(execution.error);
       data.recoveryShipmentIds = execution.ids;
       actionDetail = execution.detail;
     }
+    if (action === "ESCALATE_INCIDENT") {
+      const owner = evaluation.resources.owner;
+      data.status = "ESCALATED";
+      data.assignedStaff = owner;
+      await tx.incidentAssignment.updateMany({ where: { incidentId: id, active: true }, data: { active: false } });
+      await tx.incidentAssignment.create({ data: { incidentId: id, staffName: owner } });
+      const uncovered = evaluation.fleet.partial[0]?.uncovered ?? [];
+      actionDetail = `Escalated to ${owner}${uncovered.length ? ` for uncovered shipments ${uncovered.join(", ")}` : ""}. ${value}`;
+    }
     if (action === "PRIORITISE_HUB_QUEUE" || action === "RECORD_SLA_ESCALATION") {
-      const resources = playbookResources(previous.category, previous.trackingId);
+      const resources = evaluation.resources;
       if (action === "PRIORITISE_HUB_QUEUE") {
         const queue = resources.hubQueue;
         if (!queue || value !== queue.destinationQueue || queue.priorityCount > queue.availableSlots || queue.priorityCount > queue.backlog) {
@@ -133,13 +171,15 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       });
       if (duplicate) return { status: 409, error: "An open case already uses this tracking ID." } as const;
       const facts = { ...edit.data, category: previous.category, trackingId, sourceReference: previous.sourceReference, slaHours: edit.data.slaHours ?? undefined };
-      Object.assign(data, edit.data, assessIncidentIntake(facts), { trackingId });
+      Object.assign(data, edit.data, assessIncidentIntake(facts), { trackingId, recoveryCondition: null });
+      await closeActivePlan(tx, evaluation, "SUPERSEDED", "Case facts were edited.");
       await tx.customerCommunicationDraft.updateMany({ where: { incidentId: id, deliveryState: "NOT_SENT" }, data: { approvalState: "DRAFT" } });
       actionDetail = "Updated documented case information. Review the recovery plan again.";
     }
     if (action === "REOPEN") {
       if (previous.status !== "RESOLVED") return { status: 409, error: "Only a resolved case can be reopened." } as const;
       data.status = "OPEN";
+      data.recoveryCondition = null;
     }
     if (action === "PRIORITY") {
       const [priority, ...parts] = value.split("\n");
@@ -166,7 +206,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       const analysis = assessIncidentIntake({
         ...previous, category, slaHours: previous.slaHours ?? undefined, customerImpact: previous.customerImpact ?? undefined,
       });
-      Object.assign(data, analysis, { category, reviewReason: null });
+      Object.assign(data, analysis, { category, reviewReason: null, recoveryCondition: null });
+      await closeActivePlan(tx, evaluation, "SUPERSEDED", `Category corrected to ${category}.`);
       if (previous.status === "ESCALATED") {
         data.priority = previous.priority;
         data.priorityReason = previous.priorityReason;
@@ -187,7 +228,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       await tx.incidentAssignment.updateMany({ where: { incidentId: id, active: true }, data: { active: false } });
       await tx.incidentAssignment.create({ data: { incidentId: id, staffName: value } });
     }
-    if (action === "APPROVE_PLAN" && previous.status === "OPEN") data.status = "IN_PROGRESS";
+    if ((action === "APPROVE_PLAN" || action === "ACCEPT_PLAN") && previous.status === "OPEN") data.status = "IN_PROGRESS";
     if (action === "STATUS") data.status = value;
     if (action === "ESCALATE") {
       if (!plan.checks.length) {
@@ -202,6 +243,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       if (!progress.approved || progress.next) return { status: 409, error: "Complete the approved recovery plan and record the supporting outcome before closing the case." } as const;
       data.status = "RESOLVED";
       data.resolutionNotes = value;
+      await closeActivePlan(tx, evaluation, "CLOSED", "Case resolved.");
     }
     if (action === "NOTES") data.resolutionNotes = value;
     if (action === "GENERATE_DRAFT" || action === "DRAFT_MESSAGE") {
@@ -235,16 +277,19 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     }
 
     const simulated = step?.mode === "demo" || step?.mode === "source";
-    const details = action === "APPROVE_PLAN" ? `${plan.key}\n${value}` : actionDetail;
+    const details = actionDetail;
     await tx.incidentAction.create({
-      data: { incidentId: id, actionType: action, details, simulated, approvalState: approvalRequired ? "APPROVED" : "NOT_REQUIRED" },
+      data: { incidentId: id, actionType: action, details, simulated, approvalState: approvalRequired ? "APPROVED" : "NOT_REQUIRED", planVersion, actionKey: step?.action ?? null },
     });
     if (approvalRequired) {
       await tx.approvalRecord.create({
         data: { entityType: "INCIDENT", entityId: id, action, approvedBy: "Logistics demo user", state: "APPROVED" },
       });
     }
-    const incident = await tx.incident.update({ where: { id }, data, include });
+    const updated = await tx.incident.update({ where: { id }, data, include });
+    // Refresh the stored execution status, strategy and feasibility state after the change.
+    const incident = await persistEvaluation(tx, updated, await evaluateIncident(tx, updated))
+      ? await tx.incident.findUniqueOrThrow({ where: { id }, include }) : updated;
     await tx.auditEvent.create({
       data: {
         action, demoRole: "LOGISTICS", entityType: "INCIDENT", entityId: id,

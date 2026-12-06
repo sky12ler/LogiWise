@@ -1,0 +1,383 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../node_modules/@logiwise/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Organisation {
+  id        String     @id @default(cuid())
+  name      String
+  type      String
+  shipments Shipment[]
+  incidents Incident[]
+  orders    SmeOrder[]
+  fleet     DemoVehicle[]
+  drivers   DemoDriver[]
+  routes    DemoRoute[]
+  logisticsShipments LogisticsShipment[]
+  createdAt DateTime   @default(now())
+}
+
+model DemoVehicle {
+  id String @id
+  organisationId String
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+  registration String
+  capacityKg Float
+  available Boolean
+  drivers DemoDriver[]
+  shipments LogisticsShipment[]
+}
+
+model DemoDriver {
+  id String @id
+  organisationId String
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+  name String
+  zone String
+  available Boolean
+  vehicleId String
+  vehicle DemoVehicle @relation(fields: [vehicleId], references: [id])
+  shipments LogisticsShipment[]
+}
+
+model DemoRoute {
+  id String @id
+  organisationId String
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+  name String
+  zone String
+  etaHours Int
+  available Boolean
+  shipments LogisticsShipment[]
+}
+
+model LogisticsShipment {
+  id String @id
+  organisationId String
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+  trackingId String
+  vehicleId String
+  vehicle DemoVehicle @relation(fields: [vehicleId], references: [id])
+  driverId String?
+  driver DemoDriver? @relation(fields: [driverId], references: [id])
+  routeId String
+  route DemoRoute @relation(fields: [routeId], references: [id])
+  weightKg Float
+  estimatedArrival DateTime?
+  active Boolean @default(true)
+  @@unique([organisationId, trackingId])
+}
+
+model SmeOrder {
+  id                String  @id @default(cuid())
+  organisationId    String
+  organisation      Organisation @relation(fields: [organisationId], references: [id])
+  orderNumber       String
+  origin            String?
+  servicePreference String?
+  recipient         String?
+  destination       String?
+  postcode          String?
+  weightKg          Float?
+  lengthCm          Float?
+  widthCm           Float?
+  heightCm          Float?
+  parcelCategory    String?
+  requiredBy        DateTime?
+  budget            Float?
+  courier           String?
+  serviceCode       String?
+  quote             Json?
+  bookingState      String  @default("NOT_BOOKED")
+  bookingReference  String?
+  providerTrackingId String?
+  source            String
+  sourceReference   String
+  sourceEvidence    Json?
+  communication     Json?
+  retrievedAt       DateTime @default(now())
+  readiness         String  @default("REQUIRES_REVIEW")
+  held              Boolean @default(false)
+  manuallyEscalated Boolean @default(false)
+  readinessApprovedAt DateTime?
+  business          Json?
+  businessAssessment Json?
+  financialReview   Boolean @default(false)
+  customerDraft     String?
+  decisions         SmeDecision[]
+  exceptions        ShippingException[]
+  actions           SmeAction[]
+  requests          SmeBooking[]
+  trackingEvents    SmeTrackingEvent[]
+  courierRequests   SmeCourierRequest[]
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@unique([organisationId, orderNumber])
+}
+
+model SmeDecision {
+  id        String @id @default(cuid())
+  orderId   String
+  order     SmeOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  kind      String
+  state     String @default("SUGGESTED")
+  evidence  Json
+  evidenceKey String
+  actor     String
+  outcome   String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([orderId, createdAt])
+}
+
+model ShippingException {
+  id       String @id @default(cuid())
+  orderId  String
+  order    SmeOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  code     String
+  severity String
+  evidence String
+  recommendation String
+}
+
+model SmeAction {
+  id        String @id @default(cuid())
+  orderId   String
+  order     SmeOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  action    String
+  detail    String
+  actor     String
+  approved  Boolean
+  outcome   String
+  createdAt DateTime @default(now())
+}
+
+model SmeBooking {
+  id        String @id @default(cuid())
+  orderId   String @unique
+  order     SmeOrder @relation(fields: [orderId], references: [id])
+  reference String @unique
+  serviceCode String
+  status    String @default("DEMO_REQUESTED")
+  trackingId String?
+  confirmedAt DateTime?
+  pickupBy DateTime?
+  expectedDelivery DateTime?
+  amountSen Int?
+  providerEvidence Json?
+  createdAt DateTime @default(now())
+}
+
+model SmeTrackingEvent {
+  id String @id @default(cuid())
+  orderId String
+  order SmeOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  eventKey String
+  kind String
+  description String
+  source String
+  occurredAt DateTime
+  receivedAt DateTime @default(now())
+  @@unique([orderId, eventKey])
+}
+
+model SmeCourierRequest {
+  id String @id @default(cuid())
+  orderId String
+  order SmeOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  key String
+  reference String @unique
+  kind String
+  state String @default("EXECUTION_PENDING")
+  evidence Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([orderId, key])
+}
+
+model Shipment {
+  id             String                  @id @default(cuid())
+  reference      String                  @unique
+  organisationId String
+  organisation   Organisation            @relation(fields: [organisationId], references: [id])
+  origin         String
+  destination    String
+  weightKg       Float
+  lengthCm       Float?
+  widthCm        Float?
+  heightCm       Float?
+  budget         Float?
+  deadlineDays   Int?
+  serviceType    String                  @default("Standard")
+  status         String                  @default("DRAFT")
+  source         String                  @default("MANUAL")
+  reviewReason   String?
+  quotations     CourierQuotation[]
+  recommendation CourierRecommendation?
+  bookings       BookingRequest[]
+  createdAt      DateTime                @default(now())
+  updatedAt      DateTime                @updatedAt
+}
+
+model CourierQuotation {
+  id            String   @id @default(cuid())
+  shipmentId    String
+  shipment      Shipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  courier       String
+  baseCost      Float
+  fuelSurcharge Float    @default(0)
+  insurance     Float    @default(0)
+  quotedTotal   Float?
+  calculatedTotal Float
+  minDays       Int?
+  maxDays       Int?
+  restrictions  String?
+  eligible      Boolean  @default(false)
+  risk          String
+  reason        String
+  createdAt     DateTime @default(now())
+}
+
+model CourierRecommendation {
+  id          String   @id @default(cuid())
+  shipmentId  String   @unique
+  shipment    Shipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  quotationId String?
+  courier     String?
+  savings     Float?
+  status      String
+  explanation String
+  verified    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+}
+
+model BookingRequest {
+  id             String   @id @default(cuid())
+  bookingNumber  String   @unique
+  shipmentId     String
+  shipment       Shipment @relation(fields: [shipmentId], references: [id])
+  courier        String
+  amount         Float
+  status         String   @default("DEMO_REQUESTED")
+  approved       Boolean  @default(false)
+  createdAt      DateTime @default(now())
+}
+
+model Incident {
+  id              String                       @id @default(cuid())
+  incidentNumber  String                       @unique
+  intakeSource    String?
+  sourceReference String?
+  reportedAtText  String?
+  organisationId  String
+  organisation    Organisation                 @relation(fields: [organisationId], references: [id])
+  trackingId      String
+  affectedVehicleId String?
+  recoveryShipmentIds Json?
+  category        String
+  description     String
+  shipmentStatus  String
+  customerImpact  String?
+  priority        String
+  priorityReason  String
+  slaHours        Int?
+  slaRisk         String                       @default("UNKNOWN")
+  status          String                       @default("OPEN")
+  assignedStaff   String?
+  nextAction      String
+  resolutionNotes String?
+  requiresReview  Boolean                      @default(false)
+  reviewReason    String?
+  evidences       IncidentEvidence[]
+  assignments     IncidentAssignment[]
+  actions         IncidentAction[]
+  communications CustomerCommunicationDraft[]
+  createdAt       DateTime                     @default(now())
+  updatedAt       DateTime                     @updatedAt
+}
+
+model QuotationReview {
+  id             String   @id @default(cuid())
+  organisationId String
+  fileName       String
+  pageCount      Int
+  extractedText  String
+  clarification  Json
+  createdAt      DateTime @default(now())
+
+  @@index([organisationId, createdAt])
+}
+
+model IncidentEvidence {
+  id         String   @id @default(cuid())
+  incidentId String
+  incident   Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  fileName   String
+  mimeType   String
+  note       String?
+  createdAt  DateTime @default(now())
+}
+
+model IncidentAssignment {
+  id         String   @id @default(cuid())
+  incidentId String
+  incident   Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  staffName  String
+  role       String   @default("Operations")
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+}
+
+model IncidentAction {
+  id           String   @id @default(cuid())
+  incidentId   String
+  incident     Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  actionType   String
+  details      String
+  simulated    Boolean  @default(false)
+  approvalState String  @default("APPROVED")
+  createdAt    DateTime @default(now())
+}
+
+model CustomerCommunicationDraft {
+  id            String   @id @default(cuid())
+  incidentId    String
+  incident      Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  recipient     String
+  channel       String
+  message       String
+  approvalState String   @default("DRAFT")
+  deliveryState String   @default("NOT_SENT")
+  communication Json?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model ApprovalRecord {
+  id         String   @id @default(cuid())
+  entityType String
+  entityId   String
+  action     String
+  approvedBy String
+  state      String
+  createdAt  DateTime @default(now())
+}
+
+model AuditEvent {
+  id            String   @id @default(cuid())
+  action        String
+  demoRole      String
+  entityType    String
+  entityId      String
+  previousState String?
+  newState      String?
+  outcome       String
+  createdAt     DateTime @default(now())
+}

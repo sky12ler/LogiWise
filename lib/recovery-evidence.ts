@@ -1,4 +1,4 @@
-import type { RecoveryCapability } from "./resolution-plan";
+import type { RecoveryCapability } from "./incident-taxonomy";
 import { playbookResources } from "./operational-sources";
 
 type SourceRecord = {
@@ -35,7 +35,8 @@ export function documentedCapabilities(incident: { trackingId: string; category?
   if (source) limits.capabilities.push("tracking", "pod");
   if (terminal) return limits;
   if (source?.permissions) limits.capabilities.push(...source.permissions);
-  if (/breakdown|driver unavailable|capacity shortage/i.test(incident.category || "")) limits.capabilities.push("driver", "route", "eta");
+  if (/breakdown|driver unavailable|capacity shortage/i.test(incident.category || "")) limits.capabilities.push("driver", "route", "eta", "transfer", "split");
+  if (/route problem|wrong address/i.test(incident.category || "")) limits.capabilities.push("route", "eta");
   if (playbookResources(incident.category || "", incident.trackingId).hubQueue) limits.capabilities.push("hub-priority");
   if (/attempts exhausted|return in progress|return scheduled|redelivery scheduled|pickup scheduled/.test(status)) {
     limits.capabilities = limits.capabilities.filter((item) => !["redelivery", "pickup", "return"].includes(item));

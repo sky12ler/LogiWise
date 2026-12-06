@@ -114,3 +114,11 @@ body:has(.guide-dock) .logiwise-chat-panel { visibility: hidden; }
     padding-right: max(.75rem, env(safe-area-inset-right));
   }
 }
+
+/* Closure report: print only the report dialog. */
+@media print {
+  body * { visibility: hidden; }
+  .print-report, .print-report * { visibility: visible; }
+  .print-report { position: absolute; inset: 0; max-height: none; overflow: visible; box-shadow: none; border-radius: 0; }
+  .no-print { display: none !important; }
+}

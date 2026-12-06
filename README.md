@@ -27,6 +27,8 @@ V4 adds the seller shipping lifecycle, detailed logistics recovery plans and two
 
 V5 adds source reconciliation, seller business-priority ranking, refund-aware contribution and approved WhatsApp/Gmail compose. The [V5 delivery report](docs/v5-delivery.md) lists supported input fields, fixture scenarios, the additive schema changes and the provider boundaries.
 
+V7 adds condition-based incident recovery, covering 18 categories, an action matrix, a ten-item feasibility checklist, and a recovery plan that is accepted, approved, revalidated before each step and can be replanned. It also adds weighted, evidence-based priority for logistics and SME queues. The [V7 delivery report](docs/v7-delivery.md) covers the LOG-01 walkthrough and the additive schema upgrade.
+
 ## Run the demo on Vercel
 
 Order and incident APIs on Vercel use a hosted libSQL database. Create a new Turso database with the **libSQL** engine and generate a token with write access. In a private, ignored `.env.local` file at the repository root, put the database URL and token in `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`. Initialise the new database once from a local checkout running Node.js 22 or newer.
@@ -36,7 +38,7 @@ npm ci
 npm run db:setup:hosted
 ```
 
-The setup command applies the current Prisma schema to an empty database. Repeating it against the same schema is safe. If the target already has unrelated tables or a different LogiWise schema, the command stops so that changes can be applied through a reviewed migration.
+The setup command applies the current Prisma schema to an empty database. Repeating it against the same schema is safe. A database initialised with the V6 schema is upgraded in place with additive statements only. If the target has unrelated tables or another LogiWise schema, the command stops so the changes can go through a reviewed migration.
 
 Add the same two variables under **Project → Settings → Environment Variables** in Vercel for **Production**. Deploy this revision after the variables are saved. A connected deployment should return HTTP 200 for `/api/orders` and `/api/bootstrap?role=logistics`. A fresh seller queue accepts sample imports, and the app seeds the initial logistics demo data on first use.
 
@@ -51,7 +53,7 @@ Keep credentials out of Git and use synthetic demo records in this unauthenticat
 
 From **Shipping Decisions** or **Recovery Plans**, choose a feature and select **Use Existing Order**, **Use Existing Incident**, or **Try Example**. Try Example opens one matching synthetic record directly in the decision view. Queue filters and selected records can be reopened through the URL. **Back to List** returns to the contextual list. The record shows the three business stages, and protected actions remain in the approval stage.
 
-For a short walkthrough, try **Promise vs Profit** to compare the RM27 and RM20 estimated order contributions against the RM22 target. Switch to Logistics and try **Vehicle Breakdown** to see the affected 32 kg load, replacement driver and vehicle, candidate routes and feasibility. The earlier batch and fixture tools are still available under **Developer / Demo Test Data**.
+For a short walkthrough, try **Promise vs Profit** to compare the RM27 and RM20 estimated order contributions against the RM22 target. Switch to Logistics and try **Vehicle Breakdown** (LOG-01): an 80 kg transfer to DRV-012 on RT-07, the rejected drivers and routes with reasons, the feasibility checklist and the weighted priority score. Then accept and approve the plan, and use the scenario control to make DRV-012 unavailable to see revalidation and Replan. The earlier batch and fixture tools are still available under **Developer / Demo Test Data**.
 
 Use **Help → Restart Guided Tour** to replay the six steps for the current role. [V6 team user manual (PDF)](public/docs/logiwise-v6-team-user-manual.pdf) · [Editable manual](docs/logiwise-v6-team-user-manual.html) · [V6 delivery report](docs/v6-delivery.md)
 

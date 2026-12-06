@@ -1,3 +1,4 @@
+import { assessPriority, priorityDetailOf, type PriorityContext } from "./priority";
 import type { AnalysedQuote, IncidentInput, QuoteInput, ShipmentInput } from "./types";
 
 const money = (value: number) => Math.round(value * 100) / 100;
@@ -49,27 +50,9 @@ export function analyseQuotes(shipment: ShipmentInput, quotes: QuoteInput[]) {
   };
 }
 
-export function prioritiseIncident(input: IncidentInput) {
-  const category = input.category.toLowerCase();
-  const impact = (input.customerImpact || "").toLowerCase();
-  const text = `${category} ${input.description.toLowerCase()} ${impact}`;
-  const severe = /missing parcel|parcel (?:missing|lost)|lost parcel|injury|theft|wrong delivery|medical equipment|breakdown|driver unavailable|capacity shortage|sla escalation|staff safety|leaking unknown/.test(text);
-  const cosmetic = category === "damaged packaging" && /(?:item|contents) (?:is |are )?intact/.test(text);
-  const damaged = !cosmetic && /damage|broken|leak|crushed|torn/.test(text);
-  const delayed = /\b(?:delay(?:ed)?|late|stuck)\b/.test(text);
-  const highImpact = /(urgent|critical|business stopped|customer waiting|high|replacement)/.test(impact);
-  const slaRisk = input.slaHours === undefined ? "UNKNOWN" : input.slaHours <= 8 ? "AT_RISK" : "ON_TRACK";
-  const incomplete = !input.description.trim() || (!input.trackingId.trim() && !input.sourceReference)
-    || !input.shipmentStatus.trim() || /^(unknown|not provided)$/i.test(input.shipmentStatus.trim());
-
-  if (incomplete) return { priority: "REQUIRES_REVIEW", priorityReason: "Verify the tracking reference, reported issue and current shipment status before routing this case.", slaRisk, nextAction: "Complete required incident information", requiresReview: true };
-  if (severe || highImpact || (slaRisk === "AT_RISK" && (damaged || delayed))) {
-    const reason = /missing parcel|parcel (?:missing|lost)|lost parcel/.test(text) ? "A missing shipment requires prompt tracing"
-      : /medical equipment/.test(text) ? "Reported medical equipment delay has a time-sensitive customer impact"
-        : /breakdown|driver unavailable/.test(text) ? "A reported resource failure can interrupt the affected shipments"
-          : "The reported severity or customer impact requires prompt review";
-    return { priority: "HIGH", priorityReason: `${reason}${slaRisk === "AT_RISK" ? " and the supplied SLA is at risk" : ""}.`, slaRisk, nextAction: severe ? "Escalate and contact carrier immediately" : "Contact customer and obtain an updated ETA", requiresReview: false };
-  }
-  if (damaged || delayed || category === "hub congestion") return { priority: "MEDIUM", priorityReason: damaged ? "Damage was reported. Verify the affected item and supporting evidence before deciding a remedy." : category === "hub congestion" ? "A sorting backlog requires a verified priority-processing plan." : "A delay was reported. Check tracking and any documented timing commitments.", slaRisk, nextAction: damaged ? "Review evidence and assess the appropriate remedy" : "Obtain the next verified operating update", requiresReview: false };
-  return { priority: "LOW", priorityReason: cosmetic ? "The customer reports cosmetic packaging damage and confirms the contents are intact." : "The supplied report indicates limited impact and does not establish urgency.", slaRisk, nextAction: "Verify status and monitor to completion", requiresReview: false };
+/** Weighted, evidence-based incident priority (see lib/priority.ts). Returns only the stored incident fields. */
+export function prioritiseIncident(input: IncidentInput, context?: PriorityContext) {
+  const assessment = assessPriority(input, context);
+  const { priority, priorityReason, slaRisk, nextAction, requiresReview } = assessment;
+  return { priority, priorityReason, slaRisk, nextAction, requiresReview, priorityDetail: priorityDetailOf(assessment) };
 }

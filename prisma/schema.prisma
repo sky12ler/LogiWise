@@ -295,10 +295,18 @@ model Incident {
   resolutionNotes String?
   requiresReview  Boolean                      @default(false)
   reviewReason    String?
+  rootCause       String?
+  secondaryImpacts Json?
+  recoveryStrategy String?
+  recoveryCondition String?
+  executionStatus String                       @default("NONE")
+  feasibilityState String?
+  priorityDetail   Json?
   evidences       IncidentEvidence[]
   assignments     IncidentAssignment[]
   actions         IncidentAction[]
   communications CustomerCommunicationDraft[]
+  recoveryPlans   RecoveryPlan[]
   createdAt       DateTime                     @default(now())
   updatedAt       DateTime                     @updatedAt
 }
@@ -343,7 +351,34 @@ model IncidentAction {
   details      String
   simulated    Boolean  @default(false)
   approvalState String  @default("APPROVED")
+  planVersion  Int?
+  actionKey    String?
   createdAt    DateTime @default(now())
+}
+
+/// One version of an incident's recovery plan: the evidence snapshot, the selected resources and every decision on it.
+model RecoveryPlan {
+  id               String    @id @default(cuid())
+  incidentId       String
+  incident         Incident  @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  version          Int
+  planKey          String
+  condition        String
+  strategy         String
+  status           String
+  feasibilityState String
+  selection        Json
+  snapshot         Json
+  decisionReason   String?
+  acceptedBy       String?
+  acceptedAt       DateTime?
+  approvedBy       String?
+  approvedAt       DateTime?
+  closedAt         DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@unique([incidentId, version])
 }
 
 model CustomerCommunicationDraft {
