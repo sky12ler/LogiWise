@@ -21,7 +21,7 @@ export function EvidenceFields({ fields }: { fields: [string, ReactNode][] }) {
 export function CourierComparison({ rows, mode }: { rows: Row[]; mode?: "order" | "history" }) {
   const columns = ["Courier / Service", "Total price", "Estimated delivery", "Suitability", ...(mode ? ["Estimated contribution"] : []), "Major risks"];
   const title = mode === "history" ? "Saved comparison quotations" : "Courier Comparison & Risks";
-  return <section className="comparison-section min-w-0 space-y-2 rounded-xl border border-slate-200 bg-white p-3" aria-label={title}>
+  return <section className="comparison-section min-w-0 space-y-2 rounded-xl border border-slate-200 bg-surface p-3" aria-label={title}>
     <h4 data-tour={mode === "order" ? "seller-comparison" : undefined} className="font-black">{title}</h4>
     {mode === "history" && <p className="text-sm text-slate-600">Prices, suitability and risks as recorded at the time of comparison.</p>}
     {rows.length ? <table role="table" className="adaptive-comparison w-full text-left text-sm">

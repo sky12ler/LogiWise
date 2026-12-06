@@ -101,7 +101,7 @@ export function CustomerCommunicationPanel({ workspace, id, initialDetails, init
       }
     });
   }
-  return <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4" aria-label="Customer communication">
+  return <section className="space-y-3 rounded-xl border border-slate-200 bg-surface p-4" aria-label="Customer communication">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h4 data-tour={workspace === "SME" ? "seller-communication" : "logistics-communication"} className="font-black">Customer Response Draft</h4>
       <Badge tone={details.approvedFingerprint && !dirty ? "green" : "slate"}>

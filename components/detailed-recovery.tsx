@@ -122,7 +122,7 @@ export function RecoveryDetails({ plan, error, retry, stage, strategy, advance, 
     </section>
     <section aria-label="Recovery action sequence">
       <h5 className="font-black">Recovery action sequence</h5>
-      <ol className="mt-2 divide-y rounded-xl border border-slate-200 bg-white">
+      <ol className="mt-2 divide-y rounded-xl border border-slate-200 bg-surface">
         {plan.execution.map((step) => <li key={step.id} className="grid grid-cols-[auto_minmax(0,1fr)] gap-2 p-3">
           <span aria-hidden="true" className="grid h-7 w-7 place-items-center rounded-full bg-blue-50 font-black">{step.number}</span>
           <div className="space-y-1 break-words">

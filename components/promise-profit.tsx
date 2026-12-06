@@ -1,12 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ClipboardCheck, MessageSquareText, ShieldAlert, Truck, X } from "lucide-react";
+import { ClipboardCheck, MessageSquareText, ShieldAlert, X } from "lucide-react";
 import { adjustmentFields, commitmentTypes, moneyFields, moneyMYR, promiseNeedsReview, readBusiness, type BusinessAssessment } from "@/lib/order-business";
 import { quoteSchema, type ShippingQuote } from "@/lib/shipping-readiness";
 import { z } from "zod";
 import type { OrderAnalysis, OrderQuoteOption } from "@/lib/sme-orders";
-import { orderRecommendation } from "@/lib/shipping-output";
 import { CourierComparison, EvidenceFields } from "./shipping-output";
 import { ContextHelp } from "./context-help";
 import { CustomerCommunicationPanel } from "./customer-communication";
@@ -101,7 +100,7 @@ export function CustomerDraftDialog({ order, busy, act, onCommunicationChange, c
           const saved = (await act("DRAFT_CUSTOMER", clarify ? "CLARIFICATION" : undefined))?.order;
           return saved?.customerDraft ? { details: saved.communication, message: saved.customerDraft } : undefined;
         }} />
-      {choosing && (promiseNeedsReview(promise) || promise.type === "MARKETPLACE") && <div className="rounded-xl border bg-white p-3">
+      {choosing && (promiseNeedsReview(promise) || promise.type === "MARKETPLACE") && <div className="rounded-xl border bg-surface p-3">
         <label className="block"><span className="label">Proposed commitment revision and reason</span><textarea className="field" value={revision} onChange={(event) => setRevision(event.target.value)} /></label>
         <Button className="mt-2" disabled={busy || !revision.trim()} variant="secondary" onClick={async () => { if (await act("REQUEST_COMMITMENT", revision)) setRevision(""); }}>Request authorised revision</Button>
       </div>}</div>
@@ -109,28 +108,52 @@ export function CustomerDraftDialog({ order, busy, act, onCommunicationChange, c
   </>;
 }
 
-export function DecisionBrief({ order, busy, compare, comparing, savedQuote, canSelect, locked, act, approve, correction, featureId, compareSignal = 0, onCompareHandled }: {
-  order: DecisionOrder; busy: boolean; compare: () => Promise<void>; comparing: boolean; savedQuote: ShippingQuote | null; canSelect: boolean; locked: boolean;
-  act: DraftAction;
+const plainTitles: Record<string, string> = {
+  DEADLINE_CONFLICT: "The parcel will arrive later than promised", PROMISE_RISK: "The parcel may arrive late",
+  BUDGET_CONFLICT: "Shipping costs more than your budget", CHARGE_DISCREPANCY: "The shipping charges don't add up",
+  ORDER_COMPLETENESS: "Some order details are missing", SERVICE_ELIGIBILITY: "This courier can't take this parcel",
+  SOURCE_RELIABILITY: "The order details don't match between sources", CONTRIBUTION_THRESHOLD: "Profit is below your target",
+  UPGRADE_COST: "A faster courier earns you less", FINANCIAL_EVIDENCE: "Some costs are missing, so profit is unknown",
+};
+
+/** The AI's plain-language read of the order, shown first on every order page. */
+export function AiAnalysis({ analysis, booked }: { analysis: OrderAnalysis; booked: boolean }) {
+  const { business: { dispatchSoon, majorLoss }, lifecycle } = analysis;
+  // The promise problem already explains the faster-service cost; don't repeat it as a second card.
+  const promiseCard = analysis.problems.some(({ code }) => code === "DEADLINE_CONFLICT" || code === "PROMISE_RISK");
+  const findings: { key: string; title: string; detail: string; serious: boolean }[] = booked
+    ? lifecycle.issues.map((issue, index) => ({ key: `${issue.code}-${index}`, title: issue.title, detail: issue.impact, serious: true }))
+    : analysis.problems.filter(({ code }) => !(promiseCard && code === "UPGRADE_COST"))
+      .map((issue, index) => ({ key: `${issue.code}-${index}`, title: plainTitles[issue.code] ?? issue.title, detail: issue.evidence, serious: issue.severity !== "ADVISORY" }));
+  const urgency = [dispatchSoon && "it needs to ship soon", majorLoss && "the money at stake is large"].filter(Boolean).join(" and ");
+  const summary = !findings.length
+    ? booked ? `No delivery problem found. The parcel is ${lifecycle.status.toLowerCase()} and LogiWise keeps watching the tracking.` : "No problem found. This order can be shipped as planned."
+    : `AI found ${findings.length === 1 ? "1 problem" : `${findings.length} problems`} with this order: ${findings.map(({ title }) => title.charAt(0).toLowerCase() + title.slice(1)).join("; ")}.${urgency ? ` Handle it first because ${urgency}.` : ""} Your next step is below.`;
+  return <section aria-labelledby="ai-risk-title" className="my-4 space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+    <h4 id="ai-risk-title" className="flex items-center gap-2 text-lg font-black"><ShieldAlert className="h-5 w-5 shrink-0 text-brand-600" aria-hidden="true" /> AI analysis</h4>
+    <p className="text-sm text-slate-800">{summary}</p>
+    {findings.length > 0 && <ul className="grid gap-2 sm:grid-cols-2">{findings.map((finding) =>
+      <li key={finding.key} className={`rounded-xl border bg-surface p-3 text-sm ${finding.serious ? "border-orange-200" : "border-slate-200"}`}>
+        <p className="font-bold first-letter:uppercase">{finding.title}</p><p className="mt-1 text-slate-700">{finding.detail}</p>
+      </li>)}</ul>}
+  </section>;
+}
+
+export function DecisionBrief({ order, busy, compare, comparing, savedQuote, canSelect, featureId, compareSignal = 0, onCompareHandled, onChoose }: {
+  order: DecisionOrder; busy: boolean; compare: () => Promise<void>; comparing: boolean; savedQuote: ShippingQuote | null; canSelect: boolean;
   featureId?: string;
   compareSignal?: number;
   onCompareHandled?: () => void;
-  approve?: () => void;
-  correction?: { label: string; action: () => void };
+  onChoose?: (code: string) => void;
 }) {
-  const { business: { financial, promise, dispatchSoon, majorLoss }, options, check } = order.analysis;
+  const { business: { financial, promise }, options } = order.analysis;
   const info = readBusiness(order.business);
   const [showOptions, setShowOptions] = useState(featureId === "courier-comparison" || featureId === "promise-profit");
   const optionsOpen = showOptions || compareSignal > 0;
   const closeOptions = () => { setShowOptions(false); onCompareHandled?.(); };
   const pending = order.decisions.find((decision) => decision.state === "PENDING_APPROVAL");
   const previouslyApproved = order.financialReview ? order.decisions.find(({ evidence }) => evidence.reviewedAt)?.evidence : undefined;
-  const currentBlocked = check.issues.length > 0 || promiseNeedsReview(promise) || financial.problems.length > 0;
-  const recommendation = orderRecommendation(order.analysis, order.courier);
   const { lifecycle } = order.analysis;
-  // The promise card already carries the faster-service trade-off; avoid repeating it as a second card.
-  const promiseCard = order.analysis.problems.some(({ code }) => code === "DEADLINE_CONFLICT" || code === "PROMISE_RISK");
-  const problems = order.analysis.problems.filter(({ code }) => !(promiseCard && code === "UPGRADE_COST"));
   const recommendedCode = order.analysis.best?.code;
   const currentCode = order.analysis.currentServiceCode;
   const visibleOptions = canSelect ? options : [];
@@ -141,24 +164,10 @@ export function DecisionBrief({ order, busy, compare, comparing, savedQuote, can
     ["Verified shipping expenditure", moneyMYR(financial.shipping)],
     ["Total documented direct costs", moneyMYR(financial.recordedCosts)],
   ];
-  const best = order.analysis.best;
-  const switchTo = canSelect && !pending && best && best.code !== currentCode && (currentBlocked || !order.courier) ? best : undefined;
-  const choose = async (code: string) => {
-    if (!await act("PROPOSE_DECISION", code)) return;
-    closeOptions();
-    approve?.();
-  };
-  const canContinue = Boolean(pending || switchTo || !currentBlocked || !canSelect);
   return <section id="decision-brief" className="my-5 space-y-3">
-    <section aria-labelledby="ai-risk-title" className="space-y-3">
-      <h4 id="ai-risk-title" className="flex items-center gap-2 text-lg font-black"><ShieldAlert className="h-5 w-5 shrink-0 text-brand-600" /> AI Shipping Problems &amp; Risk Analysis</h4>
-      {problems.length ? problems.map((issue, index) => <article className={`rounded-2xl border p-4 text-sm ${issue.severity === "ADVISORY" ? "border-slate-200 bg-white" : "border-orange-200 bg-orange-50/60"}`} key={`${issue.code}-${index}`}>
-        <div className="flex flex-wrap items-center gap-2"><h5 className="font-black first-letter:uppercase">{issue.title}</h5><Badge tone={issue.severity === "REVIEW" ? "red" : "orange"}>{issue.severity === "REVIEW" ? "Requires verification" : issue.severity === "ADVISORY" ? "Documented risk" : "Verified conflict"}</Badge></div>
-        <p className="mt-1">{issue.evidence}</p>
-      </article>) : <p className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm">No shipping or contribution issue found in the documented evidence.</p>}
-    </section>
-    {visibleOptions.length > 0 && optionsOpen && <Overlay labelId="courier-options-title" title={<>Compare courier options <span className="ml-1 text-sm font-semibold text-slate-500">({visibleOptions.length})</span></>} close={closeOptions}>
-      <div id="courier-options" tabIndex={-1} className="space-y-3"><CourierComparison mode="order" rows={visibleOptions.map((option) => {
+    {canSelect && optionsOpen && <Overlay labelId="courier-options-title" title={<>Courier options {visibleOptions.length > 0 && <span className="ml-1 text-sm font-semibold text-slate-500">({visibleOptions.length})</span>}</>} close={closeOptions}>
+      {comparing || !visibleOptions.length ? <p role="status" className="text-sm text-slate-600">{comparing ? "Getting the latest prices…" : "No prices yet."} {!comparing && <Button variant="secondary" disabled={busy} onClick={() => void compare()}>Get prices</Button>}</p>
+      : <div id="courier-options" tabIndex={-1} className="space-y-3"><p className="text-sm text-slate-600">Pick a courier to review it before booking. Couriers marked Excluded break a delivery promise or another rule.</p><CourierComparison mode="order" rows={visibleOptions.map((option) => {
         const alternative = option.business.financial;
         const change = alternative.contribution !== null && financial.contribution !== null && order.courier ? alternative.contribution - financial.contribution : null;
         const marginChange = alternative.margin !== null && financial.margin !== null && order.courier ? alternative.margin - financial.margin : null;
@@ -166,9 +175,9 @@ export function DecisionBrief({ order, busy, compare, comparing, savedQuote, can
         return { ...option, courier: quote.courier, service: quote.service, minDays: quote.minDays, risks: [...new Set(option.risks)],
           order: {
             contribution: <>{moneyMYR(alternative.contribution)}{change !== null && <span className="block text-sm">{signed(change)} vs current</span>}</>,
-            label: option.code === currentCode ? "Current service · comparison quote" : option.code === recommendedCode ? "Recommended" : undefined,
+            label: option.code === currentCode ? "Current service" : option.code === recommendedCode ? "Recommended" : undefined,
           },
-          action: !pending && option.suitability === "VERIFIED" && option.code !== currentCode ? <Button variant="secondary" disabled={busy} onClick={() => choose(quote.code)}>Choose this service</Button> : undefined,
+          action: onChoose && !pending && option.suitability === "VERIFIED" ? <Button variant="secondary" disabled={busy} onClick={() => { closeOptions(); onChoose(quote.code); }}>Choose</Button> : undefined,
           details: <EvidenceFields fields={[
             ...quoteEvidence(quote),
             ["Promise", option.business.promise.evidence],
@@ -178,25 +187,15 @@ export function DecisionBrief({ order, busy, compare, comparing, savedQuote, can
           ]} />,
         };
       })} />
-      </div>
+      </div>}
     </Overlay>}
-    {order.courier && <section className="rounded-xl border border-slate-200 bg-white p-3 text-sm">
-      <h4 className="font-black">{canSelect ? "Current courier selection" : "Existing courier and saved quotation"}</h4>
-      <p className="mt-1 font-semibold">{order.courier}{savedQuote && ` · ${savedQuote.service}`}</p>
-      {savedQuote ? <p>{moneyMYR(Math.round(savedQuote.total * 100))} · {savedQuote.minDays}–{savedQuote.maxDays} days · {savedQuote.source} · {savedQuote.reference}</p>
-        : <p>No structured quotation was saved for this courier.</p>}
-      {!canSelect && <p className="mt-1 text-slate-600">{order.bookingState === "BOOKING_PENDING" ? "Booking confirmation pending. Review the recorded request before taking further action." : "The saved booking remains in effect."}</p>}
-    </section>}
-    <header className="pt-2 flex flex-wrap items-center justify-between gap-2">
-      <h4 className="flex items-center gap-2 text-lg font-black"><ClipboardCheck className="h-5 w-5 shrink-0 text-brand-600" /> Decision summary</h4>
-      <div className="flex gap-2">{order.financialReview && <Badge tone="red">Reapproval required</Badge>}{pending && <Badge tone="orange">Awaiting seller approval</Badge>}</div>
-    </header>
+    <h4 className="flex items-center gap-2 pt-2 text-lg font-black"><ClipboardCheck className="h-5 w-5 shrink-0 text-brand-600" /> Delivery promise and profit</h4>
     <div className="grid gap-3 sm:grid-cols-2">
-      <div className="rounded-2xl border border-slate-200 bg-white p-4"><div className="flex flex-wrap items-center"><p className="font-bold">Customer promise</p><ContextHelp term="promise" /></div><div className="my-2"><PromiseBadge status={promise.status} /></div><p className="text-sm">{promise.date || "Date unavailable"}{promise.type ? ` · ${commitmentLabels[promise.type]}` : ""}{promise.source ? ` · ${promise.source}` : ""}</p>
+      <div className="rounded-2xl border border-slate-200 bg-surface p-4"><div className="flex flex-wrap items-center"><p className="font-bold">Customer promise</p><ContextHelp term="promise" /></div><div className="my-2"><PromiseBadge status={promise.status} /></div><p className="text-sm">{promise.date || "Date unavailable"}{promise.type ? ` · ${commitmentLabels[promise.type]}` : ""}{promise.source ? ` · ${promise.source}` : ""}</p>
         <p className="mt-1 text-sm">Current ETA {promise.latest ? [promise.earliest, promise.latest].filter(Boolean).join(" to ") : lifecycle.expectedDelivery ? new Date(lifecycle.expectedDelivery).toLocaleString("en-MY", { timeZone: "Asia/Kuala_Lumpur" }) : "not verified"}</p><p className="mt-2 text-sm text-slate-700">{promise.evidence}</p>
         {info?.deliveryConditions && <p className="mt-1 text-sm">Conditions to verify: {info.deliveryConditions}</p>}
       </div>
-      <div id="seller-profitability" tabIndex={-1} className="decision-anchor rounded-2xl border border-slate-200 bg-white p-4"><div className="flex flex-wrap items-center"><p data-tour="seller-impact" className="font-bold">Estimated contribution</p><ContextHelp term="contribution" /></div>
+      <div id="seller-profitability" tabIndex={-1} className="decision-anchor rounded-2xl border border-slate-200 bg-surface p-4"><div className="flex flex-wrap items-center"><p data-tour="seller-impact" className="font-bold">Estimated contribution</p><ContextHelp term="contribution" /></div>
         {financial.completeness === "COMPLETE" ? <><p className="mt-1 text-2xl font-black">{moneyMYR(financial.contribution)}</p><p className="text-sm">Margin {margin(financial.margin)} · revenue {moneyMYR(financial.revenue)} · direct costs {moneyMYR(financial.recordedCosts)}</p></>
           : <><p className="mt-2 font-bold">Profitability Cannot Be Verified</p><p className="text-sm">{financial.completeness === "PARTIAL" ? "Partial evidence recorded. " : ""}{financial.missing.length > 0 && `Missing: ${financial.missing.join(", ")}.`}</p></>}
         {financial.problems.map((problem) => <p className="mt-1 text-sm text-red-800" key={problem}>{problem}</p>)}
@@ -204,30 +203,18 @@ export function DecisionBrief({ order, busy, compare, comparing, savedQuote, can
         {info?.minimumContribution != null && <p className="text-sm">Minimum contribution {moneyMYR(info.minimumContribution)}</p>}
         {info?.minimumMargin != null && <p className="text-sm">Minimum margin {margin(info.minimumMargin / 100)}</p>}
         {financial.contributionGap !== null && <p className="text-sm">Difference from contribution target {signed(financial.contributionGap)}</p>}
-        {financial.marginGap !== null && <p className="text-sm">Difference from margin target {financial.marginGap.toFixed(2)} percentage points</p>}
       </div>
     </div>
-    <p className="text-sm text-slate-700">{dispatchSoon || majorLoss ? `Priority evidence: ${[dispatchSoon && "dispatch is due soon", majorLoss && "recorded shortfall reaches the seller’s financial priority threshold"].filter(Boolean).join("; ")}.` : "Priority reflects documented promise and financial conflicts. Unknown cost data is flagged for verification."}</p>
-    {previouslyApproved && <p className="rounded-xl border border-orange-200 bg-white p-3 text-sm">Previously approved shipping {moneyMYR(previouslyApproved.nextCost ?? null)} · current shipping {moneyMYR(financial.shipping)}{previouslyApproved.nextContribution != null && financial.contribution != null ? ` · contribution change ${signed(financial.contribution - previouslyApproved.nextContribution)}` : ""}.</p>}
-    <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-      <p className="text-xs font-black uppercase tracking-wider text-slate-500">Recommended next step</p>
-      <h4 id="seller-recommendation" tabIndex={-1} data-tour="seller-recommendation" className="decision-anchor mt-1 text-xl font-black">{recommendation.summary}</h4>
-      {canSelect && recommendation.alternative && <p className="mt-2 text-sm">{recommendation.alternative}</p>}
-      <PromiseProfitTradeoff order={order} />
-      <div className="decision-cta mt-3 flex flex-wrap gap-2">
-        {approve && canContinue && <Button data-tour="seller-actions" disabled={busy || locked} onClick={switchTo ? () => choose(switchTo.code) : approve}>
-          {pending ? "Review pending approval" : switchTo ? `Use ${switchTo.quote.courier} · ${switchTo.quote.service} and continue` : order.courier ? "Keep current service and continue" : "Continue to approval"}
-        </Button>}
-        {correction && <Button variant={canContinue ? "secondary" : "primary"} disabled={busy} onClick={correction.action}>{correction.label}</Button>}
-        {canSelect && <Button data-tour="seller-compare" disabled={busy || locked || comparing} loading={comparing} aria-busy={comparing} variant="secondary" onClick={async () => { setShowOptions(true); await compare(); }}>
-          <Truck aria-hidden="true" className="h-4 w-4 shrink-0" />{comparing ? "Comparing couriers…" : visibleOptions.length ? `Compare ${visibleOptions.length} options` : order.courier ? "Compare alternatives" : "Compare couriers"}
-        </Button>}
+    {previouslyApproved && <p className="rounded-xl border border-orange-200 bg-surface p-3 text-sm">Previously approved shipping {moneyMYR(previouslyApproved.nextCost ?? null)} · current shipping {moneyMYR(financial.shipping)}{previouslyApproved.nextContribution != null && financial.contribution != null ? ` · contribution change ${signed(financial.contribution - previouslyApproved.nextContribution)}` : ""}.</p>}
+    <details className="rounded-2xl border border-slate-200 bg-surface p-4" open={featureId === "contribution" ? true : undefined}>
+      <summary className="cursor-pointer font-black">More details: courier and costs</summary>
+      <div className="mt-3 space-y-3 text-sm">
+        {order.courier && <section><h5 className="font-black">{canSelect ? "Current courier" : "Booked courier and saved price"}</h5>
+          <p>{order.courier}{savedQuote && ` · ${savedQuote.service}`}{savedQuote ? ` · ${moneyMYR(Math.round(savedQuote.total * 100))} · ${savedQuote.minDays}–${savedQuote.maxDays} days · ${savedQuote.reference}` : " · no saved price"}</p></section>}
+        {Array.isArray(savedOptions) && <section><h5 className="font-black">Saved courier comparison</h5><SavedComparison options={savedOptions} /></section>}
+        <section><h5 className="font-black">Costs and source evidence</h5><EvidenceFields fields={economicsFields} /></section>
       </div>
-      {comparing && <p role="status" className="mt-2 text-sm text-slate-600">Checking the latest saved quotations…</p>}
-    </section>
-    {Array.isArray(savedOptions) && <details className="rounded-2xl border border-slate-200 bg-white p-4"><summary className="cursor-pointer font-black">Saved courier comparison</summary><div className="mt-4"><SavedComparison options={savedOptions} /></div></details>}
-    <details className="rounded-2xl border border-slate-200 bg-white p-4" open={featureId === "contribution" ? true : undefined}><summary className="cursor-pointer font-black">Financial details and source evidence</summary><div className="mt-3"><EvidenceFields fields={economicsFields} /></div></details>
-
+    </details>
   </section>;
 }
 
@@ -262,32 +249,4 @@ function SavedComparison({ options }: { options: unknown[] }) {
     }];
   });
   return rows.length ? <CourierComparison mode="history" rows={rows} /> : null;
-}
-
-function PromiseProfitTradeoff({ order }: { order: DecisionOrder }) {
-  const { best, options, currentServiceCode, business } = order.analysis;
-  const baseline = order.courier ? business : best?.business;
-  const baselineCode = order.courier ? currentServiceCode : best?.code;
-  const alternative = options.find((option) => option.suitability === "VERIFIED" && option.code !== baselineCode &&
-    (option.business.promise.status !== baseline?.promise.status || option.business.promise.latest !== baseline?.promise.latest ||
-      option.business.financial.contribution !== baseline?.financial.contribution));
-  if (!baseline || !alternative) return null;
-
-  const difference = alternative.business.financial.contribution !== null && baseline.financial.contribution !== null
-    ? alternative.business.financial.contribution - baseline.financial.contribution : null;
-  const baselineName = order.courier ? "Current service" : `${best?.quote.courier} · ${best?.quote.service}`;
-  const optionLabel = alternative.code === best?.code ? "Recommended alternative" : "Verified alternative";
-  const target = readBusiness(order.business)?.minimumContribution;
-  const fits = (status: string) => status === "COMPATIBLE" ? "on time" : status === "CONFLICT" ? "late" : status === "AT_RISK" ? "may be late" : "unverified";
-  return <div id="promise-tradeoff" tabIndex={-1} data-tour="seller-tradeoff" className="decision-anchor mt-3 grid gap-2 text-sm sm:grid-cols-2" aria-label="Customer Promise vs Profit Trade-off">
-    <div className="rounded-lg bg-slate-50 p-2">
-      <p className="font-bold">{baselineName}</p>
-      <p>Arrives {baseline.promise.latest || "unverified"} ({fits(baseline.promise.status)}) · {moneyMYR(baseline.financial.contribution)} contribution</p>
-    </div>
-    <div className="rounded-lg bg-orange-50 p-2">
-      <p className="font-bold">{optionLabel}: {alternative.quote.courier} · {alternative.quote.service}</p>
-      <p>Arrives {alternative.business.promise.latest || `in ${alternative.quote.minDays}–${alternative.days} days`} ({fits(alternative.business.promise.status)}) · {moneyMYR(alternative.business.financial.contribution)} contribution{difference !== null && ` (${signed(difference)})`}</p>
-      {target != null && alternative.business.financial.contributionGap != null && alternative.business.financial.contributionGap < 0 && <p className="text-red-800">Below the {moneyMYR(target)} minimum contribution.</p>}
-    </div>
-  </div>;
 }

@@ -3,6 +3,7 @@
 import { PackageCheck, Truck } from "lucide-react";
 import type { DemoRole } from "@/lib/types";
 import { Logo } from "./logo";
+import { ThemeToggle } from "./theme-toggle";
 import { Badge, Button } from "./ui";
 
 const workspaces = [
@@ -11,9 +12,9 @@ const workspaces = [
 ];
 
 export function RoleSelector({ onSelect }: { onSelect: (role: DemoRole) => void }) {
-  return <main className="min-h-screen bg-gradient-to-b from-blue-50 via-white to-orange-50 px-4 py-8 sm:px-8 md:py-12">
+  return <main className="min-h-screen bg-gradient-to-b from-blue-50 via-surface to-orange-50 px-4 py-8 sm:px-8 md:py-12">
     <div className="mx-auto max-w-5xl">
-      <header className="flex items-center justify-between"><Logo /><Badge tone="orange">Demo Mode</Badge></header>
+      <header className="flex items-center justify-between"><Logo /><div className="flex items-center gap-2"><ThemeToggle /><Badge tone="orange">Demo Mode</Badge></div></header>
       <div className="my-10 text-center sm:my-14">
         <h1 className="text-4xl font-black tracking-tight text-navy-950 sm:text-6xl">Welcome to LogiWise</h1>
         <p className="mt-4 text-lg font-semibold text-slate-700 sm:text-xl">Ship Smarter. Resolve Faster. Grow Stronger.</p>

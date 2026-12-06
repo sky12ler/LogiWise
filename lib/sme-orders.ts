@@ -424,7 +424,7 @@ export async function applyOrderAction(id: string, input: z.infer<typeof orderAc
   const { action, approved, value, fields } = input;
   return db.$transaction(async (tx) => {
     const order = await tx.smeOrder.findFirstOrThrow({ where: { id, organisationId: org.id }, include: orderInclude });
-    const actorApproval = ["SELECT_SERVICE", "REVISE_COMMITMENT", "ACCEPT_SOURCE_COMMITMENT", "HOLD", "RELEASE", "APPROVE_READINESS", "BOOK", "VERIFY_BOOKING", "REQUEST_COURIER", "ESCALATE", "APPROVE_BUDGET_EXCEPTION", "APPROVE_DECISION"].includes(action);
+    const actorApproval = ["SELECT_SERVICE", "REVISE_COMMITMENT", "ACCEPT_SOURCE_COMMITMENT", "HOLD", "RELEASE", "APPROVE_READINESS", "BOOK", "VERIFY_BOOKING", "REQUEST_COURIER", "ESCALATE", "APPROVE_BUDGET_EXCEPTION", "APPROVE_DECISION", "CANCEL_BOOKING"].includes(action);
     const fail = async (error: string) => {
       await tx.auditEvent.create({
         data: { action, demoRole: "SME", entityType: "SME_ORDER", entityId: id, outcome: "REJECTED", newState: JSON.stringify({ error }) },
@@ -608,6 +608,16 @@ export async function applyOrderAction(id: string, input: z.infer<typeof orderAc
       detail = request ? `Local request ${request.reference} · ${request.status}. No courier confirmation is available. Check the booking source before retrying.`
         : order.bookingReference ? `Recorded source reference ${order.bookingReference}. A live provider check is unavailable.`
           : "No local booking request or confirmation reference was found. Check the original booking source before retrying.";
+    }
+    if (action === "CANCEL_BOOKING") {
+      const pickedUp = order.trackingEvents.some(({ kind }) => ["PICKED_UP", "IN_TRANSIT", "DELIVERED"].includes(kind));
+      if (!["BOOKING_PENDING", "BOOKED"].includes(order.bookingState) || pickedUp) return fail("The courier already has this parcel. Contact the courier to change or cancel the shipment.");
+      if (!order.requests.length) return fail("This booking was made outside LogiWise. Cancel it in the courier's system, then update the order.");
+      await tx.smeBooking.deleteMany({ where: { orderId: id } });
+      await tx.smeTrackingEvent.deleteMany({ where: { orderId: id } });
+      await tx.smeCourierRequest.deleteMany({ where: { orderId: id } });
+      next = { ...next, requests: [], trackingEvents: [], courierRequests: [], bookingState: "COURIER_SELECTED", bookingReference: null, providerTrackingId: null, readinessApprovedAt: null };
+      detail = `Demo booking ${order.requests[0].reference} cancelled before pickup. The order is back to Before Booking with ${order.courier || "its courier"} selected.`;
     }
     if (action === "CONFIRM_BOOKING") {
       const request = order.requests[0];
