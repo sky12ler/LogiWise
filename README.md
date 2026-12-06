@@ -27,6 +27,21 @@ V4 adds the seller shipping lifecycle, detailed logistics recovery plans and two
 
 V5 adds source reconciliation, seller business-priority ranking, refund-aware contribution and approved WhatsApp/Gmail compose. The [V5 delivery report](docs/v5-delivery.md) lists supported input fields, fixture scenarios, the additive schema changes and the provider boundaries.
 
+## Run the demo on Vercel
+
+Order and incident APIs on Vercel use a hosted libSQL database. Create a new Turso database with the **libSQL** engine and generate a token with write access. In a private, ignored `.env.local` file at the repository root, put the database URL and token in `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`. Initialise the new database once from a local checkout running Node.js 22 or newer.
+
+```powershell
+npm ci
+npm run db:setup:hosted
+```
+
+The setup command applies the current Prisma schema to an empty database. Repeating it against the same schema is safe. If the target already has unrelated tables or a different LogiWise schema, the command stops so that changes can be applied through a reviewed migration.
+
+Add the same two variables under **Project → Settings → Environment Variables** in Vercel for **Production**. Deploy this revision after the variables are saved. A connected deployment should return HTTP 200 for `/api/orders` and `/api/bootstrap?role=logistics`. A fresh seller queue accepts sample imports, and the app seeds the initial logistics demo data on first use.
+
+Keep credentials out of Git and use synthetic demo records in this unauthenticated prototype. Existing local SQLite records stay in the local database. Logistics file attachments still use local storage and require a separate hosted storage integration. [Prisma libSQL setup](https://www.prisma.io/docs/orm/v6/overview/databases/turso) · [Vercel environment variables](https://vercel.com/docs/environment-variables/managing-environment-variables)
+
 ## Demo walkthrough
 
 Both workspaces guide you through three numbered stages. On a phone, pick an order or case from its card and use **Back** to return. On desktop, the queue and selected record are side by side.

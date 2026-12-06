@@ -1,10 +1,18 @@
 import { NextResponse } from "next/server";
-import { db, ensureSeeded } from "@/lib/db";
+import { databaseUnavailable, db, ensureSeeded } from "@/lib/db";
 import { listOrders } from "@/lib/sme-orders";
 import { incidentAnalysis } from "@/lib/incident-analysis";
 import { assistantProvider } from "@/lib/assistant-service";
 
 export async function GET(request: Request) {
+  try {
+    return await loadWorkspace(request);
+  } catch (problem) {
+    return databaseUnavailable("load workspace", problem);
+  }
+}
+
+async function loadWorkspace(request: Request) {
   await ensureSeeded();
   const logisticsOnly = new URL(request.url).searchParams.get("role") === "logistics";
   const orders = logisticsOnly ? [] : await listOrders();

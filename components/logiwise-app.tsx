@@ -67,8 +67,9 @@ export function LogiWiseApp() {
     setError("");
     try {
       const response = await fetch(`/api/bootstrap?role=${role === "LOGISTICS" ? "logistics" : "admin"}`, { cache: "no-store" });
-      if (!response.ok) throw new Error("Could not load workspace data.");
-      const loaded: BootstrapData = await response.json();
+      const body = await response.json().catch(() => null);
+      if (!response.ok || !body) throw new Error(body?.error || "Could not load workspace data.");
+      const loaded: BootstrapData = body;
       setData(loaded);
       return loaded;
     } catch (problem) {

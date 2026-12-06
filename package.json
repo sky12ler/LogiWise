@@ -11,11 +11,14 @@
     "test": "vitest run",
     "db:generate": "prisma generate",
     "db:push": "prisma db push --skip-generate",
+    "db:setup:hosted": "node scripts/setup-hosted-db.mjs",
     "db:seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
     "@aws-sdk/client-bedrock-runtime": "3.982.0",
     "@hookform/resolvers": "^5.2.2",
+    "@libsql/client": "0.8.1",
+    "@prisma/adapter-libsql": "6.19.3",
     "@prisma/client": "^6.19.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

@@ -1,10 +1,40 @@
 import { PrismaClient } from "@logiwise/prisma";
+import { PrismaLibSQL } from "@prisma/adapter-libsql/web";
 import { demoIncidentInputs, demoQuotes } from "./mock-data";
 import { analyseQuotes, prioritiseIncident } from "./rules";
 
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient; seedReady?: Promise<void> };
-export const db = globalForPrisma.prisma || new PrismaClient();
+const hostedUrl = process.env.TURSO_DATABASE_URL?.trim();
+const hostedToken = process.env.TURSO_AUTH_TOKEN?.trim();
+const useHostedDatabase = process.env.VERCEL === "1" || Boolean(hostedUrl || hostedToken);
+const validHostedUrl = hostedUrl && /^(libsql|https?):\/\/[^\s]+$/.test(hostedUrl);
+const hostedConfigReady = Boolean(validHostedUrl && hostedToken);
+
+function createDatabase() {
+  if (hostedUrl && hostedToken && validHostedUrl) {
+    return new PrismaClient({ adapter: new PrismaLibSQL({ url: hostedUrl, authToken: hostedToken }) });
+  }
+  return new PrismaClient();
+}
+
+export const db = globalForPrisma.prisma ?? createDatabase();
 globalForPrisma.prisma = db;
+
+class HostedDatabaseConfigurationError extends Error {}
+
+export function databaseUnavailable(operation: string, problem: unknown) {
+  const rawCode = typeof problem === "object" && problem && "code" in problem ? problem.code : undefined;
+  const code = typeof rawCode === "string" && /^[A-Z0-9_]+$/.test(rawCode) ? rawCode : undefined;
+  const missingSchema = code === "P2021" || code === "P2022" || problem instanceof Error && /no such (table|column)/i.test(problem.message);
+  const configurationMissing = problem instanceof HostedDatabaseConfigurationError;
+  console.error("LogiWise workspace database request failed", {
+    operation, reason: configurationMissing ? "HOSTED_CONFIG_REQUIRED" : missingSchema ? "SCHEMA_REQUIRED" : code || "DATABASE_ERROR",
+  });
+  const error = configurationMissing ? "The hosted LogiWise database is not configured. Ask the deployment owner to set up the database connection."
+    : missingSchema ? "The LogiWise database is missing its schema. Ask the deployment owner to initialise the database."
+      : "LogiWise could not load data from the database. If retrying fails, ask the deployment owner to check the runtime logs.";
+  return Response.json({ error }, { status: 503 });
+}
 
 async function seedDemoData() {
   await db.$transaction(async (tx) => {
@@ -30,6 +60,7 @@ async function seedDemoData() {
 }
 
 export function ensureSeeded() {
+  if (useHostedDatabase && !hostedConfigReady) return Promise.reject(new HostedDatabaseConfigurationError());
   globalForPrisma.seedReady ??= seedDemoData().catch((error: unknown) => {
     globalForPrisma.seedReady = undefined;
     throw error;
