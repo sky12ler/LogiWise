@@ -6,18 +6,22 @@ import { customerReply } from "@/lib/recovery-evidence";
 import { assessIncidentIntake, incidentAnalysis } from "@/lib/incident-analysis";
 import { parseIncidentDocument, referenceIncidentRows } from "@/lib/incident-document";
 import { extractPdf } from "@/lib/document-extraction";
+import { classifyReportedCategory } from "@/lib/incident-taxonomy";
+import { log01 } from "@/lib/operational-sources";
+import { evaluateIncident, persistEvaluation } from "@/lib/recovery-evaluation";
 
 const demoIncidents = [
-  { incidentNumber: "ST-INC-BRK-07", trackingId: "ST-BRK-0701", category: "Vehicle breakdown", description: "Demo van ST-VAN-07 is out of service. Its active load needs dispatcher review.", shipmentStatus: "Held", customerImpact: "Two shipments on the affected route", affectedVehicleId: breakdownVehicle, slaHours: 4 },
+  { incidentNumber: "ST-INC-BRK-07", trackingId: "ST-BRK-0701", category: "Vehicle breakdown", description: "Demo van ST-VAN-07 is out of service. Its active load needs dispatcher review.", shipmentStatus: "Held", customerImpact: "Two shipments on the affected route", affectedVehicleId: breakdownVehicle, slaHours: 5 },
   { incidentNumber: "ST-INC-ADR-51", trackingId: "ST-ADR-0510", category: "Wrong address", description: "Customer reported a different delivery postcode. Verify the corrected address with the recipient.", shipmentStatus: "Pending", slaHours: 15 },
   { incidentNumber: "ST-INC-RED-09", trackingId: "ST-RED-0900", category: "Failed delivery", description: "Recipient was unavailable during the documented delivery attempt.", shipmentStatus: "Returned to hub" },
 ];
 const playbookSamples = [
+  log01.incident,
   { incidentNumber: "ST-SAMPLE-DELAY", trackingId: "ST-DELAY-311", category: "Delay", description: "The synthetic tracking source records a road closure delaying the assigned route.", shipmentStatus: "Held at hub", slaHours: 5 },
   { incidentNumber: "ST-SAMPLE-TRACE", trackingId: "ST-MISS-311", category: "Missing parcel", description: "The destination scan has not been recorded. The parcel location remains unknown.", shipmentStatus: "In transit" },
   { incidentNumber: "ST-SAMPLE-DAMAGE", trackingId: "ST-DMG-311", category: "Damaged item", description: "Recipient reported a crushed carton. Request photos before claims evaluation.", shipmentStatus: "Held for inspection" },
   { incidentNumber: "ST-SAMPLE-CAPACITY", trackingId: "ST-BRK-9901", category: "Vehicle breakdown", description: "A 170 kg payload needs a replacement vehicle. The demo fleet has no candidate with enough space.", shipmentStatus: "Held", affectedVehicleId: "ST-VAN-99", slaHours: 3 },
-  { incidentNumber: "ST-SAMPLE-DRIVER", trackingId: "ST-DRIVER-311", category: "Driver unavailable", description: "A demo assignment is held because its original driver is unavailable. Review the replacement capacity.", shipmentStatus: "Held for dispatch", slaHours: 6 },
+  { incidentNumber: "ST-SAMPLE-DRIVER", trackingId: "ST-DRIVER-311", category: "Driver unavailable", description: "A demo assignment is held because its original driver is unavailable. Review the replacement capacity.", shipmentStatus: "Held for dispatch", slaHours: 8 },
   { incidentNumber: "ST-SAMPLE-RETURN", trackingId: "ST-RTN-311", category: "Delivery refused", description: "Recipient refused the delivery. The demo merchant instruction allows a return.", shipmentStatus: "Held for return" },
   { incidentNumber: "ST-SAMPLE-REVIEW", trackingId: "ST-UNK-311", category: "Other", description: "The submitted notes do not establish what happened. Request the original dispatch record.", shipmentStatus: "Unknown" },
 ];
@@ -29,24 +33,6 @@ const operationsSamples = [
   { incidentNumber: "ST-OPS-ATTEMPTS-01", trackingId: "ST-RED-EXHAUSTED", category: "Failed delivery", description: "The confirmed retry limit has been reached; parcel remains at the depot.", shipmentStatus: "Attempts exhausted" },
   { incidentNumber: "ST-OPS-STALE-01", trackingId: "ST-OPS-STALE-01", category: "Delay", description: "Dispatch reported a delay and the location snapshot is stale.", shipmentStatus: "Held at hub", slaHours: 6 },
 ];
-function classify(description: string) {
-  const conditions = [
-    [/hub congestion|sorting backlog/i, "Hub congestion"],
-    [/capacity shortage/i, "Capacity shortage"],
-    [/sla escalation/i, "SLA escalation"],
-    [/vehicle breakdown|van broke down/i, "Vehicle breakdown"],
-    [/driver unavailable/i, "Driver unavailable"],
-    [/parcel damaged|crushed|broken item|item inside parcel broken/i, "Damaged item"],
-    [/missing parcel|parcel missing|lost parcel/i, "Missing parcel"],
-    [/wrong address|incorrect postcode/i, "Wrong address"],
-    [/failed delivery|recipient unavailable/i, "Failed delivery"],
-    [/delivery refused|returned parcel|parcel return/i, "Delivery refused"],
-    [/\bdelayed\b|\bdelay\b/i, "Delay"],
-  ] as const;
-  const matches = conditions.filter(([pattern]) => pattern.test(description));
-  return matches.length === 1 ? matches[0][1] : "Other";
-}
-
 export async function POST(request: Request) {
   const multipart = request.headers.get("content-type")?.startsWith("multipart/form-data");
   const form = multipart ? await request.formData().catch(() => null) : null;
@@ -70,7 +56,7 @@ export async function POST(request: Request) {
   if (!items.length || items.length > 100) return Response.json({ error: document ? "No supported incident sections were found. Use a text PDF with incident headings and labelled details, or import CSV." : "Provide between 1 and 100 incidents." }, { status: 400 });
   await ensureSeeded();
   const organisation = await db.organisation.findFirstOrThrow({ where: { type: "LOGISTICS", name: "SwiftTrack Logistics" } });
-  if (sync || items.some((item) => item && typeof item === "object" && "affectedVehicleId" in item && item.affectedVehicleId)) await ensureDemoFleet();
+  await ensureDemoFleet();
   const result = await db.$transaction(async (tx) => {
     const summary = { imported: 0, skipped: 0, duplicate: 0, invalid: 0, incidents: [] as { id: string }[], rows: [] as { row: number; status: string; note: string; incidentNumber?: string; priority?: string }[] };
     const seen = new Set<string>();
@@ -100,7 +86,7 @@ export async function POST(request: Request) {
       }
       if (trackingId) seen.add(trackingId);
       seen.add(number);
-      const category = fields.category.toLowerCase() === "other" ? classify(fields.description) : fields.category;
+      const category = fields.category.toLowerCase() === "other" ? classifyReportedCategory(fields.description) : fields.category;
       const sourceReference = (document || payload.source === "REFERENCE_DEMO") && incidentNumber ? number : null;
       const reportedAtText = document && item && typeof item === "object" && "reportedAtText" in item && typeof item.reportedAtText === "string" ? item.reportedAtText.slice(0, 100) : null;
       const incidentInput = { ...fields, trackingId, category, sourceReference };
@@ -113,7 +99,10 @@ export async function POST(request: Request) {
             ...(evidenceNote ? { evidences: { create: { fileName: "Operator note", mimeType: "text/plain", note: evidenceNote } } } : {}),
             communications: { create: { recipient: "customer@example.com", channel: "EMAIL", message: customerReply(category, trackingId || number, { shipmentStatus: fields.shipmentStatus, trackingSupplied: Boolean(trackingId) }) } },
           },
+          include: { actions: true, evidences: true, communications: true },
         });
+        // Store the classification, matrix condition and feasibility state chosen from the evidence at intake.
+        await persistEvaluation(tx, incident, await evaluateIncident(tx, incident));
         await tx.auditEvent.create({ data: { action: "INCIDENT_CREATED", demoRole: "LOGISTICS", entityType: "INCIDENT", entityId: incident.id, newState: JSON.stringify(incidentAnalysis({ ...incident, actions: [], evidences: evidenceNote ? [evidenceNote] : [] })), outcome: "SUCCESS" } });
         summary.imported++; summary.incidents.push({ id: incident.id });
       }

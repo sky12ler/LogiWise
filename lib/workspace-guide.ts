@@ -26,9 +26,9 @@ export const guideSteps: Record<GuideRole, GuideStep[]> = {
     { title: "Your operations dashboard", target: "logistics-overview", view: "overview", text: "See open incidents, high priorities, SLA risk and pending actions. Review urgent cases first." },
     { title: "Browse recovery scenarios", target: "nav-recovery-plans", related: "explore-recovery-plans", view: "overview", text: "Recovery Plans groups supported scenarios. Choose a saved matching incident or open a single synthetic example." },
     { title: "Try Vehicle Breakdown", target: "example-vehicle-breakdown", related: "logistics-plan", sample: true, text: "Try Example opens the synthetic breakdown and its linked evidence. You can retry the example or the operational evidence if it fails to load." },
-    { title: "Understand the recovery strategy", target: "logistics-plan", related: "logistics-assessment", sample: true, text: "Read the proposed plan, affected shipments, verified issue, priority and customer impact before considering execution." },
-    { title: "Review specific resources", target: "logistics-resources", related: "logistics-feasibility", sample: true, text: "Review the driver ID, vehicle ID, route ID, transfer feasibility and rejected candidates. Eligibility depends on current evidence." },
-    { title: "Approve and monitor", target: "logistics-actions", related: "logistics-communication", sample: true, text: "Review the dependent steps and their approval requirements. Check Activity & History for pending requests and confirmed mock outcomes." },
+    { title: "Understand the recovery strategy", target: "logistics-plan", related: "logistics-assessment", sample: true, text: "Read the classification (category, secondary impacts, root cause, strategy, execution status), the priority score breakdown and the affected shipments before considering execution." },
+    { title: "Review specific resources", target: "logistics-resources", related: "logistics-feasibility", sample: true, text: "Review the feasibility checklist (Eligible, Ineligible or Requires Verification), the driver and route comparison and why other candidates were rejected. Eligibility depends on current evidence." },
+    { title: "Approve and monitor", target: "logistics-actions", related: "logistics-communication", sample: true, text: "Accept the plan, then approve it after the server re-checks the fleet. Reject closes only the plan; Replan builds a new proposal and keeps executed steps. Each execution step is revalidated and blocked if the approved resource is no longer eligible." },
   ],
 };
 
@@ -48,7 +48,7 @@ export const helpTopics: { category: string; topics: Topic[] }[] = [
   { category: "Logistics", topics: [
     ["Incident Queue and batch analysis", "Open Incident Queue, review priority and suggested strategy, or add a single incident. Preview CSV or PDF batches before importing."],
     ...features.filter(({ role }) => role === "LOGISTICS").map(({ label, description, id }): Topic => [label, description, id]),
-    ["Human approval and monitoring", "Review & Approve Recovery opens the execution stage. Confirm evidence and complete prerequisites in order. Read confirmed outcomes under Activity & History."],
+    ["Human approval and monitoring", "Review, Accept & Approve opens the decision stage. Accept freezes the selected resources as a plan version, Approve re-checks them, and each step is revalidated before it runs. Priority is a weighted score (SLA 30, disruption 25, shipments 25, urgency 20) recalculated on new evidence; it never undoes approved or executed actions."],
   ] },
   { category: "Customer Communication", topics: [
     ["Generate and approve a customer draft", "Open the relevant Customer Response Draft, generate or refresh it, then check the case facts. Save and verify the recipient before approving."],

@@ -5,10 +5,11 @@ import type { DetailedRecovery } from "@/lib/detailed-recovery";
 import { formatDate } from "@/lib/utils";
 import { ContextHelp } from "./context-help";
 import { Badge, Button } from "./ui";
+import { CandidateComparison, ClassificationGrid, FeasibilityPanel, PriorityBreakdown } from "./recovery-lifecycle";
 
 export function useRecoveryDetails(id: string, updatedAt: string) {
   const [attempt, setAttempt] = useState(0);
-  const [result, setResult] = useState<{ revision: string; plan?: DetailedRecovery; error?: string }>();
+  const [result, setResult] = useState<{ revision: string; plan?: DetailedRecovery & { changed?: boolean }; error?: string }>();
   const revision = `${id}:${updatedAt}:${attempt}`;
   useEffect(() => {
     const controller = new AbortController();
@@ -16,7 +17,7 @@ export function useRecoveryDetails(id: string, updatedAt: string) {
       try {
         const response = await fetch(`/api/incidents/${encodeURIComponent(id)}/plan`, { signal: controller.signal, cache: "no-store" });
         if (!response.ok) throw new Error();
-        const plan: DetailedRecovery = await response.json();
+        const plan: DetailedRecovery & { changed?: boolean } = await response.json();
         if (!controller.signal.aborted) setResult({ revision, plan });
       } catch {
         if (!controller.signal.aborted) setResult({ revision, error: "Operational evidence could not be loaded." });
@@ -66,8 +67,12 @@ export function RecoveryDetails({ plan, error, retry, stage, strategy, advance, 
         </li>)}
       </ul>}
       {impact.deadline && <p><b>Demo commitment:</b> {formatDate(impact.deadline)} · {impact.minutesRemaining != null && impact.minutesRemaining < 0 ? `${-impact.minutesRemaining} minutes past deadline` : `${impact.minutesRemaining} minutes remaining`}</p>}
-      {advance && <div className="decision-cta"><Button data-tour="logistics-actions" disabled={busy} onClick={advance}>Review &amp; Approve Recovery</Button></div>}
+      {advance && <div className="decision-cta"><Button data-tour="logistics-actions" disabled={busy} onClick={advance}>Review, Accept &amp; Approve</Button></div>}
     </header>
+    <ClassificationGrid plan={plan} />
+    <PriorityBreakdown plan={plan} />
+    <FeasibilityPanel plan={plan} />
+    <CandidateComparison plan={plan} />
     {(driverRequired || routeRequired || hubQueue || investigation || service || candidates.providerOptions.length > 0 || rootCause.evidenceToCheck.length > 0) &&
       <section className="space-y-2" aria-label="Resources and verified operational evidence">
         {driverRequired && <article className="rounded-xl border p-3">
@@ -111,22 +116,20 @@ export function RecoveryDetails({ plan, error, retry, stage, strategy, advance, 
           {candidates.providerOptions.map((option) => <p className="mt-1" key={option.id}><b>{option.id}:</b> {option.detail}</p>)}
         </article>}
       </section>}
-    <section className="rounded-xl border border-blue-100 bg-blue-50 p-3" aria-label="Feasibility summary">
-      <h5 id="logistics-feasibility" tabIndex={-1} data-tour="logistics-feasibility" className="decision-anchor font-black">Feasibility summary</h5>
-      <ul className="mt-1 space-y-1">
-        <li><b>Checks passed:</b> {replacement || route ? [replacement && "driver and vehicle eligibility", route && "route eligibility"].filter(Boolean).join(" · ") : source ? "Matching synthetic tracking evidence" : "No passed operational check documented"}</li>
-        <li><b>Checks failed:</b> {blockers.length ? blockers.join(" ") : recommended.noFeasible ? "No full recovery candidate available." : "No failed eligibility check in the configured results."}</li>
-        <li><b>Outstanding verification:</b> {outstanding.length ? outstanding.join(" ") : "Revalidate the selected action before execution."}</li>
-        <li><b>Approval:</b> Recorded human approval is required for protected steps.</li>
-      </ul>
-    </section>
+    {(blockers.length > 0 || outstanding.length > 0) && <section className="rounded-xl border p-3" aria-label="Outstanding verification">
+      <h5 className="font-black">Outstanding verification</h5>
+      {blockers.length > 0 && <p><b>Checks failed:</b> {blockers.join(" ")}</p>}
+      {outstanding.length > 0 && <p><b>Still to verify:</b> {outstanding.join(" ")}</p>}
+    </section>}
     <section aria-label="Recovery action sequence">
       <h5 className="font-black">Recovery action sequence</h5>
       <ol className="mt-2 divide-y rounded-xl border border-slate-200 bg-surface">
         {plan.execution.map((step) => <li key={step.id} className="grid grid-cols-[auto_minmax(0,1fr)] gap-2 p-3">
           <span aria-hidden="true" className="grid h-7 w-7 place-items-center rounded-full bg-blue-50 font-black">{step.number}</span>
           <div className="space-y-1 break-words">
-            <div className="flex flex-wrap items-center gap-2"><b>{step.label}</b><Badge tone={step.state === "Confirmed" ? "green" : step.state === "Failed" ? "red" : "slate"}>{step.state}</Badge>{step.optional && <Badge>Conditional</Badge>}</div>
+            <div className="flex flex-wrap items-center gap-2"><b>{step.label}</b><Badge tone={step.state === "Confirmed" ? "green" : step.state === "Failed" || step.state.startsWith("Blocked") ? "red" : "slate"}>{step.state}</Badge>{step.optional && <Badge>Conditional</Badge>}<Badge tone="blue">{step.phase}</Badge></div>
+            {step.action && <p className="text-slate-600">Action: {step.action.label} · inputs {step.action.inputs.join(", ")}</p>}
+            {step.blockers.length > 0 && step.state !== "Confirmed" && <p className="text-red-800">{step.blockers.join(" ")}</p>}
             <p>{step.owner}{step.targets.length > 0 && ` · ${step.targets.join(", ")}`}</p>
             <p>{step.verification} {step.approval}.</p><p>{step.result || step.expected}</p>
             {stage === 3 && <p className="text-slate-600">{step.executor} · {step.fallback}</p>}
@@ -144,10 +147,9 @@ export function RecoveryDetails({ plan, error, retry, stage, strategy, advance, 
       {monitoring.latestOutcome && <p className="break-words"><b>Latest case record:</b> {monitoring.latestOutcome.replace(/^v\d+:[^\n]+\n/, "")}</p>}
     </section>
     {displayCandidates &&
-      <CandidateSection className="rounded-xl border p-3">{focusedComparison ? <h5 className="font-black">Full resource comparison and source records</h5> : <summary className="cursor-pointer font-semibold">Full resource comparison and source records</summary>}
+      <CandidateSection className="rounded-xl border p-3">{focusedComparison ? <h5 className="font-black">Route stops and source records</h5> : <summary className="cursor-pointer font-semibold">Route stops and source records</summary>}
         <div className="mt-2 space-y-2">
-          {driverRequired && candidates.drivers.map((driver) => <p key={driver.id}><b>{driver.id} · {driver.name} · {driver.vehicleId}</b> · {driver.remainingKg} kg · {driver.dutyMinutes ?? "Unverified"} duty minutes. {driver.eligible ? "Eligible." : driver.exclusions.join(" ")}</p>)}
-          {routeRequired && candidates.routes.map((option) => <p key={option.id}><b>{option.id} · {option.name}</b>{option.spec && ` · ${option.spec.distanceKm} km · ${option.spec.minutes} min · ${option.spec.stops.join(" → ")}`}. {option.eligible ? "Verified feasible." : option.exclusions.join(" ")}{option.spec?.costSen == null && " Route cost unavailable."}</p>)}
+          {routeRequired && candidates.routes.map((option) => <p key={option.id}><b>{option.id} · {option.name}</b>{option.spec && ` · ${option.spec.stops.join(" → ")} · ${option.spec.road}`}{option.spec?.costSen == null && " · Route cost unavailable."}</p>)}
           {transferPoint && <p>{transferPoint.name} · {transferPoint.latitude}, {transferPoint.longitude} · {formatDate(transferPoint.observedAt)} · {transferPoint.fresh ? "Current mock evidence" : "Stale evidence"}</p>}
         </div>
       </CandidateSection>}

@@ -1,7 +1,7 @@
-import { Activity, ArrowLeftRight, BadgeDollarSign, Box, ClipboardList, Home, MapPin, PackageSearch, Route, ShieldCheck, Timer, Truck, Warehouse, Wrench } from "lucide-react";
+import { Activity, ArrowLeftRight, BadgeDollarSign, Box, ClipboardCheck, ClipboardList, Home, MapPin, PackageSearch, Route, ShieldCheck, Timer, Truck, Warehouse, Wrench } from "lucide-react";
 
 export type WorkspaceRole = "SME" | "LOGISTICS";
-export type WorkspaceView = "overview" | "orders" | "shipping-decisions" | "shipments" | "activity" | "incident-queue" | "recovery-plans" | "fleet";
+export type WorkspaceView = "overview" | "orders" | "shipping-decisions" | "shipments" | "activity" | "incident-queue" | "recovery-plans" | "audit" | "fleet";
 export type WorkspaceRoute = { view: WorkspaceView; feature?: string; record?: string; filter?: string };
 type Destination = { id: WorkspaceView; label: string; icon: typeof Home };
 export const destinations: Record<WorkspaceRole, Destination[]> = {
@@ -16,6 +16,7 @@ export const destinations: Record<WorkspaceRole, Destination[]> = {
     { id: "overview", label: "Overview", icon: Home },
     { id: "incident-queue", label: "Incident Queue", icon: ClipboardList },
     { id: "recovery-plans", label: "Recovery Plans", icon: Route },
+    { id: "audit", label: "Audit Report", icon: ClipboardCheck },
     { id: "fleet", label: "Fleet & Resources", icon: Truck },
     { id: "activity", label: "Activity & History", icon: Activity },
   ],
@@ -49,7 +50,7 @@ export const features: WorkspaceFeature[] = [
   feature("SME", { group: "Cost vs Profit", id: "contribution", label: "Per-Order Profitability", icon: BadgeDollarSign, description: "See revenue, direct costs, shipping, contribution and margin for an order.", outcome: "A verified contribution below the seller’s threshold.", target: "seller-profitability", fixture: { source: "SOURCE_DEMO", reference: "HM-SRC-LOSS" } }),
   feature("SME", { group: "Delivery Problems", id: "tracking-exceptions", label: "Delivery Exception Resolution", icon: MapPin, description: "Resolve a delivery exception: approve the courier action, track the response, update the customer and verify the outcome.", outcome: "A booked order with a recorded synthetic delivery delay.", target: "seller-operations", orderScope: "booked", fixture: { source: "LIFECYCLE_DEMO", reference: "HM-V6-TRACKING" } }),
   feature("LOGISTICS", { id: "delivery-delay", label: "Delivery Delay", icon: Timer, group: "Delivery", categories: ["Delay"], description: "Assess a confirmed delay against the delivery commitment.", outcome: "See the source event, route constraints and revised ETA options.", target: "logistics-plan", fixture: { source: "PLAYBOOK_DEMO", reference: "ST-SAMPLE-DELAY" } }),
-  feature("LOGISTICS", { id: "vehicle-breakdown", label: "Vehicle Breakdown", icon: Wrench, group: "Driver & Fleet", categories: ["Vehicle breakdown"], description: "Plan recovery for an unavailable vehicle and its assigned shipments.", outcome: "Review the 32 kg load, verified replacement and feasible route.", target: "logistics-plan", fixture: { source: "PLAYBOOK_DEMO", reference: "ST-INC-BRK-07" } }),
+  feature("LOGISTICS", { id: "vehicle-breakdown", label: "Vehicle Breakdown", icon: Wrench, group: "Driver & Fleet", categories: ["Vehicle breakdown"], description: "Plan recovery for an unavailable vehicle and its assigned shipments.", outcome: "LOG-01: transfer 80 kg at HUB-P1 to DRV-012 / VH-12 on RT-07, see why DRV-018, DRV-023 and RT-08 are rejected, then accept and approve.", target: "logistics-plan", fixture: { source: "PLAYBOOK_DEMO", reference: "LOG-01" } }),
   feature("LOGISTICS", { id: "driver-reassignment", label: "Driver Reassignment", icon: Truck, group: "Driver & Fleet", categories: ["Vehicle breakdown", "Driver unavailable", "Capacity shortage"], description: "Check available drivers, capacity, duty time and transfer location.", outcome: "See an eligible driver and the reasons other candidates were excluded.", target: "logistics-driver", fixture: { source: "PLAYBOOK_DEMO", reference: "ST-SAMPLE-DRIVER" } }),
   feature("LOGISTICS", { id: "rerouting", label: "Rerouting", icon: Route, group: "Driver & Fleet", categories: ["Delay", "Vehicle breakdown", "Driver unavailable", "Wrong address", "Wrong delivery"], description: "Compare the current route and feasible alternatives.", outcome: "See verified stops, distance, time and delivery impact.", target: "logistics-route", fixture: { source: "PLAYBOOK_DEMO", reference: "ST-SAMPLE-DELAY" } }),
   feature("LOGISTICS", { id: "missing-parcel", label: "Missing Parcel", icon: PackageSearch, group: "Parcel", categories: ["Missing parcel"], description: "Use scan and handover evidence to plan a parcel investigation.", outcome: "Identify the last known hub, tracing owner and escalation threshold.", target: "logistics-plan", fixture: { source: "PLAYBOOK_DEMO", reference: "ST-SAMPLE-TRACE" } }),

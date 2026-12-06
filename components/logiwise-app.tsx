@@ -31,6 +31,7 @@ export type BootstrapData = {
     priorityReason: string;
     customerImpact: string | null;
     affectedVehicleId?: string | null;
+    recoveryShipmentIds?: unknown;
     assignedStaff: string | null;
     resolutionNotes: string | null;
     analysis: IncidentAnalysis;
