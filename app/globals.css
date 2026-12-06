@@ -50,6 +50,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 }
 .guide-modal::backdrop { background: #07112f70; }
 .guide-help-center { width: min(42rem, calc(100% - 2rem)); }
+.draft-modal { width: min(52rem, calc(100% - 2rem)); }
 .guide-dock {
   position: fixed;
   z-index: 70;

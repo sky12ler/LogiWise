@@ -208,12 +208,12 @@ export function orderAnalysis(order: SavedOrder, now = new Date(), requested = f
     customerImpact: issue.code === "DEADLINE_CONFLICT" ? "The current service estimate conflicts with the documented delivery requirement."
       : issue.code === "BOOKING_INCONSISTENCY" ? "An unconfirmed or duplicate booking can disrupt dispatch."
         : "Dispatch readiness depends on resolving this requirement.",
-    financialImpact: ["DEADLINE_CONFLICT", "BUDGET_CONFLICT"].includes(issue.code) && change !== null ? `${moneyMYR(change)} contribution change with the lowest-cost verified alternative.` : null,
+    financialImpact: ["DEADLINE_CONFLICT", "BUDGET_CONFLICT"].includes(issue.code) && change !== null ? `${moneyMYR(change)} if you switch to the recommended option.` : null,
   }));
   if (business.promise.status === "AT_RISK" && !problems.some(({ code }) => code === "DEADLINE_CONFLICT")) problems.push({
     code: "PROMISE_RISK", title: "Delivery promise at risk", evidence: business.promise.evidence, severity: "ADVISORY",
     customerImpact: "Part of the recorded transit estimate falls after the customer commitment.",
-    financialImpact: change === null ? null : `${moneyMYR(change)} contribution change with the lowest-cost verified alternative.`,
+    financialImpact: change === null ? null : `${moneyMYR(change)} if you switch to the recommended option.`,
     correction: "Compare an eligible faster service or review an authorised commitment change.",
   });
   if (economics.belowThreshold) problems.push({
@@ -223,7 +223,7 @@ export function orderAnalysis(order: SavedOrder, now = new Date(), requested = f
   });
   if (business.fasterReducesContribution) problems.push({
     code: "UPGRADE_COST", title: "Faster service reduces contribution", evidence: "A verified faster option improves the delivery estimate.", severity: "ADVISORY",
-    customerImpact: "The faster estimate better fits the recorded commitment.", financialImpact: change === null ? null : `${moneyMYR(change)} contribution change with the lowest-cost verified alternative.`,
+    customerImpact: "The faster estimate better fits the recorded commitment.", financialImpact: change === null ? null : `${moneyMYR(change)} if you switch to the recommended option.`,
     correction: "Review the promise and profit decision brief before approving an upgrade.",
   });
   if (economics.missing.length || economics.problems.length) problems.push({
@@ -512,6 +512,11 @@ export async function applyOrderAction(id: string, input: z.infer<typeof orderAc
       next.sourceEvidence = quoteEvidence(order, quote) ?? next.sourceEvidence;
       budgetException = false;
       detail = `${quote.courier} · ${quote.service} · ${quote.reference}`;
+    }
+    if (action === "SELLER_DECISION") {
+      const match = /^(ACCEPT|REJECT|REPLAN|HOLD) · Condition (\d+)(?: · ([\s\S]+))?$/.exec(value || "");
+      if (!match || Number(match[2]) < 1 || Number(match[2]) > 18) return fail("Record the decision against a documented SME condition.");
+      if (match[1] === "REJECT" && !match[3]?.trim()) return fail("Give a reason for rejecting the recommendation.");
     }
     if (action === "PROPOSE_DECISION") {
       const keeping = value === "KEEP_SERVICE";

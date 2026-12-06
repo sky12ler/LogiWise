@@ -3,7 +3,7 @@ import { LoaderCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export function Button({ className, variant = "primary", loading, children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "secondary" | "ghost" | "danger"; loading?: boolean }) {
-  const styles = { primary: "bg-brand-500 text-white hover:bg-brand-600", secondary: "border border-slate-200 bg-white text-navy-950 hover:border-brand-500 hover:text-brand-600", ghost: "text-slate-600 hover:bg-slate-100", danger: "bg-red-600 text-white hover:bg-red-700" };
+  const styles = { primary: "bg-brand-500 text-white hover:bg-brand-600", secondary: "border border-slate-200 bg-white text-navy-950 hover:border-brand-500 hover:text-brand-600", ghost: "border border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 hover:bg-slate-100 hover:text-navy-950", danger: "bg-red-600 text-white hover:bg-red-700" };
   return <button className={cn("inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-50", styles[variant], className)} disabled={loading || props.disabled} {...props}>{loading && <LoaderCircle className="h-4 w-4 animate-spin" />}{children}</button>;
 }
 
