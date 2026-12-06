@@ -6,15 +6,27 @@ import { loadEnvFile } from "node:process";
 import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client/web";
 
-for (const name of [".env.local", ".env"]) {
-  const path = new URL(`../${name}`, import.meta.url);
-  if (existsSync(path)) loadEnvFile(path);
+// `--vercel-build` runs from `npm run build`: it sets up or upgrades the hosted database only on Vercel production
+// builds, using the project's own environment variables, and does nothing for local or preview builds.
+const vercelBuild = process.argv.includes("--vercel-build");
+if (vercelBuild && (process.env.VERCEL !== "1" || process.env.VERCEL_ENV !== "production")) {
+  console.log("Hosted database setup skipped: not a Vercel production build.");
+  process.exit(0);
+}
+
+if (!vercelBuild) {
+  for (const name of [".env.local", ".env"]) {
+    const path = new URL(`../${name}`, import.meta.url);
+    if (existsSync(path)) loadEnvFile(path);
+  }
 }
 
 const url = process.env.TURSO_DATABASE_URL?.trim();
 const authToken = process.env.TURSO_AUTH_TOKEN?.trim();
 if (!url || !/^(libsql|https?):\/\/[^\s]+$/.test(url) || !authToken) {
-  console.error("Set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN in the environment or a local .env.local file.");
+  console.error(vercelBuild
+    ? "Set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN in the Vercel project environment for production builds."
+    : "Set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN in the environment or a local .env.local file.");
   process.exit(1);
 }
 
