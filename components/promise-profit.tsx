@@ -62,11 +62,12 @@ type DecisionOrder = {
   communication: unknown; updatedAt: string;
   financialReview: boolean; decisions: SellerDecision[]; customerDraft: string | null; analysis: OrderAnalysis;
 };
-export function DecisionBrief({ order, busy, compare, comparing, savedQuote, canSelect, locked, act, onCommunicationChange, approve, correction, choosing = true }: {
+export function DecisionBrief({ order, busy, compare, comparing, savedQuote, canSelect, locked, act, onCommunicationChange, approve, correction, featureId, choosing = true }: {
   order: DecisionOrder; busy: boolean; compare: () => Promise<void>; comparing: boolean; savedQuote: ShippingQuote | null; canSelect: boolean; locked: boolean;
   act: (action: string, value?: string) => Promise<{ order: { communication: unknown; customerDraft: string | null } } | undefined>;
   onCommunicationChange?: () => Promise<unknown>;
   choosing?: boolean;
+  featureId?: string;
   approve?: () => void;
   correction?: { label: string; action: () => void };
 }) {
@@ -84,6 +85,12 @@ export function DecisionBrief({ order, busy, compare, comparing, savedQuote, can
   const currentCode = order.analysis.currentServiceCode;
   const visibleOptions = canSelect ? options : [];
   const savedOptions = !canSelect ? order.decisions.find(({ kind, evidence }) => kind === "COMPARISON" && Array.isArray(evidence?.options))?.evidence.options : undefined;
+  const economicsFields: [string, string][] = [
+    ["Recorded revenue", moneyMYR(financial.revenue)],
+    ...moneyFields.map(([key, title]): [string, string] => [title, moneyMYR(info?.[key] ?? null)]),
+    ["Verified shipping expenditure", moneyMYR(financial.shipping)],
+    ["Total documented direct costs", moneyMYR(financial.recordedCosts)],
+  ];
   const canProposeKeeping = canSelect && Boolean(order.courier) && !currentBlocked;
   return <section id="decision-brief" className="my-5 space-y-4 rounded-2xl border border-orange-200 bg-orange-50/70 p-4 sm:p-5">
     <header className="flex flex-wrap items-center justify-between gap-2">
@@ -96,7 +103,7 @@ export function DecisionBrief({ order, busy, compare, comparing, savedQuote, can
       {businessPriority.reasons[0] && businessPriority.reasons[0] !== issue?.evidence && <p className="mt-1">{businessPriority.reasons[0]}</p>}
     </div>
     <section className="rounded-xl border border-orange-200 bg-white p-3">
-      <h4 data-tour="seller-recommendation" className="font-black">Recommended decision</h4>
+      <h4 id="seller-recommendation" tabIndex={-1} data-tour="seller-recommendation" className="decision-anchor font-black">Recommended decision</h4>
       <p className="mt-1 text-sm">{recommendation.summary}</p>
       {canSelect && recommendation.alternative && <p className="mt-2 text-sm">{recommendation.alternative}</p>}
       {businessPriority.next !== recommendation.summary && <p className="mt-2 text-sm"><b>Next:</b> {businessPriority.next}</p>}
@@ -149,7 +156,7 @@ export function DecisionBrief({ order, busy, compare, comparing, savedQuote, can
         <p className="mt-1 text-sm">Current ETA {promise.latest ? [promise.earliest, promise.latest].filter(Boolean).join(" to ") : lifecycle.expectedDelivery ? new Date(lifecycle.expectedDelivery).toLocaleString("en-MY", { timeZone: "Asia/Kuala_Lumpur" }) : "not verified"}</p><p className="mt-2 text-sm text-slate-700">{promise.evidence}</p>
         {info?.deliveryConditions && <p className="mt-1 text-sm">Conditions to verify: {info.deliveryConditions}</p>}
       </div>
-      <div className="rounded-xl bg-white p-3"><div className="flex flex-wrap items-center"><p data-tour="seller-impact" className="font-bold">Per-Order Profitability Analysis</p><ContextHelp term="contribution" /></div>
+      <div id="seller-profitability" tabIndex={-1} className="decision-anchor rounded-xl bg-white p-3"><div className="flex flex-wrap items-center"><p data-tour="seller-impact" className="font-bold">Per-Order Profitability Analysis</p><ContextHelp term="contribution" /></div>
         {financial.completeness === "COMPLETE" ? <><p className="mt-1 text-2xl font-black">{moneyMYR(financial.contribution)}</p><p className="text-sm">Margin {margin(financial.margin)} · revenue {moneyMYR(financial.revenue)} · direct costs {moneyMYR(financial.recordedCosts)}</p></>
           : <><p className="mt-2 font-bold">Profitability Cannot Be Verified</p><p className="text-sm">{financial.completeness === "PARTIAL" ? "Partial evidence recorded. " : ""}{financial.missing.length > 0 && `Missing: ${financial.missing.join(", ")}.`}</p></>}
         {financial.problems.map((problem) => <p className="mt-1 text-sm text-red-800" key={problem}>{problem}</p>)}
@@ -162,12 +169,8 @@ export function DecisionBrief({ order, busy, compare, comparing, savedQuote, can
     </div>
     <p className="text-sm text-slate-700">{dispatchSoon || majorLoss ? `Priority evidence: ${[dispatchSoon && "dispatch is due soon", majorLoss && "recorded shortfall reaches the seller’s financial priority threshold"].filter(Boolean).join("; ")}.` : "Priority reflects documented promise and financial conflicts. Unknown cost data is flagged for verification."}</p>
     {previouslyApproved && <p className="rounded-xl border border-orange-200 bg-white p-3 text-sm">Previously approved shipping {moneyMYR(previouslyApproved.nextCost ?? null)} · current shipping {moneyMYR(financial.shipping)}{previouslyApproved.nextContribution != null && financial.contribution != null ? ` · contribution change ${signed(financial.contribution - previouslyApproved.nextContribution)}` : ""}.</p>}
-    <details className="rounded-xl border border-orange-200 bg-white p-3"><summary className="cursor-pointer font-bold">Order economics and source evidence</summary><div className="mt-3"><EvidenceFields fields={[
-      ["Recorded revenue", moneyMYR(financial.revenue)], ...moneyFields.map(([key, title]): [string, string] => [title, moneyMYR(info?.[key] ?? null)]),
-      ...adjustmentFields.map(([key, title]): [string, string] => [title, moneyMYR(info?.[key] ?? null)]),
-      ["Revenue basis", info?.revenueBasis === "NET_AFTER_ADJUSTMENTS" ? "Already net of discounts and refunds" : "Gross item revenue less applicable recorded deductions"],
-      ["Verified shipping expenditure", moneyMYR(financial.shipping)], ["Total documented direct costs", moneyMYR(financial.recordedCosts)],
-    ]} /></div></details>
+    {featureId === "contribution" || financial.belowThreshold ? <section className="rounded-xl border border-orange-200 bg-white p-3"><h4 className="mb-2 font-bold">Order economics and source evidence</h4><EvidenceFields fields={economicsFields} /></section> : <details className="rounded-xl border border-orange-200 bg-white p-3"><summary className="cursor-pointer font-bold">Order economics and source evidence</summary><div className="mt-3"><EvidenceFields fields={economicsFields} /></div></details>}
+
     {choosing && <div className="flex flex-wrap gap-2">
       {canProposeKeeping && <Button disabled={busy || locked} variant="secondary" onClick={() => act("PROPOSE_DECISION", "KEEP_SERVICE")}>Propose keeping current service</Button>}
       <Button disabled={busy} variant="secondary" onClick={() => act("RECALCULATE")}><Calculator className="h-4 w-4" /> Recalculate and revalidate</Button>
@@ -260,9 +263,11 @@ function PromiseProfitTradeoff({ order }: { order: DecisionOrder }) {
     ? alternative.business.financial.contribution - baseline.financial.contribution : null;
   const baselineName = order.courier ? "Current service" : `${best?.quote.courier} · ${best?.quote.service}`;
   const optionLabel = alternative.code === best?.code ? "Recommended alternative" : "Verified alternative";
-  return <section className="space-y-2 rounded-xl border border-orange-200 bg-white p-3 text-sm" aria-label="Customer Promise vs Profit Trade-off">
-    <h4 className="font-black">Customer Promise vs Profit Trade-off</h4>
+  const target = readBusiness(order.business)?.minimumContribution;
+  return <section id="promise-tradeoff" tabIndex={-1} className="decision-anchor space-y-2 rounded-xl border border-orange-200 bg-white p-3 text-sm" aria-label="Customer Promise vs Profit Trade-off">
+    <h4 data-tour="seller-tradeoff" className="font-black">Customer Promise vs Profit Trade-off</h4>
     <p>Customer commitment {baseline.promise.date || "unverified"}</p>
+    {target != null && <p>Minimum contribution {moneyMYR(target)}{alternative.business.financial.contributionGap != null && alternative.business.financial.contributionGap < 0 && " · alternative falls below target"}</p>}
     <div className="grid gap-2 sm:grid-cols-2">
       <div className="rounded-lg bg-slate-50 p-2">
         <p className="font-bold">{baselineName}</p>

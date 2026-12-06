@@ -279,14 +279,22 @@ export async function ordersWithAnalysis() {
   const now = new Date();
   return (await listOrders()).map((order) => ({ ...order, analysis: orderAnalysis(order, now) }));
 }
-export async function importOrders(source: "DEMO_API" | "BUSINESS_DEMO" | "RISK_DEMO" | "TRADEOFF_DEMO" | "LIFECYCLE_DEMO" | "SOURCE_DEMO" | "SAMPLE" | "CSV" | "MANUAL", input: unknown[], preview: boolean) {
+export async function importOrders(source: "DEMO_API" | "BUSINESS_DEMO" | "RISK_DEMO" | "TRADEOFF_DEMO" | "LIFECYCLE_DEMO" | "SOURCE_DEMO" | "SAMPLE" | "CSV" | "MANUAL", input: unknown[], preview: boolean, example?: string) {
   const org = await smeOrganisation();
-  const rows = source === "DEMO_API" ? demoOrders() : source === "BUSINESS_DEMO" ? demoBusinessOrders()
+  const trackingExample = source === "LIFECYCLE_DEMO" && example === "HM-V6-TRACKING";
+  const candidates = trackingExample ? [{
+    ...demoBusinessOrders()[3], orderNumber: example, bookingState: "BOOKED", commitmentType: "SELLER",
+    commitmentSource: "Synthetic order confirmation", promisedBy: dayIn(2), bookingReference: "DEMO-V6-TRACKING-01",
+    providerTrackingId: "LW-DEMO-V6-TRACKING-01",
+  }] : source === "DEMO_API" ? demoOrders() : source === "BUSINESS_DEMO" ? demoBusinessOrders()
     : source === "RISK_DEMO" ? demoRiskOrders() : source === "SAMPLE" ? demoBusinessOrders().slice(0, 1)
-      : source === "TRADEOFF_DEMO" ? [{ ...demoBusinessOrders()[0], orderNumber: "HM-TRADEOFF-27" }]
+      : source === "TRADEOFF_DEMO" ? [example === "HM-V6-PROMISE"
+        ? { ...demoBusinessOrders()[0], orderNumber: "HM-V6-PROMISE", minimumContribution: 22 }
+        : { ...demoBusinessOrders()[0], orderNumber: "HM-TRADEOFF-27" }]
         : source === "LIFECYCLE_DEMO" ? ["NORMAL", "DELAY", "PICKUP", "FAILED", "DAMAGE", "ADDRESS", "TRACE", "RETURN", "CHARGE", "CONFLICT"].map((kind) => ({
           ...demoBusinessOrders()[3], commitmentType: "SELLER", promisedBy: dayIn(7), orderNumber: `HM-LIFE-${kind}`,
         })) : source === "SOURCE_DEMO" ? demoSourceOrders() : input;
+  const rows = example ? candidates.filter((row) => row && typeof row === "object" && "orderNumber" in row && row.orderNumber === example) : candidates;
   return db.$transaction(async (tx) => {
     const saved = await tx.smeOrder.findMany({ where: { organisationId: org.id }, select: { id: true, orderNumber: true, sourceEvidence: true, financialReview: true } });
     const known = new Map(saved.map((entry) => [entry.orderNumber, entry]));
@@ -320,6 +328,10 @@ export async function importOrders(source: "DEMO_API" | "BUSINESS_DEMO" | "RISK_
       const sameSource = identity ? identities.get(identity) : undefined;
       const prior = sameNumber ?? sameSource;
       if (prior) {
+        if (example) {
+          results.push({ row: index + 1, orderNumber: prior.orderNumber, status: "DUPLICATE" });
+          continue;
+        }
         const priorSources = readOrderSources(prior.sourceEvidence);
         const existingIdentity = sourceIdentity(priorSources);
         if (sameNumber && identity && (existingIdentity && existingIdentity !== identity || sameSource && sameSource.id !== sameNumber.id)) {
@@ -372,11 +384,23 @@ export async function importOrders(source: "DEMO_API" | "BUSINESS_DEMO" | "RISK_
       const evidence = { ...facts, quote, business, source, sourceEvidence: sources, manuallyEscalated: false };
       const check = verifyShipping(evidence, new Date());
       if (!preview) {
+        const recordedAt = new Date();
+        const earlier = new Date(recordedAt.getTime() - 3_600_000);
         const order = await tx.smeOrder.create({
           data: {
             ...facts, ...(quote ? { quote } : {}), ...(business ? { business } : {}), businessAssessment: summarizeBusiness(evidence, new Date()), organisationId: org.id, source,
             sourceReference: sources.externalOrderId || orderNumber, ...(Object.keys(sources).length ? { sourceEvidence: sources } : {}), readiness: check.readiness,
             exceptions: { create: check.issues },
+            // This imports a historical mock confirmation and scans. It does not send a booking request.
+            ...(trackingExample && quote && facts.bookingReference && facts.providerTrackingId ? {
+              requests: { create: { reference: facts.bookingReference, serviceCode: quote.code, trackingId: facts.providerTrackingId,
+                status: "DEMO_CONFIRMED", confirmedAt: earlier, amountSen: Math.round(quote.total * 100),
+                expectedDelivery: new Date(recordedAt.getTime() + 4 * 86_400_000), providerEvidence: { source: "Synthetic booking fixture" } } },
+              trackingEvents: { create: [
+                { eventKey: "v6-fixture-pickup", kind: "PICKED_UP", description: "Synthetic courier recorded pickup from Ipoh.", occurredAt: earlier, source: "Synthetic tracking fixture" },
+                { eventKey: "v6-fixture-delay", kind: "DELAY", description: "Synthetic trunk-route delay recorded. Request a verified ETA before updating the customer.", occurredAt: recordedAt, source: "Synthetic tracking fixture" },
+              ] },
+            } : {}),
             actions: { create: { action: "IMPORT", actor, approved: false, outcome: "SUCCESS", detail: `${source} · ${check.readiness}` } },
           },
         });

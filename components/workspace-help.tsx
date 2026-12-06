@@ -3,11 +3,12 @@
 import { BookOpen, CircleHelp, Search, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { helpTopics, type GuideRole } from "@/lib/workspace-guide";
+import { featureRoute, getFeature, type WorkspaceFeature, type WorkspaceNavigation } from "@/lib/workspace-navigation";
 import { GuidedTour } from "./guided-tour";
 import { Button } from "./ui";
 
 type Panel = "welcome" | "help" | "tour" | null;
-const preferenceKey = (role: GuideRole) => `logiwise-onboarding-v1:${role}`;
+const preferenceKey = (role: GuideRole) => `logiwise-onboarding-v2:${role}`;
 
 function initialPanel(role: GuideRole): Panel {
   try {
@@ -17,7 +18,7 @@ function initialPanel(role: GuideRole): Panel {
   }
 }
 
-export function WorkspaceHelp({ role, navigate }: { role: GuideRole; navigate: (id: string) => void }) {
+export function WorkspaceHelp({ role, navigation, tryExample }: { role: GuideRole; navigation: WorkspaceNavigation; tryExample: (feature: WorkspaceFeature) => void }) {
   const [panel, setPanel] = useState<Panel>(() => initialPanel(role));
   const helpButton = useRef<HTMLButtonElement>(null);
   const remember = (preference: "completed" | "skipped" | "dismissed" | "later" | "started") => {
@@ -50,9 +51,15 @@ export function WorkspaceHelp({ role, navigate }: { role: GuideRole; navigate: (
       </div>
     </HelpDialog>}
     {panel === "help" && <HelpDialog title="LogiWise Help Center" close={close} wide>
-      <HelpTopics restart={showTour} />
+      <HelpTopics role={role} restart={showTour} openFeature={(feature) => {
+        setPanel(null);
+        navigation.navigate(featureRoute(feature));
+      }} openExample={(feature) => {
+        setPanel(null);
+        tryExample(feature);
+      }} />
     </HelpDialog>}
-    {panel === "tour" && <GuidedTour role={role} navigate={navigate} onClose={(completed) => {
+    {panel === "tour" && <GuidedTour role={role} navigation={navigation} tryExample={tryExample} onClose={(completed) => {
       remember(completed ? "completed" : "skipped");
       close();
     }} />}
@@ -81,18 +88,19 @@ function HelpDialog({ title, children, close, wide }: { title: string; children:
   </dialog>;
 }
 
-function HelpTopics({ restart }: { restart: () => void }) {
+function HelpTopics({ role, restart, openFeature, openExample }: {
+  role: GuideRole; restart: () => void; openFeature: (feature: WorkspaceFeature) => void; openExample: (feature: WorkspaceFeature) => void;
+}) {
   const [query, setQuery] = useState("");
   const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
   const sections = helpTopics.map(({ category, topics }) => ({ category, topics: topics.filter(([title, text]) =>
     words.every((word) => `${category} ${title} ${text}`.toLowerCase().includes(word))) })).filter(({ topics }) => topics.length);
   return <div className="mt-2 space-y-4">
     <div className="flex flex-wrap items-center gap-2"><Button variant="secondary" onClick={restart}>Restart Guided Tour</Button>
-      <a className="inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm font-bold underline underline-offset-2" href="/docs/logiwise-phase2-team-user-manual.pdf" target="_blank" rel="noopener noreferrer">
+      <a className="inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm font-bold underline underline-offset-2" href="/docs/logiwise-v6-team-user-manual.pdf" target="_blank" rel="noopener noreferrer">
         <BookOpen aria-hidden="true" size={17} /> Team User Manual (PDF)
       </a>
     </div>
-    <p className="text-sm text-slate-600">The team PDF describes the Phase 2 demo. The Help Center uses the current control names.</p>
     <label className="relative block">
       <span className="sr-only">Search help topics</span><Search className="absolute left-3 top-3.5 text-slate-500" size={17} aria-hidden="true" />
       <input data-help-initial className="field pl-9" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search help topics" />
@@ -100,10 +108,17 @@ function HelpTopics({ restart }: { restart: () => void }) {
     {words.length > 0 && <p role="status" className="text-sm text-slate-600">{sections.reduce((count, { topics }) => count + topics.length, 0)} matching topics</p>}
     {sections.length ? sections.map(({ category, topics }) => <section key={category} className="rounded-xl border border-slate-200 p-3">
       <h3 className="font-black">{category}</h3>
-      {topics.map(([title, text]) => <details key={title} className="border-b border-slate-100 last:border-0">
-        <summary className="cursor-pointer py-2.5 text-sm font-bold">{title}</summary>
-        <p className="pb-3 text-sm leading-relaxed text-slate-700">{text}</p>
-      </details>)}
+      {topics.map(([title, text, id]) => {
+        const feature = getFeature(role, id);
+        return <details key={title} className="border-b border-slate-100 last:border-0">
+          <summary className="cursor-pointer py-2.5 text-sm font-bold">{title}</summary>
+          <p className="pb-3 text-sm leading-relaxed text-slate-700">{text}</p>
+          {feature && <div className="flex flex-wrap gap-2 pb-3">
+            <Button variant="secondary" onClick={() => openFeature(feature)}>Open feature</Button>
+            <Button variant="ghost" onClick={() => openExample(feature)}>Try related example</Button>
+          </div>}
+        </details>;
+      })}
     </section>) : <p className="rounded-xl bg-slate-50 p-3 text-sm">No topics match your search. Try a feature name such as courier, driver or approval.</p>}
   </div>;
 }

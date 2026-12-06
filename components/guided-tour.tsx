@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { guideSampleEvent, guideSteps, type GuideRole, type GuideSampleRequest } from "@/lib/workspace-guide";
+import { guideExample, guideSteps, type GuideRole } from "@/lib/workspace-guide";
+import { featureRoute, getFeature, type WorkspaceFeature, type WorkspaceNavigation } from "@/lib/workspace-navigation";
 import { Button } from "./ui";
 
 function findTarget(name?: string) {
@@ -11,8 +12,8 @@ function findTarget(name?: string) {
   return target && target.getClientRects().length > 0 && getComputedStyle(target).visibility !== "hidden" ? target : undefined;
 }
 
-export function GuidedTour({ role, onClose, navigate }: {
-  role: GuideRole; onClose: (completed: boolean) => void; navigate: (id: string) => void;
+export function GuidedTour({ role, onClose, navigation, tryExample }: {
+  role: GuideRole; onClose: (completed: boolean) => void; navigation: WorkspaceNavigation; tryExample: (feature: WorkspaceFeature) => void;
 }) {
   const steps = guideSteps[role];
   const [index, setIndex] = useState(0);
@@ -22,13 +23,20 @@ export function GuidedTour({ role, onClose, navigate }: {
   const [showRelated, setShowRelated] = useState(false);
   const [retryPresent, setRetryPresent] = useState(false);
   const [dock, setDock] = useState<"top" | "bottom">("bottom");
-  const [samplePending, setSamplePending] = useState(false);
-  const [sampleError, setSampleError] = useState("");
   const step = steps[index];
+  const feature = getFeature(role, guideExample[role]);
   const panel = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const sampleRequest = useRef<AbortController | null>(null);
   const last = index === steps.length - 1;
+  const goToStep = useEffectEvent(() => {
+    if (step.view) {
+      if (navigation.route.view !== step.view) navigation.navigate({ view: step.view });
+    } else if (step.sample && feature && (navigation.route.view !== feature.destination ||
+        !navigation.route.record && navigation.route.feature !== feature.id)) {
+      navigation.navigate(featureRoute(feature));
+    }
+  });
+  useEffect(() => { goToStep(); }, [index]);
 
   useEffect(() => {
     let target: HTMLElement | undefined;
@@ -37,7 +45,7 @@ export function GuidedTour({ role, onClose, navigate }: {
     const update = () => {
       const primary = findTarget(step.target);
       const related = findTarget(step.related);
-      const candidate = showRelated && related ? related : primary;
+      const candidate = (showRelated ? related || primary : primary || related);
       if (target !== candidate) {
         target?.removeAttribute("data-guide-highlight");
         target = candidate;
@@ -46,7 +54,7 @@ export function GuidedTour({ role, onClose, navigate }: {
       }
       if (recenter) target?.scrollIntoView({ block: "center", inline: "nearest" });
       recenter = false;
-      setTargetPresent(Boolean(primary));
+      setTargetPresent(Boolean(candidate));
       setTargetDisabled(Boolean(primary?.matches(":disabled, [aria-disabled='true']")));
       setRelatedPresent(Boolean(related));
       setRetryPresent(role === "LOGISTICS" && Boolean(findTarget("logistics-retry")));
@@ -77,7 +85,6 @@ export function GuidedTour({ role, onClose, navigate }: {
     };
   }, [step, role, showRelated]);
 
-  useEffect(() => () => sampleRequest.current?.abort(), []);
   useEffect(() => {
     const dismiss = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector("dialog:modal") &&
@@ -87,60 +94,28 @@ export function GuidedTour({ role, onClose, navigate }: {
     return () => window.removeEventListener("keydown", dismiss);
   }, [onClose]);
 
-  const changeStep = (value: number) => {
-    sampleRequest.current?.abort();
-    setSamplePending(false);
-    setSampleError("");
+  const changeStep = (index: number) => {
     setShowRelated(false);
-    setIndex(value);
+    setIndex(index);
   };
-
-  const openSample = () => {
-    sampleRequest.current?.abort();
-    const request = new AbortController();
-    const message = role === "SME" ? "The sample order is unavailable. You can choose an unbooked order from the queue." : "The breakdown example is unavailable. You can retry or select another incident.";
-    sampleRequest.current = request;
-    setSampleError("");
-    setSamplePending(true);
-    const timer = window.setTimeout(() => {
-      setSamplePending(false);
-      setSampleError(message);
-      request.abort();
-    }, 12000);
-    request.signal.addEventListener("abort", () => window.clearTimeout(timer), { once: true });
-    window.dispatchEvent(new CustomEvent<GuideSampleRequest>(guideSampleEvent, {
-      detail: {
-        role, signal: request.signal, respond: ({ error }) => {
-          if (request.signal.aborted) return;
-          request.abort();
-          setSamplePending(false);
-          setSampleError(error || "");
-        },
-      },
-    }));
-  };
-
-  const openWorkspaceSection = () => {
-    if (step.open === "import") navigate(role === "SME" ? "orders" : "overview");
-    else navigate(role === "SME" ? "exception-center" : "incident-queue");
-  };
-  const sampleLabel = role === "SME" ? "Open sample unbooked order" : "Open sample breakdown";
+  const showExampleButton = step.sample && feature && !navigation.route.record && !targetPresent;
   return createPortal(<section ref={panel} role="dialog" aria-modal="false" aria-labelledby="tour-title" aria-describedby="tour-description"
     className="guide-dock" data-dock={dock}>
     <div className="guide-dock-content">
       <p className="text-sm font-semibold text-orange-800">Guided tour · {index + 1} of {steps.length}</p>
       <h2 id="tour-title" ref={heading} tabIndex={-1} className="text-lg font-black">{step.title}</h2>
       <p id="tour-description" className="mt-1 text-sm text-slate-700">{step.text}</p>
-      {!targetPresent && step.missing && <p className="mt-2 text-sm text-slate-700">{step.missing}</p>}
-      {targetDisabled && <p role="status" className="mt-2 text-sm">This control is temporarily unavailable. Check the status shown in the workspace or continue the tour.</p>}
-      {sampleError && <p role="alert" className="mt-2 text-sm font-semibold text-red-800">{sampleError}</p>}
-      {samplePending && <p role="status" className="mt-2 text-sm">Opening sample records…</p>}
+      {!targetPresent && !step.view && <p className="mt-2 text-sm text-slate-700">{step.missing || "This highlight appears when its example or supporting evidence loads. You can continue at any time."}</p>}
+      {targetDisabled && <p role="status" className="mt-2 text-sm">Check the progress shown in the workspace. You can continue at any time.</p>}
       <div className="mt-1 flex flex-wrap gap-1">
-        {!targetPresent && step.open && <Button variant="secondary" onClick={openWorkspaceSection}>{step.open === "import" ? "Open import tools" : "Open priority queue"}</Button>}
-        {!targetPresent && step.sample && <Button variant="secondary" disabled={samplePending} onClick={openSample}>{sampleError ? "Retry sample" : sampleLabel}</Button>}
-        {!targetPresent && step.sample && retryPresent && <Button variant="secondary" onClick={() => findTarget("logistics-retry")?.click()}>Retry recovery data</Button>}
-        {relatedPresent && <Button variant="ghost" onClick={() => setShowRelated(!showRelated)}>
-          {showRelated ? "Show main control" : step.target === "seller-compare" ? "Show comparison results" : step.target === "logistics-resources" ? "Show feasibility" : "Show customer draft"}
+        {showExampleButton && <Button variant="secondary" onClick={() => {
+          const control = findTarget(`example-${feature.id}`);
+          if (control) control.click();
+          else tryExample(feature);
+        }}>Try Example</Button>}
+        {step.sample && retryPresent && <Button variant="secondary" onClick={() => findTarget("logistics-retry")?.click()}>Retry operational evidence</Button>}
+        {targetPresent && relatedPresent && !step.view && <Button variant="ghost" onClick={() => setShowRelated(!showRelated)}>
+          {showRelated ? "Show main highlight" : "Show related evidence"}
         </Button>}
       </div>
     </div>

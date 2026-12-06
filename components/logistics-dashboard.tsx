@@ -1,16 +1,18 @@
 "use client";
 
-import { useEffect, useEffectEvent, useMemo, useState } from "react";
-import { AlertTriangle, CheckCircle2, Clock3, FileUp, RefreshCw, Truck, UserRoundCheck } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { AlertTriangle, CheckCircle2, Clock3, FileUp, RefreshCw, UserRoundCheck } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { parseCsv } from "@/lib/csv";
-import { guideSampleEvent, type GuideSampleRequest } from "@/lib/workspace-guide";
+import { destinations, getFeature, type WorkspaceNavigation } from "@/lib/workspace-navigation";
+import { FeatureExplorer, FeatureTabs, FilterChips, useFeatureExample } from "./workspace-features";
+import { FleetResources } from "./fleet-resources";
 import { ContextHelp } from "./context-help";
 import { incidentCategories, resolutionProgress } from "@/lib/resolution-plan";
 import { incidentPriorityRank, rankIncidents } from "@/lib/incident-analysis";
 import { formatDate } from "@/lib/utils";
 import type { BootstrapData } from "./logiwise-app";
-import { FleetSummary, ResolutionPlan, type FleetView } from "./resolution-plan";
+import { ResolutionPlan } from "./resolution-plan";
 import { Badge, Button, Empty, focusSection } from "./ui";
 import { WorkflowSteps } from "./workflow-steps";
 import { sourceEvidence } from "@/lib/recovery-evidence";
@@ -33,12 +35,15 @@ async function json<T>(url: string, options?: RequestInit): Promise<T> {
   return data;
 }
 
-export function LogisticsDashboard({ data, refresh }: { data: BootstrapData; refresh: () => Promise<BootstrapData | undefined> }) {
-  const [selectedId, setSelectedId] = useState("");
-  const [stage, setStage] = useState(1);
-  const [showCase, setShowCase] = useState(false);
+export function LogisticsDashboard({ data, refresh, navigation }: {
+  data: BootstrapData; refresh: () => Promise<BootstrapData | undefined>; navigation: WorkspaceNavigation;
+}) {
+  const { route, navigate } = navigation;
+  const feature = getFeature("LOGISTICS", route.feature);
+  const [workflow, setWorkflow] = useState<{ record: string; stage: number }>();
+  const stage = workflow && workflow.record === route.record ? workflow.stage : 2;
   const [search, setSearch] = useState("");
-  const [priority, setPriority] = useState("ALL");
+  const priority = route.filter || "ALL";
   const [status, setStatus] = useState("ALL");
   const [batch, setBatch] = useState<string[]>([]);
   const [sort, setSort] = useState("priority");
@@ -46,7 +51,6 @@ export function LogisticsDashboard({ data, refresh }: { data: BootstrapData; ref
   const [intakeCategory, setIntakeCategory] = useState("Delay");
   const [preview, setPreview] = useState<{ rows?: unknown[]; file?: File; report: ImportReport }>();
   const [report, setReport] = useState<ImportReport>();
-  const [fleet, setFleet] = useState<FleetView>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -68,35 +72,19 @@ export function LogisticsDashboard({ data, refresh }: { data: BootstrapData; ref
   const incidents = useMemo(() => {
     const filtered = queue.filter((incident) => {
     const keyword = `${incident.incidentNumber} ${incident.trackingId} ${incident.category} ${incident.assignedStaff || ""}`.toLowerCase();
-      return keyword.includes(search.trim().toLowerCase()) && (priority === "ALL" || priorityOf(incident) === priority) && (status === "ALL" || incident.status === status);
+      return keyword.includes(search.trim().toLowerCase()) && matchesCaseFilter(incident, priority) && (status === "ALL" || incident.status === status);
     });
     return sort === "updated" ? filtered.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) : filtered;
   }, [queue, search, priority, status, sort]);
-  const selected = data.incidents.find((incident) => incident.id === selectedId);
-  const assistantCase = showCase ? selected : undefined;
-  useAssistantRecord(assistantCase?.id, assistantCase?.incidentNumber);
+  const selected = data.incidents.find((incident) => incident.id === route.record);
+  useAssistantRecord(selected?.id, selected?.incidentNumber);
   const pick = (id: string) => {
-    setSelectedId(id);
-    setStage(2);
-    setShowCase(true);
-    setFleet(undefined);
+    setWorkflow({ record: id, stage: 2 });
     setError("");
     setNotice("");
+    navigate({ view: "incident-queue", filter: route.filter, record: id });
     focusSection("incident-title");
   };
-  useEffect(() => {
-    const navigate = (event: Event) => {
-      const id = (event as CustomEvent<string>).detail;
-      if (id === "incident-queue" || id === "overview") {
-        setShowCase(false);
-        setStage(id === "overview" ? 1 : 2);
-        focusSection(id);
-      }
-    };
-    window.addEventListener("logiwise-navigation", navigate);
-    return () => window.removeEventListener("logiwise-navigation", navigate);
-  }, []);
-
   const run = async (work: () => Promise<void>) => {
     setBusy(true); setError(""); setNotice("");
     try { await work(); } catch (problem) { setError(problem instanceof Error ? problem.message : "Action failed."); }
@@ -105,32 +93,20 @@ export function LogisticsDashboard({ data, refresh }: { data: BootstrapData; ref
   const sendIncidents = (payload: unknown, signal?: AbortSignal) => json<ImportReport>("/api/incidents", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload), signal,
   });
-  const openGuideSample = useEffectEvent(async ({ role, signal, respond }: GuideSampleRequest) => {
-    if (role !== "LOGISTICS" || signal.aborted) return;
-    if (busy) { respond({ error: "An incident action is in progress. Retry the sample when it finishes." }); return; }
-    const findBreakdown = (workspace?: BootstrapData) => workspace?.incidents.find(({ incidentNumber }) => incidentNumber === "ST-INC-BRK-07");
-    setBusy(true);
-    try {
-      let incident = findBreakdown(data);
-      if (!incident) {
-        await sendIncidents({ source: "PLAYBOOK_DEMO" }, signal);
-        if (!signal.aborted) incident = findBreakdown(await refresh());
-      }
-      if (signal.aborted) return;
-      if (!incident) { respond({ error: "The synthetic breakdown case is unavailable. Retry or select an incident from the queue." }); return; }
-      pick(incident.id);
-      respond({});
-    } catch {
-      if (!signal.aborted) respond({ error: "The sample incident could not be loaded. Retry or select an existing incident." });
-    } finally {
-      setBusy(false);
+  const examples = useFeatureExample("LOGISTICS", navigation, async ({ fixture }, signal) => {
+    const findCase = (workspace?: BootstrapData) => workspace?.incidents.find(({ incidentNumber, analysis }) =>
+      incidentNumber === fixture.reference && analysis.source === "Synthetic demo");
+    let incident = findCase(data);
+    if (!incident) {
+      await sendIncidents({ source: fixture.source, example: fixture.reference }, signal);
+      if (!signal.aborted) incident = findCase(await refresh());
     }
+    if (!incident) throw new Error("The saved example could not be opened. Its reference may belong to a different record.");
+    setWorkflow({ record: incident.id, stage: 2 });
+    setError("");
+    setNotice("");
+    return incident.id;
   });
-  useEffect(() => {
-    const sample = (event: Event) => { void openGuideSample((event as CustomEvent<GuideSampleRequest>).detail); };
-    window.addEventListener(guideSampleEvent, sample);
-    return () => window.removeEventListener(guideSampleEvent, sample);
-  }, []);
 
   const sendPdf = (file: File, isPreview: boolean) => {
     const body = new FormData();
@@ -143,11 +119,11 @@ export function LogisticsDashboard({ data, refresh }: { data: BootstrapData; ref
     setReport(result); setPreview(undefined);
     if (result.incidents.length) {
       await refresh();
-      setManual(false); setSearch(""); setPriority("ALL"); setStatus("ALL");
+      setManual(false); setSearch(""); setStatus("ALL");
       const batchImport = payload.file instanceof File || Array.isArray(payload.rows) || ["PLAYBOOK_DEMO", "REFERENCE_DEMO", "OPS_DEMO"].includes(String(payload.source || ""));
       setBatch(batchImport ? result.rows.flatMap((row) => row.incidentNumber ? [row.incidentNumber] : []) : []);
       if (!batchImport) pick(result.incidents[0].id);
-      else { setSelectedId(""); setShowCase(false); setStage(2); focusSection("incident-queue"); }
+      else { navigate({ view: "incident-queue" }); focusSection("incident-queue"); }
     }
     setNotice(`${result.imported} imported · ${result.duplicate} duplicate · ${result.invalid} invalid`);
   });
@@ -189,22 +165,18 @@ export function LogisticsDashboard({ data, refresh }: { data: BootstrapData; ref
     await refresh();
     setNotice("Evidence attached to the case.");
   });
-  const pending = data.incidents.filter((incident) => {
-    if (incident.status === "RESOLVED") return false;
-    const progress = resolutionProgress(incident.analysis.plan, incident.actions);
-    return !progress.approved || Boolean(progress.next);
-  }).length;
+  const pending = data.incidents.filter((incident) => matchesCaseFilter(incident, "PENDING")).length;
+  const urgent = rankIncidents(data.incidents.filter((item) => item.status !== "RESOLVED")).slice(0, 3);
+  const queueChips = [["ALL", "All"], ["HIGH", "High"], ["MEDIUM", "Medium"], ["LOW", "Low"], ["REQUIRES_REVIEW", "Requires Review"], ["PENDING", "Pending Action"]] as const;
+  const activity = data.incidents.flatMap(({ id, incidentNumber, actions }) => actions.map((entry, index) => ({ ...entry, index, id, incidentNumber })))
+    .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
   return <div className="mx-auto max-w-[1500px] space-y-5">
-    <header id="overview" data-tour="logistics-overview" tabIndex={-1} className="decision-anchor">
+    <header className="space-y-1">
       <p className="text-sm font-semibold text-slate-600">SwiftTrack Logistics · Demo Mode</p>
-      <h2 className="text-2xl font-black sm:text-3xl">Delivery Exception Management</h2>
+      <h2 className="text-2xl font-black sm:text-3xl">{route.view === "overview" ? "Delivery Exception Management" : destinations.LOGISTICS.find(({ id }) => id === route.view)?.label}</h2>
     </header>
-    <WorkflowSteps labels={["Import / Sync", "Analyse & Plan", "Approve, Execute & Monitor"]} current={stage} canAct={Boolean(showCase && selected)} choose={(step) => {
-      if (step === 1) { setShowCase(false); setStage(1); focusSection("single-incident"); }
-      else if (selected && showCase) { setStage(step); focusSection(step === 3 ? "recovery-approval" : "incident-title"); }
-      else { setStage(2); focusSection("incident-queue"); }
-    }} />
-    <section className={`grid grid-cols-2 gap-3 xl:grid-cols-4 ${showCase && selected ? "hidden xl:grid" : ""}`} aria-label="Operations summary">
+    {route.view === "overview" && <>
+    <section data-tour="logistics-overview" className="grid grid-cols-2 gap-3 xl:grid-cols-4" aria-label="Operations summary">
       {[
         ["Open incidents", data.incidents.filter((i) => i.status !== "RESOLVED").length, AlertTriangle],
         ["High priority", data.incidents.filter((i) => priorityOf(i) === "HIGH" && i.status !== "RESOLVED").length, AlertTriangle],
@@ -215,20 +187,31 @@ export function LogisticsDashboard({ data, refresh }: { data: BootstrapData; ref
         return <div className="card flex min-w-0 items-start gap-2 p-3 sm:p-4" key={String(title)}><MetricIcon aria-hidden="true" className="mt-1 hidden h-5 w-5 shrink-0 text-brand-600 sm:block" /><div><p className="text-sm font-semibold text-slate-600">{String(title)}</p><p className="text-2xl font-black">{String(value)}</p></div></div>;
       })}
     </section>
-    {!(showCase && selected) && (error || notice) && <p role={error ? "alert" : "status"} className={`rounded-xl border p-3 text-sm font-semibold ${error ? "border-red-200 bg-red-50 text-red-800" : "border-emerald-200 bg-emerald-50 text-emerald-800"}`}>{error || notice}</p>}
-    {!(showCase && selected) && <section id="single-incident" data-tour="logistics-import" tabIndex={-1} className="card decision-anchor space-y-3 p-3 sm:p-4">
+    <div className="flex flex-wrap gap-2">
+      <Button onClick={() => navigate({ view: "incident-queue", filter: "HIGH" })}>Review Priority Incidents</Button>
+      <Button data-tour="explore-recovery-plans" variant="secondary" onClick={() => navigate({ view: "recovery-plans" })}>Explore Recovery Scenarios</Button>
+      <Button variant="ghost" onClick={() => { setManual(true); navigate({ view: "incident-queue" }); focusSection("single-incident"); }}>Import or add an incident</Button>
+    </div>
+    <section className="card space-y-2 p-4"><h3 className="font-black">Priority incidents</h3>
+      {urgent.length ? <ul className="divide-y">{urgent.map((item) => <li key={item.id}><button type="button" className="decision-row" onClick={() => pick(item.id)}><strong>{item.incidentNumber}</strong> · <Priority value={priorityOf(item)} /><span className="block text-sm">{item.analysis.plan.title}</span></button></li>)}</ul>
+      : <p className="text-sm text-slate-600">Import cases or open an example in Recovery Plans.</p>}
+    </section>
+    </>}
+    {route.record && !selected && <Empty>This incident is unavailable in the logistics workspace. <Button variant="secondary" onClick={() => navigate({ view: "incident-queue" })}>Back to Incident Queue</Button></Empty>}
+    {!selected && (error || notice) && <p role={error ? "alert" : "status"} className={`rounded-xl border p-3 text-sm font-semibold ${error ? "border-red-200 bg-red-50 text-red-800" : "border-emerald-200 bg-emerald-50 text-emerald-800"}`}>{error || notice}</p>}
+    {route.view === "incident-queue" && !selected && <section id="single-incident" data-tour="logistics-import" tabIndex={-1} className="card decision-anchor space-y-3 p-3 sm:p-4">
       <div className="flex flex-wrap items-center gap-2" id="batch-import">
-        <Button disabled={busy} variant="secondary" onClick={() => submit({ source: "PLAYBOOK_DEMO" })}><RefreshCw className="h-4 w-4" /> Sync demo incidents</Button>
-        <Button disabled={busy} variant="secondary" onClick={() => setManual(!manual)}>Add single incident</Button>
+        <Button disabled={busy} onClick={() => setManual(!manual)}>Add single incident</Button>
+        <label className="upload-control"><FileUp className="h-4 w-4" /> Import incident CSV<input className="sr-only" disabled={busy} type="file" accept=".csv,text/csv" onChange={(event) => { const file = event.target.files?.[0]; if (file) void previewFile(file); event.target.value = ""; }} /></label>
+        <label className="upload-control"><FileUp className="h-4 w-4" /> Import incident PDF<input className="sr-only" disabled={busy} type="file" accept=".pdf,application/pdf" onChange={(event) => { const file = event.target.files?.[0]; if (file) void previewPdf(file); event.target.value = ""; }} /></label>
       </div>
-      <details className="text-sm"><summary className="cursor-pointer font-semibold">Import files or load sample incidents</summary>
+      <details className="text-sm"><summary className="cursor-pointer font-semibold">Developer / Demo Test Data</summary>
         <div className="mt-2 flex flex-wrap gap-2">
+          <Button disabled={busy} variant="secondary" onClick={() => submit({ source: "PLAYBOOK_DEMO" })}><RefreshCw className="h-4 w-4" /> Sync demo incidents</Button>
           <Button disabled={busy} variant="secondary" onClick={() => submit({ source: "SAMPLE" })}>Try a sample incident</Button>
           <Button disabled={busy} variant="secondary" onClick={() => submit({ source: "REFERENCE_DEMO" })}>Load PartyRock 10-case queue</Button>
           <Button disabled={busy} variant="secondary" onClick={() => submit({ source: "DAMAGE_DEMO" })}>Try reported damage</Button>
           <Button disabled={busy} variant="secondary" onClick={() => submit({ source: "OPS_DEMO" })}>Load advanced recovery demos</Button>
-          <label className="upload-control"><FileUp className="h-4 w-4" /> Import incident CSV<input className="sr-only" disabled={busy} type="file" accept=".csv,text/csv" onChange={(event) => { const file = event.target.files?.[0]; if (file) void previewFile(file); event.target.value = ""; }} /></label>
-          <label className="upload-control"><FileUp className="h-4 w-4" /> Import incident PDF<input className="sr-only" disabled={busy} type="file" accept=".pdf,application/pdf" onChange={(event) => { const file = event.target.files?.[0]; if (file) void previewPdf(file); event.target.value = ""; }} /></label>
         </div>
       </details>
       {manual && <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); const payload = Object.fromEntries(new FormData(event.currentTarget)); void submit(payload); }}>
@@ -243,21 +226,33 @@ export function LogisticsDashboard({ data, refresh }: { data: BootstrapData; ref
         </div>
         <div className="flex gap-2"><Button type="submit" loading={busy}>Analyse incident</Button><Button type="button" variant="secondary" onClick={() => setManual(false)}>Cancel</Button></div>
       </form>}
-      {(preview || report && stage === 1) && <div className="rounded-xl bg-slate-50 p-4"><h4 className="font-bold">{preview ? "Batch import preview" : "Import report"}</h4>
+      {(preview || report) && <div className="rounded-xl bg-slate-50 p-4"><h4 className="font-bold">{preview ? "Batch import preview" : "Import report"}</h4>
         <ul className="my-2 max-h-52 overflow-auto text-sm">{(preview?.report.rows || report?.rows)?.map((row) => <li className="border-b py-1" key={row.row}>Record {row.row} · {label(row.status)} · {row.note}</li>)}</ul>
         <div className="flex gap-2">{preview && <Button disabled={busy} onClick={() => submit({ rows: preview.rows, file: preview.file })}>Confirm import</Button>}<Button variant="secondary" onClick={() => { setPreview(undefined); setReport(undefined); }}>Close report</Button></div>
       </div>}
     </section>}
-    <div className={showCase && selected ? "decision-layout" : ""}>
-      <section id="incident-queue" tabIndex={-1} aria-labelledby="incident-queue-title" className={`card h-fit min-w-0 decision-anchor ${showCase && selected ? "hidden xl:block" : ""}`}>
-        <div className="space-y-3 border-b p-4"><h3 id="incident-queue-title" data-tour="logistics-queue" className="text-xl font-black">AI-Prioritised Incident Queue</h3>
-          <div className="flex flex-wrap gap-2"><input className="field w-auto max-w-full" aria-label="Search cases" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search cases" /><select className="field w-auto" aria-label="Filter priority" value={priority} onChange={(event) => setPriority(event.target.value)}><option value="ALL">All priorities</option>{priorities.map((item) => <option key={item}>{item}</option>)}</select><select className="field w-auto" aria-label="Filter status" value={status} onChange={(event) => setStatus(event.target.value)}><option value="ALL">All statuses</option>{["OPEN", "IN_PROGRESS", "ESCALATED", "RESOLVED"].map((item) => <option key={item} value={item}>{label(item)}</option>)}</select><select className="field w-auto" aria-label="Sort incidents" value={sort} onChange={(event) => setSort(event.target.value)}><option value="priority">Priority order</option><option value="updated">Recently updated</option></select></div>
-          <div className="flex flex-wrap items-center gap-2" aria-label="Priority queue counts"><Badge>Total {incidents.length}</Badge>{priorities.map((item) => <Badge key={item} tone={item === "HIGH" ? "red" : item === "MEDIUM" ? "orange" : item === "LOW" ? "green" : "purple"}>{item === "REQUIRES_REVIEW" ? "Review" : label(item)} {incidents.filter((entry) => priorityOf(entry) === item).length}</Badge>)}
-            {batch.length > 0 && <button className="text-sm font-bold underline" onClick={() => setBatch([])}>Show all cases</button>}
-          </div>
+    {route.view === "recovery-plans" && (selected ? <>
+      <FeatureTabs role="LOGISTICS" {...navigation} />
+      {feature && <p className="text-sm font-semibold text-slate-600">{feature.label}</p>}
+    </> : <FeatureExplorer role="LOGISTICS" navigation={navigation} examples={examples}
+      choices={(item) => data.incidents.filter((record) => item.categories?.includes(record.category)
+        && (item.id !== "rerouting" || record.analysis.plan.steps.some(({ id }) => id === "REROUTE" || id === "ANALYSE_ROUTE"))).map((record) => ({
+          id: record.id, reference: record.incidentNumber, summary: `${record.category} · ${label(record.analysis.priority)} · ${label(record.status)}`,
+        }))} />)}
+    {route.view === "incident-queue" && !selected && <section id="incident-queue" tabIndex={-1} aria-labelledby="incident-queue-title" className="card min-w-0 decision-anchor">
+      <div className="space-y-3 border-b p-4">
+        <h3 id="incident-queue-title" data-tour="logistics-queue" className="text-xl font-black">AI-Prioritised Incident Queue</h3>
+        <FilterChips label="Filter incidents" value={priority} options={queueChips.map(([key, title]) => [key, title, queue.filter((item) => matchesCaseFilter(item, key)).length])}
+          choose={(filter) => navigate({ view: "incident-queue", filter })} />
+        <div className="flex flex-wrap items-center gap-2">
+          <input className="field w-auto max-w-full" aria-label="Search cases" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search cases" />
+          <select className="field w-auto" aria-label="Filter status" value={status} onChange={(event) => setStatus(event.target.value)}><option value="ALL">All statuses</option>{["OPEN", "IN_PROGRESS", "ESCALATED", "RESOLVED"].map((item) => <option key={item} value={item}>{label(item)}</option>)}</select>
+          <select className="field w-auto" aria-label="Sort incidents" value={sort} onChange={(event) => setSort(event.target.value)}><option value="priority">Priority order</option><option value="updated">Recently updated</option></select>
+          {(batch.length > 0 || search || priority !== "ALL" || status !== "ALL") && <Button variant="ghost" onClick={() => { setBatch([]); setSearch(""); setStatus("ALL"); navigate({ view: "incident-queue" }); }}>Clear filters</Button>}
         </div>
+      </div>
         {incidents.length ? <ul className="divide-y p-2">{incidents.map((item) => <li key={item.id}>
-          <button type="button" aria-current={showCase && selectedId === item.id ? "true" : undefined} disabled={busy} className="decision-row" onClick={() => pick(item.id)}>
+          <button type="button" disabled={busy} className="decision-row" onClick={() => pick(item.id)}>
             <span className="flex flex-wrap items-center justify-between gap-2"><strong>{ranks.get(item.id)} · {item.incidentNumber}</strong><Priority value={priorityOf(item)} /></span>
             <span className="block text-sm text-slate-600">{item.category} · {label(item.status)}</span>
             <span className="block text-sm text-slate-600">{item.affectedVehicleId ? "Affected load listed in recovery plan" : item.trackingId ? `Tracking case ${item.trackingId}` : "Affected shipments unverified"}</span>
@@ -265,22 +260,37 @@ export function LogisticsDashboard({ data, refresh }: { data: BootstrapData; ref
             <span className="block text-sm font-semibold text-orange-900">{item.analysis.plan.title}</span>
           </button>
         </li>)}</ul> : <div className="p-4"><Empty>{data.incidents.length ? "No incidents match these filters." : "Load demo incidents or import a CSV or PDF to begin."}</Empty></div>}
+    </section>}
+    {selected && <section id="case-management" className="card min-w-0 decision-anchor p-3 sm:p-5" aria-labelledby="incident-title">
+      <IncidentDetails key={selected.id} incident={selected} busy={busy} action={action} attach={attach} refresh={refresh} stage={stage} featureId={feature?.id}
+        error={error} notice={notice} advance={() => { setWorkflow({ record: selected.id, stage: 3 }); focusSection("recovery-approval"); }}
+        review={() => { setWorkflow({ record: selected.id, stage: 2 }); focusSection("incident-title"); }}
+        back={() => navigate({ view: route.view, feature: route.feature, filter: route.filter })} />
+    </section>}
+    {route.view === "fleet" && <FleetResources incidents={data.incidents} />}
+    {route.view === "activity" && <>
+      <section className="card space-y-3 p-4" aria-label="Case activity">
+        <h3 className="text-lg font-black">Case activity and recovery outcomes</h3>
+        {activity.length ? <ul className="divide-y">{activity.slice(0, 60).map((entry) => <li key={`${entry.id}-${entry.index}`} className="py-3 text-sm">
+          <button type="button" className="font-bold underline" onClick={() => pick(entry.id)}>{entry.incidentNumber}</button> · {label(entry.actionType)}{entry.createdAt && ` · ${formatDate(entry.createdAt)}`}
+          <p className="break-words text-slate-600">{entry.details.replace(/^v\d+:[^\n]+\n/, "")}</p>
+        </li>)}</ul> : <Empty>Saved approvals, recovery actions and communications appear here.</Empty>}
       </section>
-      {showCase && selected && <section id="case-management" className="card min-w-0 decision-anchor p-3 sm:p-5" aria-labelledby="incident-title">
-        <IncidentDetails key={selected.id} incident={selected} busy={busy} action={action} attach={attach} refresh={refresh} stage={stage}
-          error={error} notice={notice} advance={() => { setStage(3); focusSection("recovery-approval"); }} back={() => { setStage(2); setShowCase(false); focusSection("incident-queue"); }} />
-      </section>}
-    </div>
-    <details id="case-history" className="card scroll-mt-24 p-5"><summary className="cursor-pointer font-black">Case history</summary>
-      <ul className="mt-3 divide-y">{data.incidents.filter((item) => item.actions.length).slice(0, 10).map((item) => <li key={item.id} className="py-2"><Button variant="ghost" onClick={() => pick(item.id)}>{item.incidentNumber} · {item.category}</Button> <span className="text-sm text-slate-600">{label(item.actions[0].actionType)}</span></li>)}</ul>
-    </details>
-    <details id="driver-fleet" className="card scroll-mt-24 p-5"><summary className="cursor-pointer font-black">Team & drivers</summary>
-      <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-xl font-black">SwiftTrack demo fleet</h3><Button disabled={busy} variant="secondary" onClick={() => run(async () => setFleet(await json(selected ? `/api/fleet?case=${encodeURIComponent(selected.id)}` : "/api/fleet")))}><Truck className="h-4 w-4" /> Load fleet for selected case</Button></div>
-      <div className="mt-3">{fleet ? <FleetSummary fleet={fleet} /> : <p className="text-sm text-slate-600">View affected shipments, driver availability, and remaining payload for the selected case.</p>}</div>
-    </details>
+      <details className="card p-4"><summary className="cursor-pointer font-bold">Audit history</summary>
+        <ul className="mt-2 divide-y">{data.audits.map((entry) => <li key={entry.id} className="py-2 text-sm">{label(entry.action)} · {label(entry.outcome)} · {formatDate(entry.createdAt)}</li>)}</ul>
+      </details>
     <details className="card scroll-mt-24 p-5" id="analytics"><summary className="cursor-pointer font-black">Analytics · Case activity</summary><p className="mb-4 text-sm text-slate-600">Persisted imports and resolutions over the last seven days (UTC).</p><div className="h-56"><ResponsiveContainer width="100%" height="100%"><AreaChart data={week}><CartesianGrid strokeDasharray="3 3" vertical={false} /><XAxis dataKey="day" /><YAxis allowDecimals={false} /><Tooltip /><Area dataKey="imported" stroke="#ff6417" fill="#ff6417" fillOpacity={0.15} /><Area dataKey="resolved" stroke="#059669" fill="#059669" fillOpacity={0.12} /></AreaChart></ResponsiveContainer></div></details>
-    <details className="card scroll-mt-24 p-5" id="settings"><summary className="cursor-pointer font-black">Settings & integrations</summary><p className="text-sm text-slate-600">SwiftTrack Logistics · Operations demo role · Local SQLite persistence · Live customer messaging disconnected</p></details>
+    <details className="card scroll-mt-24 p-5" id="settings"><summary className="cursor-pointer font-black">Settings & integrations</summary><p className="text-sm text-slate-600">SwiftTrack Logistics · Operations demo role · Provider messaging disconnected</p></details>
+    </>}
   </div>;
+}
+
+function matchesCaseFilter(incident: Incident, filter: string) {
+  if (filter === "ALL") return true;
+  if (filter !== "PENDING") return priorityOf(incident) === filter;
+  if (incident.status === "RESOLVED") return false;
+  const progress = resolutionProgress(incident.analysis.plan, incident.actions);
+  return !progress.approved || Boolean(progress.next);
 }
 
 function Input({ name, title, required, type = "text" }: { name: string; title: string; required?: boolean; type?: string }) {
@@ -291,9 +301,9 @@ function Priority({ value }: { value: string }) {
   return <Badge tone={value === "HIGH" ? "red" : value === "MEDIUM" ? "orange" : value === "LOW" ? "green" : "purple"}>{label(value)}</Badge>;
 }
 
-function IncidentDetails({ incident, busy, action, stage, advance, back, attach, refresh, error, notice }: {
+function IncidentDetails({ incident, busy, action, stage, advance, review: returnToReview, back, attach, refresh, error, notice, featureId }: {
   incident: Incident; busy: boolean; action: IncidentActions; stage: number;
-  advance: () => void; back: () => void; attach: (file: File) => void; refresh: () => Promise<unknown>; error: string; notice: string;
+  advance: () => void; review: () => void; back: () => void; featureId?: string; attach: (file: File) => void; refresh: () => Promise<unknown>; error: string; notice: string;
 }) {
   const [staff, setStaff] = useState(incident.assignedStaff || "Aina Rahman");
   const [priority, setPriority] = useState(incident.analysis.priority);
@@ -304,16 +314,22 @@ function IncidentDetails({ incident, busy, action, stage, advance, back, attach,
   const { approved, next } = resolutionProgress(plan, incident.actions);
   const source = sourceEvidence(incident.trackingId);
   const recovery = useRecoveryDetails(incident.id, `${incident.updatedAt}:${incident.actions.length}:${incident.actions[0]?.createdAt || ""}`);
+  const target = getFeature("LOGISTICS", featureId)?.target;
+  const hasPlan = Boolean(recovery.plan);
+  useEffect(() => {
+    if (hasPlan && target && stage === 2) focusSection(target);
+  }, [hasPlan, stage, target]);
   const [editingFacts, setEditingFacts] = useState(false);
   const shipmentCount = recovery.plan?.identification.shipmentIds.length;
   const attachmentNeeded = review.length > 0 || /damaged|missing parcel/i.test(incident.category);
   return <div className="space-y-4" aria-busy={busy}>
-    <Button variant="ghost" onClick={back}>Back to incident queue</Button>
+    <div className="flex flex-wrap gap-2"><Button variant="ghost" onClick={back}>Back to List</Button>{stage === 3 && <Button variant="secondary" onClick={returnToReview}>Review decision</Button>}</div>
     <header className="flex flex-wrap items-start justify-between gap-2">
       <div><h3 id="incident-title" tabIndex={-1} className="decision-anchor text-xl font-black sm:text-2xl">{incident.incidentNumber} · {incident.category}</h3>
         <p className="text-sm text-slate-600">{label(incident.status)} · {shipmentCount == null || shipmentCount === 0 ? "Affected shipment count unverified" : `${shipmentCount} affected shipment${shipmentCount === 1 ? "" : "s"}`}</p></div>
       <Priority value={priorityOf(incident)} />
     </header>
+    <WorkflowSteps labels={["Import / Sync", "Analyse & Plan", "Approve, Execute & Monitor"]} current={stage} />
     {(error || notice) && <p role={error ? "alert" : "status"} className={`rounded-xl p-3 text-sm ${error ? "bg-red-50 text-red-800" : "bg-emerald-50 text-emerald-800"}`}>{error || notice}</p>}
     <section className="rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2"><h4 data-tour="logistics-assessment" className="text-base font-black">AI Incident Assessment</h4>
@@ -332,7 +348,7 @@ function IncidentDetails({ incident, busy, action, stage, advance, back, attach,
     {stage === 3 && <div id="recovery-approval" tabIndex={-1} className="decision-anchor">
       <ResolutionPlan key={incident.category} incident={incident} busy={busy} onAction={action} detailed={recovery.plan} />
     </div>}
-    <RecoveryDetails {...recovery} stage={stage} strategy={plan.title} busy={busy} advance={stage === 2 ? advance : undefined}
+    <RecoveryDetails {...recovery} featureId={featureId} stage={stage} strategy={plan.title} busy={busy} advance={stage === 2 ? advance : undefined}
       conditionalSteps={plan.checks.length ? plan.conditionalSteps.filter(({ optional }) => !optional).map(({ label }) => label) : []} />
     <CustomerCommunicationPanel workspace="LOGISTICS" id={incident.id} busy={busy} readonly={resolved}
       initialDetails={incident.communications[0]?.communication} initialMessage={incident.communications[0]?.message || ""}

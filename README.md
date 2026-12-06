@@ -42,31 +42,20 @@ Add the same two variables under **Project → Settings → Environment Variable
 
 Keep credentials out of Git and use synthetic demo records in this unauthenticated prototype. Existing local SQLite records stay in the local database. Logistics file attachments still use local storage and require a separate hosted storage integration. [Prisma libSQL setup](https://www.prisma.io/docs/orm/v6/overview/databases/turso) · [Vercel environment variables](https://vercel.com/docs/environment-variables/managing-environment-variables)
 
-## Demo walkthrough
+## V6 workspace navigation
 
-Both workspaces guide you through three numbered stages. On a phone, pick an order or case from its card and use **Back** to return. On desktop, the queue and selected record are side by side.
+| Workspace | Destinations |
+| --- | --- |
+| SME | Overview, Orders & Attention, Shipping Decisions, Shipments & Tracking, Activity & History |
+| Logistics | Overview, Incident Queue, Recovery Plans, Fleet & Resources, Activity & History |
 
-- **SME:** Choose **Try a sample order**, read the promise and estimated contribution, then choose **Review my options**. Use **More sample scenarios** to load expired and contradictory quotations, missing parcel details and an unsupported service. Financial calculations and decisions use the existing order and approval records.
-- **Logistics:** Choose **Try a sample incident** for a documented demo route disruption. Select **Review recovery plan** to verify the tracking record and approve an available action. **Sync demo incidents** loads the full set below. The selected case has Analysis, Incident details and Action history views.
+From **Shipping Decisions** or **Recovery Plans**, choose a feature and select **Use Existing Order**, **Use Existing Incident**, or **Try Example**. Try Example opens one matching synthetic record directly in the decision view. Queue filters and selected records can be reopened through the URL. **Back to List** returns to the contextual list. The record shows the three business stages, and protected actions remain in the approval stage.
 
-| Recovery path | Example | Expected behaviour |
-| --- | --- | --- |
-| Delivery delay | `ST-SAMPLE-DELAY` | Show a synthetic scan, compatible reroute and supported ETA. Hide driver reassignment when there is no capacity incident. |
-| Missing parcel | `ST-SAMPLE-TRACE` | Review the last known scan and proof of delivery, then log an investigation. |
-| Damaged parcel | `ST-SAMPLE-DAMAGE` | Attach evidence, record inspection and open a claims review. |
-| Failed attempt | `ST-INC-RED-09` | Review the failure and recipient instructions, then approve an available demo attempt or pickup. |
-| Wrong address or delivery | `ST-INC-ADR-51` | Verify instructions and offer correction or interception only when the source supports it. |
-| Driver or vehicle incident | `ST-INC-BRK-07`, `ST-SAMPLE-DRIVER`, `ST-SAMPLE-CAPACITY` | Review the affected set. A compatible driver may be approved. An oversized load is directed to dispatcher review. |
-| Return or refusal | `ST-SAMPLE-RETURN` | Verify the refusal and merchant instruction, then record the approved return in the demo case. |
-| Insufficient information | `ST-SAMPLE-REVIEW` | Request information, assign investigation or escalate. Unsupported operational actions stay unavailable. |
+For a short walkthrough, try **Promise vs Profit** to compare the RM27 and RM20 estimated order contributions against the RM22 target. Switch to Logistics and try **Vehicle Breakdown** to see the affected 32 kg load, replacement driver and vehicle, candidate routes and feasibility. The earlier batch and fixture tools are still available under **Developer / Demo Test Data**.
 
-Case evidence attachments support JPEG, PNG and PDF of up to 4 MB. Their metadata is saved in SQLite, and attachment bytes are stored under the ignored local `.logiwise-evidence/` directory. Keep that directory together with the SQLite database for a complete backup. Customer messages remain unsent, with draft export available. Claims actions are review records and do not initiate a payment.
+Use **Help → Restart Guided Tour** to replay the six steps for the current role. [V6 team user manual (PDF)](public/docs/logiwise-v6-team-user-manual.pdf) · [Editable manual](docs/logiwise-v6-team-user-manual.html) · [V6 delivery report](docs/v6-delivery.md)
 
-1. **SME · Import → Verify → Act.** Choose **Load promise and profit demos** and open `HM-PROMISE-01`. The selected standard courier misses the commitment and leaves RM25 in estimated contribution. The eligible express service lowers it to RM17. Use **Review financial trade-off**, request approval for the express option, and approve the local decision.
-2. **SME · Courier selection or missing data.** `HM-PROMISE-02` starts without a courier and compares expected margins across eligible options. `HM-PROMISE-03` shows a ready shipment whose contribution cannot be verified because product cost is missing. The original demo records are available under **Sync Demo Orders**.
-3. **SME · Rate change.** Open `HM-PROMISE-04`, propose and approve keeping its current service, then choose **Simulate RM3 rate increase** under corrective actions. The old decision is flagged for review. Confirm the new cost and contribution before requesting a booking. Marketplace commitment revisions can be requested for manual review.
-4. **Logistics · Import → Prioritise → Recover.** Switch role, select **Sync demo incidents**, and open `ST-INC-BRK-07`. Verify its affected shipments and approve the recovery plan. The fleet adapter rejects the 20 kg van for the 32 kg load and accepts the verified compatible driver. Optional rerouting and ETA recalculation update only SwiftTrack demo shipment records.
-5. **Admin.** Check the two organisation summaries, review counts, recent approvals, and action outcomes. Failed mock executions appear alongside successful operations.
+Case evidence attachments support JPEG, PNG and PDF of up to 4 MB. Their metadata is saved in the database, and attachment bytes are stored under the ignored local `.logiwise-evidence/` directory. Keep that directory with the local database for a complete backup. Customer messages open as drafts. Claims actions produce review records.
 
 ## CSV imports
 
@@ -75,7 +64,7 @@ CSV uploads support a preview, duplicate detection, invalid-record reporting, an
 - Orders require `orderNumber`. The shipping fields are `recipient,destination,postcode,weightKg,lengthCm,widthCm,heightCm,parcelCategory,requiredBy,budget,courier,serviceCode,bookingState,bookingReference`. Use a date in `YYYY-MM-DD` form. Incomplete shipping records with an identifiable order ID import into Requires Review.
 - Optional business columns are `sellingPrice,discount,currency,customerShipping,productCost,packagingCost,marketplaceFees,paymentFees,otherCosts,sellerShipping,minimumContribution,minimumMargin,promisedBy,dispatchBy,commitmentType,commitmentSource,platform,deliveryConditions,priority,financialPriorityThreshold`. Commitment types are `SELLER`, `MARKETPLACE`, and `REQUEST`. Financial calculations currently support MYR. Leave missing amounts blank and use explicit zero for confirmed zero charges.
 - Incidents require `trackingId,category,description,shipmentStatus`. Optional columns include `incidentNumber,customerImpact,slaHours,evidenceNote,affectedVehicleId`. Choose `Other` to let rules classify clear descriptions or flag ambiguous ones.
-- Quotation PDF upload extracts selectable text for review. Incident PDFs, OCR, and importing PDF prices into a verified comparison are outside the local MVP.
+- Quotation and supported incident PDFs require selectable text. Quotation PDF parsing generates a review and does not convert extracted prices into a verified comparison.
 
 ## Verification
 

@@ -94,6 +94,7 @@ export async function fleetContext(tx: Prisma.TransactionClient, incident: Fleet
       dutyMinutes !== null && dutyMinutes < requiredDuty && "Remaining duty cannot cover the planned route and transfer.",
     ].filter((item): item is string => Boolean(item));
     return { id: driver.id, name: driver.name, registration: driver.vehicle.registration, vehicleId: driver.vehicleId,
+      available: driver.available, vehicleAvailable: driver.vehicle.available, vehicleCapacityKg: driver.vehicle.capacityKg,
       remainingKg, dutyMinutes, qualification, transferTravelMinutes, exclusions, eligible: exclusions.length === 0 };
   });
   const candidates = routeList.filter((route) => shipments.some(({ routeId }) => routeId !== route.id)).map((route) => {

@@ -57,11 +57,16 @@ export async function POST(request: Request) {
   if (!payload || typeof payload !== "object") return Response.json({ error: "Provide incident records." }, { status: 400 });
   const sync = ["DEMO_API", "PLAYBOOK_DEMO", "SAMPLE", "REFERENCE_DEMO", "DAMAGE_DEMO", "OPS_DEMO", "EVENT_DEMO"].includes(payload.source);
   const preview = payload.preview === true;
-  const items: unknown[] = payload.source === "OPS_DEMO" ? operationsSamples : payload.source === "EVENT_DEMO" ? operationsSamples.slice(0, 1)
+  const candidates: unknown[] = payload.source === "OPS_DEMO" ? operationsSamples : payload.source === "EVENT_DEMO" ? operationsSamples.slice(0, 1)
     : payload.source === "REFERENCE_DEMO" ? referenceIncidentRows : payload.source === "DAMAGE_DEMO" ? [damageSample]
     : payload.source === "SAMPLE" ? playbookSamples.slice(0, 1)
     : payload.source === "PLAYBOOK_DEMO" ? [...playbookSamples, ...demoIncidents]
       : sync ? demoIncidents : Array.isArray(payload.rows) ? payload.rows : Array.isArray(payload) ? payload : [payload];
+  if (payload.example !== undefined && (!sync || typeof payload.example !== "string" || payload.example.length > 80)) {
+    return Response.json({ error: "Choose an example from a demo source." }, { status: 400 });
+  }
+  const items = payload.example ? candidates.filter((item) => item && typeof item === "object" && "incidentNumber" in item && item.incidentNumber === payload.example) : candidates;
+  if (payload.example && !items.length) return Response.json({ error: "This demo incident is unavailable." }, { status: 404 });
   if (!items.length || items.length > 100) return Response.json({ error: document ? "No supported incident sections were found. Use a text PDF with incident headings and labelled details, or import CSV." : "Provide between 1 and 100 incidents." }, { status: 400 });
   await ensureSeeded();
   const organisation = await db.organisation.findFirstOrThrow({ where: { type: "LOGISTICS", name: "SwiftTrack Logistics" } });

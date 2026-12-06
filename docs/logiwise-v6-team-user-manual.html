@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>LogiWise V6 Team User Manual</title>
+<style>
+  @page { size: A4; margin: 15mm 17mm; }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: #142542; font: 10.5pt/1.32 "Segoe UI", Arial, sans-serif; }
+  .sheet { break-after: page; }
+  .sheet:last-child { break-after: auto; }
+  header { padding: 5mm 6mm; color: white; background: #142542; border-left: 3mm solid #f77928; print-color-adjust: exact; }
+  header p { margin: 0; font-size: 9pt; color: #ffcfab; font-weight: 650; }
+  h1 { margin: 2mm 0 0; font-size: 25pt; line-height: 1.12; }
+  h2 { font-size: 16pt; margin: 5mm 0 1mm; }
+  h3 { font-size: 11.5pt; margin: 3mm 0 1mm; }
+  p, ul, ol { margin: 1.5mm 0 3mm; }
+  ul, ol { padding-left: 6mm; }
+  li { padding-bottom: 0.6mm; }
+  a { color: #12537c; overflow-wrap: anywhere; }
+  table { border-collapse: collapse; width: 100%; margin: 2mm 0 4mm; }
+  td, th { border-bottom: 1px solid #d4dce7; padding: 1.4mm 2.5mm; text-align: left; vertical-align: top; }
+  th { font-weight: 650; width: 32%; }
+  .scenario, .note { break-inside: avoid; border: 1px solid #d4dce7; border-radius: 2mm; padding: 2mm 3mm; margin: 3mm 0; }
+  .scenario h3 { margin-top: 0; }
+  .scenario p:last-child, .note p:last-child { margin-bottom: 0; }
+  .note { border-left: 2mm solid #f77928; background: #fff5ec; print-color-adjust: exact; }
+  .ftr { color: #536377; font-size: 9pt; border-top: 1px solid #d4dce7; margin-top: 4mm; padding-top: 2mm; }
+  @media screen { body { max-width: 210mm; margin: 6mm auto; padding: 0 5mm; } .sheet { margin-bottom: 10mm; } }
+</style>
+<main>
+<article class="sheet">
+  <header><p>LOGIWISE V6 &nbsp; | &nbsp; TEAM USER MANUAL</p><h1>Start with the decision</h1></header>
+  <h2>Open LogiWise and choose a role</h2>
+  <p>Open <a href="https://logi-wise.vercel.app/">logi-wise.vercel.app</a>. Developers can also use <a href="http://localhost:3000/">localhost:3000</a>. Choose the SME seller workspace to manage delivery promises and contribution, or the Logistics workspace to prioritise incidents and plan recovery. Use Switch Role in the header to return to the role picker. On mobile, the menu button opens the workspace navigation.</p>
+  <h2>Seller workspace</h2>
+  <table>
+    <tr><th>Overview</th><td>Review attention, promise risk, profit risk, pending decisions and urgent cases. Use Explore Features or the primary order action.</td></tr>
+    <tr><th>Orders &amp; Attention</th><td>Import or select an order, search, and narrow the queue with the visible filter chips.</td></tr>
+    <tr><th>Shipping Decisions</th><td>Open a feature. Use Existing Order selects a matching saved record. Try Example opens a matching synthetic record.</td></tr>
+    <tr><th>Shipments &amp; Tracking</th><td>Open a booked order to see confirmation, its timeline, exceptions and follow-up.</td></tr>
+    <tr><th>Activity &amp; History</th><td>Review decisions, requests, communications and recorded outcomes.</td></tr>
+  </table>
+  <h2>Operations workspace</h2>
+  <table>
+    <tr><th>Overview</th><td>Review open incidents, high priority, SLA risk, pending actions and the most urgent cases.</td></tr>
+    <tr><th>Incident Queue</th><td>Review ranked cases and suggested strategies. Add a single case or preview a batch.</td></tr>
+    <tr><th>Recovery Plans</th><td>Find a scenario by group. Use Existing Incident or Try Example.</td></tr>
+    <tr><th>Fleet &amp; Resources</th><td>Review source-backed driver, vehicle, route, hub, assignment and freshness details.</td></tr>
+    <tr><th>Activity &amp; History</th><td>Follow case changes, approvals, requests, recorded results and audit history.</td></tr>
+  </table>
+  <div class="note"><p>The role picker controls demo navigation. Use synthetic data. Try Example reuses a matching record when available, so it can reflect an earlier teammate's decisions. The approval stages control execution.</p></div>
+  <p class="ftr">1 &nbsp; / &nbsp; Workspace navigation</p>
+</article>
+<article class="sheet">
+  <header><p>SELLER WORKSPACE &nbsp; | &nbsp; SHIPPING DECISIONS</p><h1>Compare, verify and protect the promise</h1></header>
+  <section class="scenario">
+    <h3>Compare Couriers &nbsp;·&nbsp; HM-PROMISE-02</h3>
+    <p><b>Open:</b> Shipping Decisions → Compare Couriers → Try Example. The synthetic order has no selected courier and has a recorded delivery deadline and contribution floor.</p>
+    <p><b>Review:</b> Compare the total cost, ETA, suitability, restrictions, main risks and estimated contribution. Read the recommended option and verify quote source and validity. The market benchmark uses eligible documented quotes and shows when the evidence is insufficient.</p>
+    <p><b>Act:</b> Choose a verified service to request seller approval if appropriate. A saved proposal or approval records a decision. Booking is a separate request. Comparison alone leaves the service and booking unchanged.</p>
+  </section>
+  <section class="scenario">
+    <h3>Promise vs Profit &nbsp;·&nbsp; HM-V6-PROMISE</h3>
+    <p><b>Open:</b> Shipping Decisions → Promise vs Profit → Try Example. The current synthetic standard choice estimates RM27 contribution and misses the recorded promise. The eligible faster choice estimates RM20 and can fit the promise. The recorded target is RM22.</p>
+    <p><b>Review:</b> Read Courier Comparison &amp; Risks, then Customer Promise vs Profit Trade-off. The RM7 difference protects delivery timing at the cost of falling RM2 below target. An ETA is an estimate.</p>
+    <p><b>Act:</b> Consider requesting approval for the faster service or reviewing a revised commitment. A confirmed seller decision is recorded in history. Customer contact and booking require their own authorised actions.</p>
+  </section>
+  <section class="scenario">
+    <h3>Shipping Verification &nbsp;·&nbsp; HM-SRC-WEIGHT</h3>
+    <p><b>Open:</b> Shipping Decisions → Shipping Verification → Try Example. A 2 kg order-management record conflicts with a quotation assessed at 1 kg.</p>
+    <p><b>Review:</b> Locate the conflicting fields and source references in Shipping Verification Result. For other records, check missing inputs, expired quotes, charge discrepancies and booking conflicts.</p>
+    <p><b>Act:</b> Verify parcel measurements and save corrected evidence or obtain a current quote. The record shows the next verification result. Readiness and any protected shipping decision need their respective approval. A conflicting quote can stay blocked until it is replaced.</p>
+  </section>
+  <p class="ftr">2 &nbsp; / &nbsp; Comparison, promise and source verification</p>
+</article>
+<article class="sheet">
+  <header><p>SELLER WORKSPACE &nbsp; | &nbsp; ORDER FOLLOW-UP</p><h1>Protect contribution and track outcomes</h1></header>
+  <section class="scenario">
+    <h3>Per-Order Profitability &nbsp;·&nbsp; HM-SRC-LOSS</h3>
+    <p><b>Open:</b> Shipping Decisions → Per-Order Profitability → Try Example. The synthetic order records RM65 in item sales and RM69 in product cost before other adjustments. Review documented revenue, shipping, direct costs, margin, contribution and the seller target.</p>
+    <p><b>Act:</b> Verify the recorded costs and review the shortfall. Save corrections where supported. The current assessment and any approved decision are recorded with the order. Unknown costs can make the result unverifiable. Contribution estimates differ from audited net profit.</p>
+  </section>
+  <section class="scenario">
+    <h3>Corrective Decision Planner &nbsp;·&nbsp; HM-V6-PROMISE</h3>
+    <p><b>Open:</b> Shipping Decisions → Corrective Decision Planner → Try Example. Review the synthetic deadline conflict and RM27 to RM20 trade-off against the RM22 floor.</p>
+    <p><b>Act:</b> Open Review approvals and actions to see the supported choices. A seller can request approval for an eligible service after reading its impact. Approve or reject the proposal explicitly. Expect a decision-history entry. Check for reapproval when cost, quote or promise evidence changes. No courier request is sent by opening the example.</p>
+  </section>
+  <section class="scenario">
+    <h3>Tracking Exceptions &nbsp;·&nbsp; HM-V6-TRACKING</h3>
+    <p><b>Open:</b> Shipping Decisions → Tracking Exceptions → Try Example, or select the saved order in Shipments &amp; Tracking. The synthetic booking includes a recorded pickup scan followed by a delay exception.</p>
+    <p><b>Review and act:</b> Check the current status, latest event, ETA and next action. Use supported courier requests in Approve, Act &amp; Monitor and verify any customer update. A demo response appears in the request and activity records after authorised action. The imported booking is historical demo evidence. Check the saved courier and avoid duplicate booking.</p>
+  </section>
+  <h2>Use the attention queue</h2>
+  <p>Open Orders &amp; Attention to filter All Orders, Needs Attention, Promise Risk, Profit Risk, Requires Review or Booked. Search by order, courier or recipient. Use Back to List to return to the same view. For an unbooked selected courier, Compare Alternatives keeps the current choice while you review new options.</p>
+  <p class="ftr">3 &nbsp; / &nbsp; Profitability, corrective decisions and tracking</p>
+</article>
+<article class="sheet">
+  <header><p>OPERATIONS WORKSPACE &nbsp; | &nbsp; DRIVER &amp; FLEET</p><h1>Plan a source-backed recovery</h1></header>
+  <section class="scenario">
+    <h3>Vehicle Breakdown &nbsp;·&nbsp; ST-INC-BRK-07</h3>
+    <p><b>Open:</b> Recovery Plans → Vehicle Breakdown → Try Example. Two linked synthetic shipments weigh 18 kg and 14 kg. Inspect their original vehicle, route, transfer point and SLA.</p>
+    <p><b>Review:</b> Check ST-DR-12 / ST-VAN-12 and route ST-RTE-11 in the fresh example. The 20 kg van is rejected for the 32 kg load. Verify the transfer evidence, duty and constraints before reading the dependent recovery steps.</p>
+    <p><b>Act:</b> Use Review &amp; Approve Recovery. Verify situation and dependencies before approving a specific reassignment. A supported mock request can record the assignment, route and revised ETA in the demo shipment history. Physical handover still requires a scan.</p>
+  </section>
+  <section class="scenario">
+    <h3>Driver Reassignment &nbsp;·&nbsp; ST-SAMPLE-DRIVER</h3>
+    <p><b>Open:</b> Recovery Plans → Driver Reassignment → Try Example. The linked shipment weighs 12 kg and the original driver is unavailable.</p>
+    <p><b>Review and act:</b> Compare the available driver and vehicle IDs, remaining payload, qualification, duty and transfer evidence. Inspect the exclusions. A recorded approval is required for the supported assignment. The resulting mock response records the reassignment. If source evidence is stale, refresh or escalate.</p>
+  </section>
+  <section class="scenario">
+    <h3>Rerouting &nbsp;·&nbsp; ST-SAMPLE-DELAY</h3>
+    <p><b>Open:</b> Recovery Plans → Rerouting → Try Example. The delayed 5 kg shipment has current route ST-RTE-10. The verified alternative ST-RTE-11 is 25 km and 230 minutes in the demo source, compared with 360 minutes on the current route.</p>
+    <p><b>Review and act:</b> Check both stop sequences, failed constraints and affected ETA. A verified operator must approve the supported route action. A successful mock response records the route and an ETA estimate. Road, payload and available-window restrictions can invalidate routes. Route cost is unavailable for this candidate.</p>
+  </section>
+  <section class="scenario">
+    <h3>No Feasible Recovery &nbsp;·&nbsp; ST-SAMPLE-CAPACITY</h3>
+    <p><b>Open:</b> Recovery Plans → No Feasible Recovery → Try Example. No candidate covers the single 170 kg load in the synthetic evidence. Review rejected candidates and escalate for a suitable resource. An authorised escalation can be recorded. A blocked reassignment stays unavailable.</p>
+  </section>
+  <p class="ftr">4 &nbsp; / &nbsp; Fleet, routing and feasibility</p>
+</article>
+<article class="sheet">
+  <header><p>OPERATIONS WORKSPACE &nbsp; | &nbsp; PARCEL &amp; SERVICE</p><h1>Investigate incidents and capacity</h1></header>
+  <section class="scenario">
+    <h3>Missing Parcel &nbsp;·&nbsp; ST-SAMPLE-TRACE</h3>
+    <p><b>Open:</b> Recovery Plans → Missing Parcel → Try Example. Read the synthetic tracking gap, last confirmed scan, last facility, tracing team and any missing handover or proof-of-delivery evidence.</p>
+    <p><b>Act:</b> Document the search, then follow the evidence-based escalation or claims sequence. Record any protected action through the approval stage. The expected demo outcome is a trace or escalation entry; parcel location still requires evidence.</p>
+  </section>
+  <section class="scenario">
+    <h3>Damaged Parcel &nbsp;·&nbsp; ST-SAMPLE-DAMAGE</h3>
+    <p><b>Open:</b> Recovery Plans → Damaged Parcel → Try Example. A synthetic crushed-carton report prompts evidence collection, inspection and a claims review.</p>
+    <p><b>Act:</b> Attach supporting records where storage permits, record inspection, then approve the supported claims step. The demo case records inspection and claim-review results. Compensation and customer sending require their own confirmation.</p>
+  </section>
+  <section class="scenario">
+    <h3>Hub Congestion and Capacity Shortage</h3>
+    <p><b>Open:</b> Use Hub Congestion (ST-OPS-HUB-01) for the Subang queue and reserve slots. Use Capacity Shortage (ST-OPS-CAP-01) for a linked 110 kg affected load.</p>
+    <p><b>Review and act:</b> Confirm queue policy, capacity, available equipment and uncovered shipments. A permitted reserve-lane action or approved escalation can be recorded. A partial allocation requires dispatcher review before any operational commitment. Missing or stale sources can block recommendations.</p>
+  </section>
+  <h2>Analyse an incident batch</h2>
+  <p>Open Incident Queue and preview the CSV/PDF batch before importing. Review High, Medium, Low, Requires Review or Pending Action. Open a case to read its ranked rationale and supported strategy. The Recovery Plans explorer also includes Delivery Delay, Failed Delivery, Wrong Address / Wrong Delivery, Return / Refusal and SLA Escalation. Each displays recommendations based on that case's evidence.</p>
+  <p class="ftr">5 &nbsp; / &nbsp; Parcel investigation, hub, capacity and batches</p>
+</article>
+<article class="sheet">
+  <header><p>BOTH WORKSPACES &nbsp; | &nbsp; APPROVAL &amp; SUPPORT</p><h1>Approve, communicate and get help</h1></header>
+  <h2>Record and monitor an authorised action</h2>
+  <ol>
+    <li>Open the record and read the issue, impact, evidence and applicable alternatives.</li>
+    <li>Open Review approvals and actions (SME) or Review &amp; Approve Recovery (Logistics). Verify required evidence and follow any prerequisites in order.</li>
+    <li>Approve the specific action, then submit a separate execution request where the workflow requires it. Review the outcome in the record and Activity &amp; History.</li>
+  </ol>
+  <p>Distinguish proposed, approved, pending provider confirmation, and confirmed. Demo confirmation records a mock response. Real execution requires its configured provider. Never assume success from a pending request.</p>
+  <h2>Use WhatsApp, Gmail or Copy</h2>
+  <p>Open the contextual Customer Response Draft. Generate or refresh it, verify the case facts and recipient, then save and approve the draft. Use a verified international phone number for WhatsApp or an email address for Gmail. Copy the approved text or open the supported prefilled composer. The status Opened externally records that the compose window opened. Confirm sending and any receipt in the external app.</p>
+  <h2>Use the floating assistant</h2>
+  <table>
+    <tr><th>SME</th><td>Ask “Why is my promise at risk?” Expect the recorded commitment, the current ETA or missing evidence, and the consequence. Ask “Why is the faster service below my target?” Expect the saved contribution comparison and the approval boundary.</td></tr>
+    <tr><th>Logistics</th><td>Ask “Why was this driver selected?” Expect saved payload and eligibility evidence or blockers. Ask “Why is this route not feasible?” Expect constraints or unavailable facts, plus the next verification step.</td></tr>
+  </table>
+  <p>Open an order or incident first to give the assistant relevant context. Check the provider label and verify the answer against the decision. Optional AI unavailability still leaves persisted analyses accessible. Demo answers can use deterministic guidance.</p>
+  <h2>Replay the tour or search Help</h2>
+  <p>Use Help → Restart Guided Tour for the current role. The six steps cover the overview, feature destination, one example, decision or strategy, comparison or resources, then approval and monitoring. Use Next, Back, Skip Tour or Finish. Search Help for a feature and use Open feature or Try related example where available.</p>
+  <p class="ftr">6 &nbsp; / &nbsp; Approval, customer communication, assistant and tour</p>
+</article>
+<article class="sheet">
+  <header><p>TEAM WALKTHROUGH &nbsp; | &nbsp; TROUBLESHOOTING</p><h1>Demonstrate the complete workflow</h1></header>
+  <h2>A short team or judging walkthrough</h2>
+  <ol>
+    <li>Open the SME workspace. Point out Overview metrics and the filters in Orders &amp; Attention.</li>
+    <li>Open Shipping Decisions and try Compare Couriers. Read the complete comparison and quote evidence in the same decision view.</li>
+    <li>Try Promise vs Profit and show RM27 versus RM20 against the RM22 target. Review the recommendation and approval boundary.</li>
+    <li>Try Shipping Verification for the 2 kg versus 1 kg conflict. Use Shipments &amp; Tracking to review the booked tracking example once loaded.</li>
+    <li>Switch to Logistics. Open Recovery Plans and try Vehicle Breakdown. Check the 32 kg load, original assignments, feasible replacement and rejected candidates.</li>
+    <li>Try Rerouting, then No Feasible Recovery. Explain why the two cases lead to different permitted actions. Show Activity &amp; History and how a confirmed mock result is labelled.</li>
+    <li>Use Help to replay either guided tour or open this manual. Show one role-aware assistant question with the matching record selected.</li>
+  </ol>
+  <h2>Common errors and next checks</h2>
+  <table>
+    <tr><th>No matching records</th><td>Clear search and filters. Choose a matching existing record or use Try Example. Import a supported record if the queue is empty.</td></tr>
+    <tr><th>Service unavailable</th><td>Retry the failed request. For persistent hosted errors, check Vercel logs, environment scope and the configured database URL and credentials.</td></tr>
+    <tr><th>Example fails to load</th><td>Use Retry Example and check the displayed cause. Confirm the saved reference belongs to the correct synthetic source. Ask the team to check persistent errors.</td></tr>
+    <tr><th>Quote cannot be verified</th><td>Review the recorded evidence, measurements, totals and quote validity. Obtain current evidence before approval.</td></tr>
+    <tr><th>No feasible driver or route</th><td>Read the failed duty, capacity, time window and source checks, and use the supported escalation path.</td></tr>
+    <tr><th>Approval unavailable</th><td>Review the prior step, pending provider status and evidence requirements. Reconfirm a changed decision.</td></tr>
+    <tr><th>Bedrock unavailable</th><td>Use the stored analysis and labelled demo guidance. Check provider configuration if live answers are required.</td></tr>
+  </table>
+  <div class="note"><p>Example outcomes describe initial synthetic inputs. Reused records can show earlier actions. Hosted logistics attachment storage and live providers require their own integration. Avoid private customer data in the public demo.</p></div>
+  <p class="ftr">7 &nbsp; / &nbsp; Team demonstration and troubleshooting</p>
+</article>
+</main>
+</html>
