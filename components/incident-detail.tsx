@@ -29,6 +29,7 @@ type Recovery = DetailedRecovery & { changed?: boolean };
 export type IncidentActions = (name: string, value: string, protectedAction?: boolean, confirmed?: boolean) => Promise<Incident | undefined>;
 
 const label = (value: string) => value.toLowerCase().replaceAll("_", " ").replace(/^./, (char) => char.toUpperCase());
+const scoreTone = (value: number | null) => value === null ? "slate" : value >= 60 ? "green" : value >= 25 ? "orange" : "red";
 const statusTone: Record<OptionStatus, "green" | "orange" | "red" | "slate"> = {
   FEASIBLE: "green", REQUIRES_VERIFICATION: "orange", INELIGIBLE: "red", NO_FEASIBLE_OPTION: "red", UNKNOWN: "slate",
 };
@@ -296,12 +297,16 @@ function OptionCard({ option, expanded, select, incident, detail, busy, action, 
           <b className="break-words">Option {option.id} · {option.name}</b>
           {option.recommended && <Badge tone="blue">Recommended</Badge>}
           <Badge tone={statusTone[option.status]}>{optionStatusLabels[option.status]}</Badge>
-          {compact && <Badge tone={wasRejected && !isActive ? "red" : "green"}>{compact}</Badge>}
+          <Badge tone={scoreTone(option.score.value)}>{option.score.value === null ? "Not scored" : `Confidence ${option.score.value}/100`}</Badge>
+          {compact &&<Badge tone={wasRejected && !isActive ? "red" : "green"}>{compact}</Badge>}
         </span>
         <span className="mt-1 block text-slate-700">{option.summary}</span>
         {option.impact && <span className="mt-1 block"><b>Impact:</b> {option.impact}</span>}
         {option.resources.length > 0 && <span className="mt-1 block"><b>Key resources:</b> {option.resources.join(" · ")}</span>}
         <span className="mt-1 block text-slate-600"><b>{option.status === "FEASIBLE" ? "Why" : "Why not"}:</b> {option.reason}</span>
+        {option.score.value !== null && <span className="mt-1 block text-xs text-slate-600">
+          <b>Score:</b> {option.score.parts.map(({ label, points, max }) => `${label} ${points}/${max}`).join(" + ")} = {option.score.value}/100 · rule-based, not an AI estimate
+        </span>}
       </span>
       <ChevronDown aria-hidden="true" className={`mt-1 h-4 w-4 shrink-0 transition ${expanded ? "rotate-180" : ""}`} />
     </button>

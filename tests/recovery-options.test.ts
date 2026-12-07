@@ -103,6 +103,22 @@ describe("vehicle breakdown (LOG-01 fleet)", () => {
     expect(byId(set, "D").status).not.toBe("FEASIBLE"); // a full replacement exists, so no split is needed
   });
 
+  it("scores every option by rule and recommends the highest score", () => {
+    const best = Math.max(...set.options.map(({ score }) => score.value ?? -1));
+    expect(byId(set, "C").score.value).toBe(best);
+    expect(set.options.filter(({ score }) => score.value === best)).toHaveLength(1);
+    for (const option of set.options) {
+      const value = option.score.value!;
+      expect(value).toBe(option.score.parts.reduce((sum, { points }) => sum + points, 0));
+      if (option.status === "FEASIBLE") expect(value).toBeGreaterThanOrEqual(60);
+      else expect(value).toBeLessThan(60);
+    }
+  });
+
+  it("leaves options unscored when the evidence could not be evaluated", () => {
+    expect(unevaluatedOptions("breakdown", "van broke down").options.every(({ score }) => score.value === null)).toBe(true);
+  });
+
   it("reports No Feasible Option when the candidate search finds nobody", () => {
     const blocked = assessRecoveryOptions(context("breakdown", { fleet: log01Fleet({ unavailable: ["DRV-012", "DRV-018", "DRV-023"] }), capabilities: ["driver", "route", "eta", "transfer", "split"] }));
     expect(byId(blocked, "B").status).toBe("NO_FEASIBLE_OPTION");

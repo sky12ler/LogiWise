@@ -904,7 +904,44 @@ export type OptionAssessment = {
   customer: string;
   caseAction: OptionDefinition["caseAction"] | null;
   recommended: boolean;
+  /** Rule-based confidence score (0–100) computed from the checks above; null when the option was not evaluated. */
+  score: OptionScore;
 };
+
+export type OptionScore = { value: number | null; parts: { label: string; points: number; max: number }[] };
+
+const notScored: OptionScore = { value: null, parts: [] };
+
+/**
+ * Rule-based confidence score. It is derived only from the evaluated checks and the playbook order, never from an AI estimate.
+ * Feasible 60–100 (60 for passing every required check, up to +25 playbook preference, up to +15 verified evidence);
+ * requires verification 25–55; ineligible or no feasible option 0–20. A feasible option therefore always outscores the rest.
+ */
+export function scoreOption(checks: CheckResult[], status: OptionStatus, position: number, count: number): OptionScore {
+  if (status === "UNKNOWN") return notScored;
+  const required = checks.filter(({ advisory }) => !advisory);
+  const passed = required.filter(({ status: value }) => value === "PASS").length;
+  const passRatio = required.length ? passed / required.length : 1;
+  if (status === "INELIGIBLE" || status === "NO_FEASIBLE_OPTION") {
+    const points = Math.round(20 * passRatio);
+    return { value: points, parts: [{ label: `Required checks passed (${passed} of ${required.length}); a check failed`, points, max: 20 }] };
+  }
+  if (status === "REQUIRES_VERIFICATION") {
+    const points = Math.round(30 * passRatio);
+    return { value: 25 + points, parts: [{ label: "Needs verification", points: 25, max: 25 }, { label: `Required checks passed (${passed} of ${required.length})`, points, max: 30 }] };
+  }
+  const preference = count > 1 ? Math.round(25 * (count - 1 - position) / (count - 1)) : 25;
+  const verified = checks.length ? checks.filter(({ status: value }) => value === "PASS").length : 0;
+  const evidence = checks.length ? Math.round(15 * verified / checks.length) : 15;
+  return {
+    value: 60 + preference + evidence,
+    parts: [
+      { label: `All ${required.length} required checks passed`, points: 60, max: 60 },
+      { label: `Playbook preference (${position + 1} of ${count})`, points: preference, max: 25 },
+      { label: `Evidence verified (${verified} of ${checks.length} checks)`, points: evidence, max: 15 },
+    ],
+  };
+}
 
 export type RecoveryOptionSet = {
   rootCause: { key: RootCauseKey; label: string };
@@ -946,15 +983,23 @@ export function assessRecoveryOptions(ctx: OptionContext): RecoveryOptionSet {
       id: option.id, conditionId: `opt:${option.id}`, name: option.name, summary: option.summary, kind: option.kind, status, checks,
       reason: status === "FEASIBLE" ? `All ${checks.filter(({ advisory }) => !advisory).length} required checks passed.` : blocking.map(({ label, detail }) => `${label}: ${detail}`).join(" "),
       impact: option.impact?.(ctx) ?? null, resources: option.uses?.(ctx) ?? [], steps: stepView(option), views: option.views,
-      approval: option.approval, customer: option.customer, caseAction: option.caseAction ?? null, recommended: false,
+      approval: option.approval, customer: option.customer, caseAction: option.caseAction ?? null, recommended: false, score: notScored,
     };
   });
-  const rank = (id: string) => definition.order.indexOf(id as OptionDefinition["id"]);
-  const best = evaluated.filter(({ status }) => status === "FEASIBLE").sort((a, b) => rank(a.id) - rank(b.id))[0];
+  const rank = (id: string) => {
+    const index = definition.order.indexOf(id as OptionDefinition["id"]);
+    return index < 0 ? Number.MAX_SAFE_INTEGER : index;
+  };
+  const byPreference = [...evaluated].sort((a, b) => rank(a.id) - rank(b.id));
+  for (const option of evaluated) option.score = scoreOption(option.checks, option.status, byPreference.indexOf(option), evaluated.length);
+  const scoreOf = (option: OptionAssessment) => option.score.value ?? -1;
+  // The recommendation is the verified option with the highest score; playbook preference breaks ties.
+  const feasible = evaluated.filter(({ status }) => status === "FEASIBLE").sort((a, b) => scoreOf(b) - scoreOf(a) || rank(a.id) - rank(b.id));
+  const best = feasible[0];
   if (best) {
     best.recommended = true;
-    const others = evaluated.filter(({ id, status }) => id !== best.id && status === "FEASIBLE");
-    best.reason = `${best.reason} Highest-preference verified option for this ${categoryLabel(ctx.categoryKey)}${others.length ? `, ahead of ${list(others.map(({ id, name }) => `${id} ${name}`))}` : ""}.`;
+    const others = feasible.slice(1);
+    best.reason = `${best.reason} Highest confidence score (${best.score.value}/100) among verified options for this ${categoryLabel(ctx.categoryKey)}${others.length ? `, ahead of ${list(others.map(({ id, name, score }) => `${id} ${name} (${score.value})`))}` : ""}.`;
   }
   const pending = evaluated.some(({ status }) => status === "REQUIRES_VERIFICATION");
   const outcome = best ? "RECOMMENDED" : pending ? "REQUIRES_VERIFICATION" : "NO_FEASIBLE_OPTION";
@@ -976,6 +1021,7 @@ export function unevaluatedOptions(categoryKey: CategoryKey, causeText: string, 
       checks: option.checks.map((label) => ({ label, status: "UNKNOWN", detail: "Not evaluated: operational evidence is unavailable." })),
       reason: "Retry operational evidence or investigate manually. Resource-dependent execution is blocked.", impact: null, resources: [],
       steps: stepView(option), views: option.views, approval: option.approval, customer: option.customer, caseAction: option.caseAction ?? null, recommended: false,
+      score: notScored,
     })),
   };
 }
