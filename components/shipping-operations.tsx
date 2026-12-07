@@ -20,6 +20,7 @@ import type { quotationReview } from "@/lib/quotation-reviews";
 import { EvidenceFields, QuotationOutput, verificationLabels } from "./shipping-output";
 import { ShipmentBoard } from "./shipment-lifecycle";
 import { NextStep } from "./next-step";
+import { AiCaseAnalysis } from "./ai-insight";
 import { AuditTable } from "./audit-table";
 import { smeAuditEntries } from "@/lib/audit-trail";
 
@@ -472,6 +473,7 @@ function OrderDecision({ order, close, busy, error, notice, runAction, refresh, 
       <div className="mb-3 flex flex-wrap gap-2">{isExample && <Badge tone="orange">Synthetic order example</Badge>}<Badge tone={statusTone(row.resolution)}>{statusText[row.resolution]}</Badge><Badge tone="blue">{phaseLabels[row.phase]} · {statusText[row.execution] ?? row.execution}</Badge>{order.held && <Badge tone="orange">On hold</Badge>}</div>
       {(error || notice) && <p role={error ? "alert" : "status"} className={`mb-4 rounded-xl p-3 text-sm ${error ? "bg-red-50 text-red-800" : "bg-emerald-50 text-emerald-800"}`}>{error || notice}</p>}
       <AiAnalysis analysis={order.analysis} booked={!changeable} />
+      <AiCaseAnalysis key={order.id} url={`/api/orders/${order.id}/ai-analysis`} title="AI explanation and next steps" />
       <NextStep order={order} row={row} busy={busy} act={act} openEditor={openEditor} openCompare={openCompare} chosen={chosen} clearChosen={() => setChosen(null)} customerUpdate={customerUpdate} />
       {changeable ? brief : <details className="my-4 rounded-2xl border border-slate-200 bg-surface p-4"><summary className="cursor-pointer font-bold">Original shipping decision and profitability</summary>{brief}</details>}
       {editing && <section id="order-correction" tabIndex={-1} className="decision-anchor my-4"><OrderForm order={order} busy={busy} cancel={() => setEditing(false)} save={async (fields) => { if (await runAction("EDIT", undefined, fields)) { setEditing(false); focusSection("order-title"); } }} /></section>}

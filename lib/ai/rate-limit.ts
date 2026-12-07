@@ -1,0 +1,28 @@
+/**
+ * In-memory limit on AI calls per client, to protect the Bedrock budget.
+ * It is per server process: with several instances, each keeps its own count.
+ */
+const windows = new Map<string, number[]>();
+
+export const aiLimit = { requests: 10, windowMs: 60_000 };
+
+export function clientKey(request: Request) {
+  return request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || request.headers.get("x-real-ip") || "local";
+}
+
+/** Returns the seconds to wait when the limit is reached, otherwise 0 and records the call. */
+export function takeAiSlot(key: string, now = Date.now()) {
+  const recent = (windows.get(key) ?? []).filter((time) => now - time < aiLimit.windowMs);
+  if (recent.length >= aiLimit.requests) {
+    windows.set(key, recent);
+    return Math.ceil((aiLimit.windowMs - (now - recent[0])) / 1000);
+  }
+  recent.push(now);
+  windows.set(key, recent);
+  if (windows.size > 5000) windows.clear();
+  return 0;
+}
+
+export function rateLimited(retryAfter: number) {
+  return Response.json({ error: `Too many AI requests. Try again in ${retryAfter} seconds.` }, { status: 429, headers: { "Retry-After": String(retryAfter) } });
+}

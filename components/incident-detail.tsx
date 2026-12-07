@@ -20,6 +20,8 @@ import { ResourcePanels, useRecoveryDetails } from "./detailed-recovery";
 import { CandidateComparison, ClassificationGrid, DriverAvailabilityDemo, FeasibilityPanel, PriorityBreakdown } from "./recovery-lifecycle";
 import { ExecutionSteps } from "./resolution-plan";
 import { CustomerCommunicationPanel } from "./customer-communication";
+import { AiCaseAnalysis, AiCategorySuggestion } from "./ai-insight";
+import { classifierTrigger } from "@/lib/agents/classifier-trigger";
 
 type Incident = BootstrapData["incidents"][number];
 type Recovery = DetailedRecovery & { changed?: boolean };
@@ -102,6 +104,9 @@ export function IncidentDetail({ incident, busy, action, attach, refresh, back, 
     {/* 2. AI incident assessment */}
     <Assessment incident={incident} detail={detail} busy={busy} resolved={resolved} attach={attach} editFacts={editFacts} action={action} />
 
+    {/* 2b. Nova analysis: explains the rule result and suggests a working order. It never changes priority or steps. */}
+    {!resolved && <AiCaseAnalysis key={incident.id} url={`/api/incidents/${incident.id}/ai-analysis`} />}
+
     {/* Evidence failure: assessment stays, feasibility is UNKNOWN, resource-dependent execution is blocked. */}
     {!detail && <div role={recovery.error ? "alert" : "status"} className="decision-warning">
       <p className="font-semibold">{recovery.error ? recovery.error : "Loading recovery options and operational evidence…"}</p>
@@ -181,6 +186,7 @@ function Assessment({ incident, detail, busy, resolved, attach, editFacts, actio
   const assessment = detail?.assessment;
   const attachmentNeeded = review.length > 0 || /damaged|missing parcel/i.test(incident.category);
   const [category, setCategory] = useState("");
+  const aiClassify = classifierTrigger(incident);
   const rows: [string, string][] = assessment ? [
     ["What happened", assessment.happened], ["Root cause", assessment.cause], ["Operational impact", assessment.impact],
     ...(assessment.shipments ? [["Affected shipments", assessment.shipments] as [string, string]] : []), ["SLA risk", assessment.sla], ["Why this priority", priorityReason],
@@ -214,6 +220,7 @@ function Assessment({ incident, detail, busy, resolved, attach, editFacts, actio
         <p className="mt-1 text-xs text-slate-600">Reclassifying supersedes any active plan and re-evaluates the options for the new category.</p>
       </details>
     </div>}
+    {aiClassify && <AiCategorySuggestion key={incident.id} incidentId={incident.id} current={incident.category} busy={busy} apply={(next) => void action("RECLASSIFY", next, true)} />}
   </section>;
 }
 
