@@ -1,18 +1,20 @@
 import { actionRegistry } from "./action-registry";
+import { requiredItems } from "./feasibility";
 import {
-  allPlanSteps, categoryDefinition, incidentCategories, reviewSteps, selectCondition,
+  allPlanSteps, catalogueSteps, categoryDefinition, incidentCategories, reviewSteps, selectCondition,
   type ConditionFacts, type FeasibilityState, type PlanStep, type RecoveryCapability,
 } from "./incident-taxonomy";
 import { playbookResources } from "./operational-sources";
+import { optionCondition } from "./recovery-options";
 import { documentedCapabilities, providerCaseOptions, sourceEvidence } from "./recovery-evidence";
 
 export type { RecoveryCapability, PlanStep };
 export { incidentCategories };
 
-export const resolutionStepIds = new Set<string>([...allPlanSteps, ...reviewSteps].map(({ id }) => id));
+export const resolutionStepIds = new Set<string>([...allPlanSteps, ...reviewSteps, ...catalogueSteps].map(({ id }) => id));
 export const manualReviewSteps = new Set(reviewSteps.map(({ id }) => id));
 /** Steps whose results change an operational record. They stay completed after a replan. */
-export const operationalStepIds = new Set(allPlanSteps.filter(({ action }) => action && actionRegistry[action].operational).map(({ id }) => id));
+export const operationalStepIds = new Set([...allPlanSteps, ...catalogueSteps].filter(({ action }) => action && actionRegistry[action].operational).map(({ id }) => id));
 
 type CaseInput = {
   category: string;
@@ -43,7 +45,9 @@ export function staticConditionFacts(incident: CaseInput): ConditionFacts {
 
 export function buildResolutionPlan(incident: CaseInput, facts?: ConditionFacts) {
   const definition = categoryDefinition(incident.category);
-  const condition = definition ? selectCondition(definition, facts ?? staticConditionFacts(incident), facts ? null : incident.recoveryCondition) : undefined;
+  // A recovery option chosen by the operator is stored as an "opt:X" condition and replaces the action-matrix row.
+  const chosenOption = definition && !facts ? optionCondition(definition.key, incident.recoveryCondition) : undefined;
+  const condition = chosenOption ?? (definition ? selectCondition(definition, facts ?? staticConditionFacts(incident), facts ? null : incident.recoveryCondition) : undefined);
   const operational = playbookResources(incident.category, incident.trackingId);
   const missing = [
     !incident.trackingId.trim() && (!incident.sourceReference || /without (?:a )?tracking|no tracking (?:id|reference)|tracking (?:id|reference) (?:missing|unavailable)/i.test(incident.description)) && "tracking reference",
@@ -70,7 +74,9 @@ export function buildResolutionPlan(incident: CaseInput, facts?: ConditionFacts)
     checks,
     steps: checks.length ? reviewSteps : conditionalSteps,
     conditionalSteps,
-    feasibilityItems: definition?.feasibility ?? [],
+    // An option may use resources outside the category's default checklist (for example a driver for a delay).
+    feasibilityItems: [...new Set([...(definition?.feasibility ?? []), ...(chosenOption ? requiredItems(chosenOption.steps) : [])])],
+    optionId: chosenOption ? chosenOption.id.slice(4) : null,
     decisions: definition?.decisions ?? null,
     monitoring: definition?.monitoring ?? "",
     closure: definition?.closure ?? "",

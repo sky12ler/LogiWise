@@ -1,10 +1,11 @@
 import type { Prisma } from "@logiwise/prisma";
 import { fleetContext, type FleetContext, type FleetSelection } from "./demo-fleet";
 import { feasibilityChecklist, feasibilityState } from "./feasibility";
-import { classifyIncident, type ConditionFacts } from "./incident-taxonomy";
+import { classifyIncident, classifyReportedCategory, type CategoryKey, type ConditionFacts } from "./incident-taxonomy";
 import { playbookResources } from "./operational-sources";
 import { assessPriority, priorityDetailOf, priorityPinned, type PriorityContext } from "./priority";
-import { providerCaseOptions, sourceEvidence } from "./recovery-evidence";
+import { assessRecoveryOptions, incidentAssessment, type OptionContext } from "./recovery-options";
+import { documentedCapabilities, providerCaseOptions, sourceEvidence } from "./recovery-evidence";
 import { buildResolutionPlan, executionStatus, operationalStepIds, resolutionProgress, staticConditionFacts, type ResolutionPlanModel } from "./resolution-plan";
 
 export type PlanSelection = FleetSelection & {
@@ -35,7 +36,45 @@ export type EvaluationIncident = {
   actions: { actionType: string; details: string; approvalState: string }[];
   evidences?: unknown[];
   communications?: unknown[];
+  incidentNumber?: string;
+  priority?: string;
+  slaRisk?: string;
+  intakeSource?: string | null;
 };
+
+function draftFacts(communications: unknown[] | undefined) {
+  const draft = communications?.[0] as { approvalState?: string; communication?: unknown } | undefined;
+  const details = (draft?.communication ?? {}) as { email?: string | null; phone?: string | null; verifiedAt?: string | null };
+  return { contact: Boolean(details.verifiedAt && (details.email || details.phone)), approved: draft?.approvalState === "APPROVED" };
+}
+
+/** Verified facts for the recovery option registry, derived from the same evidence as the plan. */
+function optionContext(incident: EvaluationIncident, parts: {
+  fleet: FleetContext; resources: ReturnType<typeof playbookResources>; providerOptions: ReturnType<typeof providerCaseOptions>;
+  plan: ResolutionPlanModel; progress: ReturnType<typeof resolutionProgress>; classification: ReturnType<typeof classifyIncident>; remainingMinutes: number | null;
+}): OptionContext {
+  const { fleet, resources, plan, progress, classification } = parts;
+  const source = sourceEvidence(incident.trackingId);
+  const draft = draftFacts(incident.communications);
+  return {
+    categoryKey: plan.categoryKey as CategoryKey, incidentNumber: incident.incidentNumber ?? incident.id, trackingId: incident.trackingId,
+    text: `${incident.description} ${incident.customerImpact || ""} ${incident.shipmentStatus}`.toLowerCase(),
+    causeText: `${incident.description} ${incident.customerImpact || ""}`.toLowerCase(),
+    shipmentStatus: incident.shipmentStatus.trim(), incidentStatus: incident.status, priority: incident.priority ?? "REQUIRES_REVIEW", slaRisk: incident.slaRisk ?? "UNKNOWN",
+    slaMinutesRemaining: parts.remainingMinutes, reportedHoursAgo: (Date.now() - incident.createdAt.getTime()) / 3_600_000,
+    source: source ? { event: source.event, facility: source.facility, reason: source.reason, eventAt: source.eventAt, proofOfDelivery: source.proofOfDelivery } : null,
+    evidenceCount: incident.evidences?.length ?? 0, contactChannel: draft.contact, draftApproved: draft.approved,
+    capabilities: documentedCapabilities(incident).capabilities, providerOptions: parts.providerOptions, owner: resources.owner,
+    caseChecks: plan.checks, completed: [...progress.completed],
+    fleet: { mode: fleet.mode, loadKnown: fleet.loadKnown, requiredKg: fleet.requiredKg, zone: fleet.zone, fresh: Boolean(fleet.telemetry?.fresh),
+      shipments: fleet.shipments.map(({ trackingId, weightKg, deadline, routeId }) => ({ trackingId, weightKg, deadline, routeId })),
+      transfer: fleet.transfer, drivers: fleet.drivers, routes: fleet.candidates, currentRoutes: fleet.currentRoutes, replacement: fleet.replacement,
+      recommendedRoute: fleet.recommendedRoute, partial: fleet.partial, breachPredicted: fleet.breachPredicted, currentRouteFeasible: fleet.currentRouteFeasible, unknowns: fleet.unknowns },
+    hubQueue: resources.hubQueue, investigation: resources.investigation, service: resources.service,
+    secondary: classification.secondary, suggestedCategory: (() => { const value = classifyReportedCategory(incident.description); return value === "Other" ? null : value; })(),
+    intakeSource: incident.intakeSource ?? null,
+  };
+}
 
 const activeStatuses = ["ACCEPTED", "APPROVED"];
 const resourceSteps = { driver: ["PREPARE_TRANSFER", "REASSIGN_DRIVER", "ALLOCATE_CAPACITY"], route: ["REROUTE"], partial: ["SPLIT_LOAD"] };
@@ -58,7 +97,7 @@ function proposeSelection(plan: ResolutionPlanModel, fleet: FleetContext, resour
  * Evaluates a case against current evidence. While a plan version is accepted or approved, its condition and
  * selection are frozen and re-checked; otherwise the action-matrix row is chosen from fresh facts.
  */
-export async function evaluateIncident(tx: Prisma.TransactionClient, incident: EvaluationIncident, options: { selection?: PlanSelection | null } = {}) {
+export async function evaluateIncident(tx: Prisma.TransactionClient, incident: EvaluationIncident, options: { selection?: PlanSelection | null; conditionId?: string | null } = {}) {
   const versions = await tx.recoveryPlan.findMany({ where: { incidentId: incident.id }, orderBy: { version: "desc" } });
   const active = versions[0] && activeStatuses.includes(versions[0].status) ? versions[0] : null;
   const frozen = (active?.selection ?? null) as PlanSelection | null;
@@ -74,7 +113,9 @@ export async function evaluateIncident(tx: Prisma.TransactionClient, incident: E
     hub: resources.hubQueue ? { verified: true, fits: resources.hubQueue.priorityCount <= resources.hubQueue.availableSlots } : null,
     service: resources.service ? { verified: true, thresholdMet: remainingMinutes !== null && remainingMinutes <= 240 } : null,
   };
-  const plan = active ? buildResolutionPlan({ ...incident, recoveryCondition: active.condition }) : buildResolutionPlan(incident, facts);
+  // A frozen plan version wins; otherwise an option the operator is choosing; otherwise the action-matrix row from fresh facts.
+  const plan = active ? buildResolutionPlan({ ...incident, recoveryCondition: active.condition })
+    : options.conditionId ? buildResolutionPlan({ ...incident, recoveryCondition: options.conditionId }) : buildResolutionPlan(incident, facts);
   const progress = resolutionProgress(plan, incident.actions);
   const pendingOperational = plan.steps.filter(({ id }) => operationalStepIds.has(id) && !progress.completed.has(id));
   const pending = (ids: string[]) => pendingOperational.some(({ id }) => ids.includes(id));
@@ -125,10 +166,13 @@ export async function evaluateIncident(tx: Prisma.TransactionClient, incident: E
     mandatoryEscalation: Boolean(facts.service?.thresholdMet),
   };
   const priority = assessPriority({ ...incident, customerImpact: incident.customerImpact ?? undefined, slaHours: incident.slaHours ?? undefined }, priorityContext);
+  const context = optionContext(incident, { fleet, resources, providerOptions, plan, progress, classification, remainingMinutes });
   return {
     fleet, plan, progress, checklist, state, selection, selectionIssues, versions, active, resources, providerOptions, classification,
     frozen: Boolean(active), priority, priorityContext,
     executionStatus: status,
+    options: assessRecoveryOptions(context),
+    assessment: incidentAssessment(context, classification.evidence, incident.description),
   };
 }
 

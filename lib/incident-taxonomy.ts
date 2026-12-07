@@ -121,14 +121,21 @@ const stepCatalogue = {
   RECORD_GUIDANCE: { label: "Record the source guidance or packaging feedback", phase: "communicate" },
   APPROVE_MESSAGE: { label: "Review the customer update", phase: "communicate", action: "customer-update", systems: ["CRM", "Gmail", "WhatsApp"], mode: "draft" },
   REQUEST_INFORMATION: { label: "Request the missing incident information", phase: "verify" },
+  // Generic operator-recorded steps. Recovery options override the label with the specific decision or check.
+  VERIFY_FACTS: { label: "Verify the documented facts", phase: "verify" },
+  RECORD_DECISION: { label: "Record the operator decision", phase: "execute" },
+  CONFIRM_OUTCOME: { label: "Record the verified outcome", phase: "monitor" },
 } satisfies Record<string, Omit<PlanStep, "id">>;
 
 export type StepId = keyof typeof stepCatalogue;
-type StepRef = StepId | [StepId, Partial<Pick<PlanStep, "optional" | "after" | "label">>];
+export type StepRef = StepId | [StepId, Partial<Pick<PlanStep, "optional" | "after" | "label">>];
 const steps = (...refs: StepRef[]): PlanStep[] => refs.map((ref) => {
   const [id, override] = Array.isArray(ref) ? ref : [ref, {}];
   return { id, ...stepCatalogue[id], ...override } as PlanStep;
 });
+export const planSteps = steps;
+/** Every step the server can record, including the steps used only by recovery options. */
+export const catalogueSteps = steps(...(Object.keys(stepCatalogue) as StepId[]));
 
 export const reviewSteps = steps("REQUEST_INFORMATION", "REFRESH_SOURCE");
 

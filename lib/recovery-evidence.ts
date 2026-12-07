@@ -78,7 +78,18 @@ export function executeDemoCaseOperation(incident: Parameters<typeof documentedC
   return { status: operation.status, detail: `${operation.label} for ${incident.trackingId} in the demo records. ${option.id} · ${option.detail}${instructions}` } as const;
 }
 
-export function customerReply(category: string, reference: string, facts: { shipmentStatus?: string; trackingSupplied?: boolean; eta?: Date | null; synthetic?: boolean } = {}) {
+export type RecoveryDecision = { stage: "proposed" | "approved" | "in-progress" | "completed"; strategy: string } | null;
+
+/** Customer wording for the recovery decision. It never states that an action happened before it is recorded. */
+export function decisionSentence(decision: RecoveryDecision) {
+  if (!decision) return "";
+  return decision.stage === "proposed" ? ` We are reviewing a recovery option to ${decision.strategy}. We will confirm once it is approved.`
+    : decision.stage === "approved" ? ` We have approved a plan to ${decision.strategy}. Our team is preparing to carry it out, and we will confirm once it is under way.`
+      : decision.stage === "in-progress" ? ` Our team has started work to ${decision.strategy}. We will confirm the updated delivery details once they are verified.`
+        : ` The recovery steps to ${decision.strategy} are recorded, and we are now monitoring the delivery.`;
+}
+
+export function customerReply(category: string, reference: string, facts: { shipmentStatus?: string; trackingSupplied?: boolean; eta?: Date | null; synthetic?: boolean; decision?: RecoveryDecision } = {}) {
   const details = /missing|lost/i.test(category) ? "We received your report that the parcel has not arrived. Its location is still under review. We will check the last available scan and handover records."
     : /damage/i.test(category) ? "Thank you for reporting the damage. Please retain the packaging and share photos of the item and its packaging, if available. We will review the evidence and advise you on the claims process."
       : /failed/i.test(category) ? "We received a report of a failed delivery attempt. Please confirm your delivery address and availability. We will check which redelivery or pickup options are available before confirming a new arrangement."
@@ -89,5 +100,5 @@ export function customerReply(category: string, reference: string, facts: { ship
   const status = facts.shipmentStatus?.trim();
   const reported = status && !/^(unknown|not provided)$/i.test(status) ? ` The case records the shipment status as “${status}”.` : "";
   const eta = facts.eta ? ` The ${facts.synthetic ? "demo " : ""}record estimates arrival on ${new Intl.DateTimeFormat("en-MY", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kuala_Lumpur" }).format(facts.eta)}.` : "";
-  return `Dear customer,\n\nWe are following up on ${facts.trackingSupplied === false ? "case" : "shipment"} ${reference}. ${details}${reported}${eta}\n\nThank you for your patience.\nSwiftTrack Logistics Support`;
+  return `Dear customer,\n\nWe are following up on ${facts.trackingSupplied === false ? "case" : "shipment"} ${reference}. ${details}${reported}${eta}${decisionSentence(facts.decision ?? null)}\n\nThank you for your patience.\nSwiftTrack Logistics Support`;
 }

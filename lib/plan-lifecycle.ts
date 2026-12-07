@@ -52,15 +52,26 @@ export function lifecycleButtons(evaluation: IncidentEvaluation, status: string)
   };
 }
 
-export async function acceptPlan(tx: Prisma.TransactionClient, incident: EvaluationIncident, evaluation: IncidentEvaluation, note: string, override?: { driverId?: string; routeId?: string }): Promise<LifecycleResult> {
+/** An operator-chosen option must be Feasible under the server's own evaluation. Returns the blocking reason, if any. */
+export function optionBlocker(evaluation: IncidentEvaluation, conditionId: string | null | undefined) {
+  if (!conditionId?.startsWith("opt:")) return "";
+  const option = evaluation.options.options.find((entry) => entry.conditionId === conditionId);
+  if (!option) return "This recovery option does not apply to the incident's category and verified cause.";
+  if (option.caseAction) return `${option.name} is a case action, not an executable plan.`;
+  return option.status === "FEASIBLE" ? "" : `Option ${option.id} · ${option.name} is ${option.status.toLowerCase().replaceAll("_", " ")}: ${option.reason}`;
+}
+
+export async function acceptPlan(tx: Prisma.TransactionClient, incident: EvaluationIncident, evaluation: IncidentEvaluation, note: string, override?: { driverId?: string; routeId?: string; optionId?: string }): Promise<LifecycleResult> {
   const buttons = lifecycleButtons(evaluation, incident.status);
   if (!buttons.accept.enabled) return { status: 409, error: buttons.accept.reason };
+  const blocked = optionBlocker(evaluation, evaluation.plan.condition?.id);
+  if (blocked) return { status: 409, error: blocked };
   const { plan } = evaluation;
   let selection: PlanSelection = evaluation.selection;
   let chosen = evaluation;
   if (override?.driverId || override?.routeId) {
     const merged = { ...selection, driverId: override.driverId ?? selection.driverId, routeId: override.routeId ?? selection.routeId };
-    chosen = await evaluateIncident(tx, incident, { selection: merged });
+    chosen = await evaluateIncident(tx, incident, { selection: merged, conditionId: plan.condition?.id?.startsWith("opt:") ? plan.condition.id : null });
     if (chosen.fleet.preferenceIssues.length) return { status: 409, error: `The chosen option is not eligible. ${chosen.fleet.preferenceIssues.join(" ")}` };
     selection = { ...merged, vehicleId: chosen.fleet.replacement?.vehicleId ?? merged.vehicleId };
   }
@@ -73,7 +84,8 @@ export async function acceptPlan(tx: Prisma.TransactionClient, incident: Evaluat
     },
   });
   const targets = [selection.driverId, selection.vehicleId, selection.routeId, selection.partialDriverId, selection.hubQueue, selection.policyId].filter(Boolean).join(" + ");
-  return { planVersion: version, details: `${plan.key}\nAccepted plan v${version}: ${plan.title}${targets ? ` · ${targets}` : ""}. ${note}`.trim(), data: { recoveryCondition: plan.condition?.id ?? null } };
+  const option = plan.optionId ? `option ${plan.optionId} · ` : "";
+  return { planVersion: version, details: `${plan.key}\nAccepted ${option}plan v${version}: ${plan.title}${targets ? ` · ${targets}` : ""}. ${note}`.trim(), data: { recoveryCondition: plan.condition?.id ?? null } };
 }
 
 export async function approvePlan(tx: Prisma.TransactionClient, incident: EvaluationIncident, evaluation: IncidentEvaluation, note: string): Promise<LifecycleResult> {
@@ -81,6 +93,9 @@ export async function approvePlan(tx: Prisma.TransactionClient, incident: Evalua
   const { active, plan } = evaluation;
   if (!buttons.approve.enabled || !active) return { status: 409, error: buttons.approve.reason || "Accept the plan first." };
   if (active.planKey !== plan.key) return { status: 409, error: "The accepted plan no longer matches the case. Replan to continue." };
+  // Revalidate the chosen option against current evidence before approval.
+  const blocked = optionBlocker(evaluation, active.condition);
+  if (blocked) return { status: 409, error: `Revalidation failed. ${blocked} Replan to choose another option.` };
   await tx.recoveryPlan.update({
     where: { id: active.id },
     data: { status: "APPROVED", approvedBy: dispatcher, approvedAt: new Date(), feasibilityState: evaluation.state.state,
@@ -103,7 +118,8 @@ export async function rejectPlan(tx: Prisma.TransactionClient, incident: Evaluat
         feasibilityState: evaluation.state.state, selection: evaluation.selection as Prisma.InputJsonObject, snapshot: snapshotOf(evaluation), decisionReason: reason, closedAt: new Date() },
     });
   }
-  return { planVersion: version!, details: `${plan.key}\nRejected plan v${version}: ${reason} The incident stays open.`, data: { recoveryCondition: null } };
+  const option = plan.optionId ? `option ${plan.optionId} (${plan.title}) in ` : "";
+  return { planVersion: version!, details: `${plan.key}\nRejected ${option}plan v${version}: ${reason} The incident stays open; confirmed operations are not undone.`, data: { recoveryCondition: null } };
 }
 
 export async function replanPlan(tx: Prisma.TransactionClient, incident: EvaluationIncident, evaluation: IncidentEvaluation, reason: string): Promise<LifecycleResult> {

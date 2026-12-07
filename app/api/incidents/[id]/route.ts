@@ -14,7 +14,10 @@ import { acceptPlan, approvePlan, closeActivePlan, rejectPlan, replanPlan } from
 const lifecycleActions = ["ACCEPT_PLAN", "APPROVE_PLAN", "REJECT_PLAN", "REPLAN"];
 const caseActions = ["ASSIGN", "STATUS", "ESCALATE", "RESOLVE", "NOTES", "RECLASSIFY", "PRIORITY", "DRAFT_MESSAGE", "EDIT_CASE", "REOPEN", "GENERATE_DRAFT", "APPROVE_DRAFT", ...lifecycleActions];
 const fleetActions = ["REASSIGN_DRIVER", "REROUTE", "UPDATE_ETA", "PREPARE_TRANSFER", "ALLOCATE_CAPACITY", "SPLIT_LOAD"];
-const acceptSchema = z.object({ note: z.string().trim().max(2000).default(""), driverId: z.string().trim().max(40).optional(), routeId: z.string().trim().max(40).optional() });
+const optionId = z.string().regex(/^[A-E]$/).optional();
+const acceptSchema = z.object({ note: z.string().trim().max(2000).default(""), driverId: z.string().trim().max(40).optional(), routeId: z.string().trim().max(40).optional(), optionId });
+const rejectSchema = z.object({ reason: z.string().trim().min(1).max(1000), optionId });
+const parseJson = (value: string) => Promise.resolve().then(() => JSON.parse(value) as unknown).catch(() => null);
 const actionSchema = z.object({
   action: z.string().refine((action) => caseActions.includes(action) || resolutionStepIds.has(action)),
   value: z.string().trim().min(1).max(4000),
@@ -33,6 +36,17 @@ const include = {
   actions: { orderBy: [{ createdAt: "desc" }, { id: "desc" }] },
   assignments: true,
 } as const satisfies Prisma.IncidentInclude;
+
+/** What the customer may be told about the recovery: the decision state only, never an outcome that is not recorded. */
+function recoveryDecision(evaluation: Awaited<ReturnType<typeof evaluateIncident>>) {
+  const option = evaluation.options.options.find(({ id }) => id === evaluation.plan.optionId);
+  if (!option || evaluation.plan.checks.length) return null;
+  const { progress, executionStatus } = evaluation;
+  const stage = !progress.accepted ? null : !progress.approved ? "proposed" as const
+    : executionStatus === "MONITORING" ? "completed" as const
+      : [...progress.completed].some((id) => evaluation.plan.steps.some((step) => step.id === id && step.phase === "execute")) ? "in-progress" as const : "approved" as const;
+  return stage ? { stage, strategy: option.customer } : null;
+}
 
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const parsed = actionSchema.safeParse(await request.json().catch(() => null));
@@ -99,12 +113,23 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     };
     if (lifecycleActions.includes(action)) {
       let outcome;
+      // An operator-chosen recovery option is evaluated as its own plan; the server decides whether it is Feasible.
+      const forOption = async (chosen?: string) => chosen && !evaluation.active ? evaluateIncident(tx, stored, { conditionId: `opt:${chosen}` }) : evaluation;
       if (action === "ACCEPT_PLAN") {
-        const parsedAccept = acceptSchema.safeParse(await Promise.resolve().then(() => JSON.parse(value)).catch(() => ({ note: value })));
-        if (!parsedAccept.success) return { status: 400, error: "Provide an acceptance note and, optionally, an eligible driver or route." } as const;
-        outcome = await acceptPlan(tx, previous, evaluation, parsedAccept.data.note, parsedAccept.data);
+        const parsedAccept = acceptSchema.safeParse((await parseJson(value)) ?? { note: value });
+        if (!parsedAccept.success) return { status: 400, error: "Provide an acceptance note and, optionally, a recovery option and an eligible driver or route." } as const;
+        outcome = await acceptPlan(tx, previous, await forOption(parsedAccept.data.optionId), parsedAccept.data.note, parsedAccept.data);
       } else if (action === "APPROVE_PLAN") outcome = await approvePlan(tx, previous, evaluation, value);
-      else if (action === "REJECT_PLAN") outcome = await rejectPlan(tx, previous, evaluation, value);
+      else if (action === "REJECT_PLAN") {
+        const json = await parseJson(value);
+        const parsedReject = rejectSchema.safeParse(json && typeof json === "object" ? json : { reason: value });
+        if (!parsedReject.success) return { status: 400, error: "Record a reason for rejecting the option." } as const;
+        const { reason, optionId: rejected } = parsedReject.data;
+        if (rejected && evaluation.active && evaluation.plan.optionId !== rejected) {
+          return { status: 409, error: `Plan v${evaluation.active.version} is active. Reject or replan it before rejecting another option.` } as const;
+        }
+        outcome = await rejectPlan(tx, previous, await forOption(rejected), reason);
+      }
       else outcome = await replanPlan(tx, previous, evaluation, value);
       if ("error" in outcome) return { status: outcome.status, error: outcome.error } as const;
       actionDetail = outcome.details;
@@ -252,6 +277,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       }) : null;
       const message = action === "GENERATE_DRAFT" ? customerReply(previous.category, previous.trackingId || previous.incidentNumber, {
         shipmentStatus: previous.shipmentStatus, trackingSupplied: Boolean(previous.trackingId), eta: shipment?.estimatedArrival, synthetic: true,
+        decision: recoveryDecision(evaluation),
       }) : value;
       actionDetail = message;
       const draft = previous.communications[0];
