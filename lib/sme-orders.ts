@@ -7,7 +7,7 @@ import { assessBusiness, businessInput, canRevisePromise, malaysiaDate, moneyMYR
 import { decisionEvidence, evidenceKey } from "./decision-evidence";
 import { courierRank, type AnalysisMeta, type CourierSuitability, type ShippingProblem } from "./analysis-output";
 import { courierRequestActions, shipmentLifecycle } from "./shipment-lifecycle";
-import { mockCarrier } from "./carrier-adapter";
+import { mockCarrier, shippingCaseFixtures } from "./carrier-adapter";
 import { rateBenchmark } from "./rate-benchmark";
 import { orderSourceInput, readOrderSources, sourceIdentity, verifyOrderSources } from "./order-source-verification";
 import { businessPriority } from "./business-priority";
@@ -44,7 +44,7 @@ function demoBusinessOrders() {
     commitmentType: "SELLER", commitmentSource: "Order confirmation", dispatchBy: dayIn(0),
   };
   return [
-    { ...base, orderNumber: "HM-PROMISE-01", recipient: "Demo Aina", serviceCode: "PARCEL_STANDARD", promisedBy: dayIn(1) },
+    { ...base, orderNumber: "HM-PROMISE-01", recipient: "Demo Aina", serviceCode: "PARCEL_STANDARD", promisedBy: dayIn(2) },
     { ...base, orderNumber: "HM-PROMISE-02", recipient: "Demo Kumar", sellingPrice: 115, customerShipping: 4, promisedBy: dayIn(5), minimumContribution: 30 },
     { ...base, orderNumber: "HM-PROMISE-03", recipient: "Demo Mei", serviceCode: "PARCEL_STANDARD", promisedBy: dayIn(5), productCost: null },
     { ...base, orderNumber: "HM-PROMISE-04", recipient: "Demo Hana", serviceCode: "PARCEL_STANDARD", promisedBy: dayIn(5), commitmentType: "MARKETPLACE", commitmentSource: "Marketplace order SLA", minimumContribution: 24 },
@@ -54,7 +54,7 @@ function demoBusinessOrders() {
 function demoRiskOrders() {
   const base = demoBusinessOrders()[0];
   return [
-    { ...base, orderNumber: "HM-RISK-MARGIN", promisedBy: dayIn(1), minimumContribution: 23 },
+    { ...base, orderNumber: "HM-RISK-MARGIN", promisedBy: dayIn(2), minimumContribution: 23 },
     { ...base, orderNumber: "HM-RISK-PARCEL", lengthCm: null, promisedBy: dayIn(6) },
     { ...base, orderNumber: "HM-RISK-SERVICE", postcode: "88000", promisedBy: dayIn(6) },
     { ...base, orderNumber: "HM-RISK-EXPIRED", promisedBy: dayIn(6) },
@@ -88,12 +88,15 @@ export async function listOrders() {
     const now = new Date();
     const check = verifyShipping(order, now, budgetException);
     const businessAssessment = summarizeBusiness(order, now);
-    const problemWithEvidence = check.issues.some(({ code }) => ["SOURCE_RELIABILITY", "CHARGE_DISCREPANCY", "DEADLINE_CONFLICT", "SERVICE_ELIGIBILITY"].includes(code))
-      || verifyOrderSources(order, now).findings.length > 0;
-    const lostEvidence = problemWithEvidence && Boolean(await db.smeDecision.findFirst({
+    const evidenceIssues = check.issues.filter(({ code }) => ["SOURCE_RELIABILITY", "CHARGE_DISCREPANCY", "DEADLINE_CONFLICT", "SERVICE_ELIGIBILITY"].includes(code));
+    const sourceFindings = verifyOrderSources(order, now).findings.length > 0;
+    const confirmed = evidenceIssues.length || sourceFindings ? await db.smeDecision.findMany({
       where: { orderId: order.id, state: "CONFIRMED", kind: { in: ["KEEP_SERVICE", "SELECT_SERVICE"] } },
-      select: { id: true },
-    }));
+      select: { evidence: true },
+    }) : [];
+    // A late courier the seller knowingly chose (override) is not lost evidence.
+    const knowinglyAccepted = !sourceFindings && canOverride(evidenceIssues) && confirmed.some(({ evidence }) => decisionEvidence.safeParse(evidence).data?.override);
+    const lostEvidence = confirmed.length > 0 && !knowinglyAccepted;
     const financialReview = order.financialReview || lostEvidence;
     if (check.readiness === order.readiness && sameIssues(check.issues, order.exceptions) && financialReview === order.financialReview && JSON.stringify(businessAssessment) === JSON.stringify(order.businessAssessment)) return order;
     return db.smeOrder.update({
@@ -116,6 +119,10 @@ export async function listOrders() {
 }
 
 const operationalDecision = (kind: string) => kind === "KEEP_SERVICE" || kind === "SELECT_SERVICE";
+/** Trade-offs a seller may knowingly accept (late or over budget). Anything else, like a courier that can't carry the parcel, stays blocked. */
+const overridable = new Set(["DEADLINE_CONFLICT", "BUDGET_CONFLICT"]);
+const canOverride = (issues: { code: string }[]) => issues.every(({ code }) => overridable.has(code));
+
 const verifyShipping = (order: Parameters<typeof verifyOrderSources>[0], now: Date, budgetException = false) => {
   const checks = verifyOrder({ ...order, requiredBy: readBusiness(order.business)?.commitmentType === "REQUEST" ? order.requiredBy : promiseDeadline(order) }, now, budgetException);
   const source = verifyOrderSources(order, now);
@@ -188,6 +195,8 @@ export function orderAnalysis(order: SavedOrder, now = new Date(), requested = f
       : assessment.issues.length || extra.length ? "UNCERTAIN" : "VERIFIED";
     return {
       code: quote.code, cost: Math.round(quote.total * 100), days: quote.maxDays, quote, suitability, ...assessment,
+      // The AI only recommends: the seller may still pick this courier if every problem is a trade-off they can accept.
+      choosable: suitability === "VERIFIED" || canOverride(assessment.issues),
       risks: [...assessment.issues.map(({ evidence }) => evidence), ...extra,
         ...(assessment.business.financial.belowThreshold ? ["Estimated contribution falls below the seller’s threshold."] : []),
         ...(assessment.business.financial.contribution === null ? ["Contribution is unverified."] : []),
@@ -291,9 +300,13 @@ export async function importOrders(source: "DEMO_API" | "BUSINESS_DEMO" | "RISK_
       : source === "TRADEOFF_DEMO" ? [example === "HM-V6-PROMISE"
         ? { ...demoBusinessOrders()[0], orderNumber: "HM-V6-PROMISE", minimumContribution: 22 }
         : { ...demoBusinessOrders()[0], orderNumber: "HM-TRADEOFF-27" }]
-        : source === "LIFECYCLE_DEMO" ? ["NORMAL", "DELAY", "PICKUP", "FAILED", "DAMAGE", "ADDRESS", "TRACE", "RETURN", "CHARGE", "CONFLICT"].map((kind) => ({
+        : source === "LIFECYCLE_DEMO" ? [...["NORMAL", "DELAY", "PICKUP", "FAILED", "DAMAGE", "ADDRESS", "TRACE", "RETURN", "CHARGE", "CONFLICT"].map((kind) => ({
           ...demoBusinessOrders()[3], commitmentType: "SELLER", promisedBy: dayIn(7), orderNumber: `HM-LIFE-${kind}`,
-        })) : source === "SOURCE_DEMO" ? demoSourceOrders() : input;
+        })), ...Object.keys(shippingCaseFixtures).map((orderNumber) => ({
+          // Already booked, so each During Shipping case shows up straight away.
+          ...demoBusinessOrders()[3], commitmentType: "SELLER", promisedBy: dayIn(orderNumber === "HM-D03-DELAY" ? 2 : 5), orderNumber,
+          bookingState: shippingCaseFixtures[orderNumber].pending ? "BOOKING_PENDING" : shippingCaseFixtures[orderNumber].events.length ? "DISPATCHED" : "BOOKED",
+        }))] : source === "SOURCE_DEMO" ? demoSourceOrders() : input;
   const rows = example ? candidates.filter((row) => row && typeof row === "object" && "orderNumber" in row && row.orderNumber === example) : candidates;
   return db.$transaction(async (tx) => {
     const saved = await tx.smeOrder.findMany({ where: { organisationId: org.id }, select: { id: true, orderNumber: true, sourceEvidence: true, financialReview: true } });
@@ -376,6 +389,9 @@ export async function importOrders(source: "DEMO_API" | "BUSINESS_DEMO" | "RISK_
         : source === "RISK_DEMO" && standard && orderNumber === "HM-RISK-TOTAL" ? { ...standard, total: standard.total + 3 }
           : standard;
       const facts = { ...fields, orderNumber, serviceCode: serviceCode || null, courier: courier || quote?.courier || null, bookingState: quote && fields.bookingState === "NOT_BOOKED" ? "COURIER_SELECTED" : fields.bookingState };
+      const fixture = source === "LIFECYCLE_DEMO" && quote ? shippingCaseFixtures[orderNumber] : undefined;
+      const caseReference = fixture ? `DEMO-${orderNumber.slice(3)}-${randomUUID().slice(0, 6).toUpperCase()}` : null;
+      if (fixture && caseReference && !fixture.pending) Object.assign(facts, { bookingReference: caseReference, providerTrackingId: `LW-${caseReference}` });
       const values = { ...businessResult.data };
       if (values.productCost === null && sources.lineItems?.length && sources.lineItems.every(({ unitCostSen }) => unitCostSen != null)) {
         values.productCost = sources.lineItems.reduce((sum, item) => sum + item.quantity * (item.unitCostSen ?? 0), 0);
@@ -401,6 +417,21 @@ export async function importOrders(source: "DEMO_API" | "BUSINESS_DEMO" | "RISK_
                 { eventKey: "v6-fixture-delay", kind: "DELAY", description: "Synthetic trunk-route delay recorded. Request a verified ETA before updating the customer.", occurredAt: recordedAt, source: "Synthetic tracking fixture" },
               ] },
             } : {}),
+            ...(fixture && quote && caseReference ? (() => {
+              const ago = (hours: number) => new Date(recordedAt.getTime() - hours * 3_600_000);
+              const bookedAt = ago(Math.max(48, ...fixture.events.map(([, , hours]) => hours + 4), (fixture.pickupHoursAgo ?? 0) + 24));
+              return {
+                requests: { create: fixture.pending
+                  ? { reference: caseReference, serviceCode: quote.code, status: "DEMO_REQUESTED", amountSen: Math.round(quote.total * 100), createdAt: ago(3) }
+                  : { reference: caseReference, serviceCode: quote.code, trackingId: `LW-${caseReference}`, status: "DEMO_CONFIRMED", confirmedAt: bookedAt, createdAt: bookedAt,
+                    pickupBy: fixture.pickupHoursAgo ? ago(fixture.pickupHoursAgo) : new Date(bookedAt.getTime() + 24 * 3_600_000), amountSen: Math.round(quote.total * 100),
+                    expectedDelivery: new Date(recordedAt.getTime() + (orderNumber === "HM-D03-DELAY" ? 4 : 2) * 86_400_000), providerEvidence: { source: mockCarrier.source, fixture: orderNumber } } },
+                trackingEvents: { create: fixture.events.map(([kind, description, hours], index) => ({
+                  eventKey: `${caseReference}:${index + 1}`, kind, description, occurredAt: ago(hours),
+                  source: kind === "DISPUTED" ? "Customer report (recorded by seller)" : mockCarrier.source,
+                })) },
+              };
+            })() : {}),
             actions: { create: { action: "IMPORT", actor, approved: false, outcome: "SUCCESS", detail: `${source} · ${check.readiness}` } },
           },
         });
@@ -510,6 +541,9 @@ export async function applyOrderAction(id: string, input: z.infer<typeof orderAc
       }
       next = { ...next, quote, serviceCode: quote.code, courier: quote.courier, readinessApprovedAt: null };
       next.sourceEvidence = quoteEvidence(order, quote) ?? next.sourceEvidence;
+      // A corrected quote answers a charge check, so that review no longer blocks booking.
+      const lastEscalation = order.actions.find(({ action: logged }) => logged === "ESCALATE");
+      if (action === "REFRESH_QUOTE" && order.manuallyEscalated && lastEscalation?.detail.startsWith("Charge discrepancy")) next.manuallyEscalated = false;
       budgetException = false;
       detail = `${quote.courier} · ${quote.service} · ${quote.reference}`;
     }
@@ -536,10 +570,15 @@ export async function applyOrderAction(id: string, input: z.infer<typeof orderAc
       const issues = assessment.issues.map(({ evidence }) => evidence);
       if (promiseNeedsReview(assessment.business.promise)) issues.push(assessment.business.promise.evidence);
       if (assessment.business.financial.problems.length) issues.push(...assessment.business.financial.problems);
+      const reason = typeof (fields as { override?: unknown } | undefined)?.override === "string" ? String((fields as { override: string }).override).trim().slice(0, 300) : "";
+      const override = issues.length && reason && approved && canOverride(assessment.issues) ? { reason, risks: issues } : undefined;
+      // A new pick replaces any earlier unconfirmed pick, so only one choice waits for confirmation.
+      await tx.smeDecision.updateMany({ where: { orderId: id, state: "PENDING_APPROVAL" }, data: { state: "REQUIRES_REVIEW", outcome: "Replaced by a newer courier choice." } });
       await tx.smeDecision.create({
-        data: { orderId: id, actor, kind: keeping ? "KEEP_SERVICE" : "SELECT_SERVICE", state: issues.length ? "REQUIRES_REVIEW" : "PENDING_APPROVAL", evidenceKey: evidenceKey(order), evidence: snapshot, outcome: issues.join(" ") || null },
+        data: { orderId: id, actor, kind: keeping ? "KEEP_SERVICE" : "SELECT_SERVICE", state: issues.length && !override ? "REQUIRES_REVIEW" : "PENDING_APPROVAL", evidenceKey: evidenceKey(order),
+          evidence: override ? { ...snapshot, override } : snapshot, outcome: override ? `Seller chose this despite: ${issues.join(" ")} Reason: ${reason}` : issues.join(" ") || null },
       });
-      detail = `${quote.courier} · ${quote.service} · ${moneyMYR(snapshot.nextCost)}${issues.length ? ` · ${issues.join(" ")}` : " · Pending seller approval"}`;
+      detail = `${quote.courier} · ${quote.service} · ${moneyMYR(snapshot.nextCost)}${override ? ` · seller override (${reason}) · accepted risks: ${issues.join(" ")}` : issues.length ? ` · ${issues.join(" ")}` : " · Pending seller approval"}`;
     }
     if (action === "APPROVE_DECISION") {
       const decision = value ? order.decisions.find(({ id }) => id === value) : null;
@@ -558,7 +597,8 @@ export async function applyOrderAction(id: string, input: z.infer<typeof orderAc
       const assessment = keeping ? { ...before, business: beforeBusiness } : assessService(order, quote, now);
       const issues = [...assessment.issues.map(({ evidence }) => evidence), ...assessment.business.financial.problems];
       if (promiseNeedsReview(assessment.business.promise)) issues.push(assessment.business.promise.evidence);
-      if (issues.length) return reject(issues.join(" "));
+      // A seller override covers late or over-budget trade-offs only; hard limits are still checked here.
+      if (issues.length && !(snapshot.data.override && canOverride(assessment.issues))) return reject(issues.join(" "));
       await tx.smeDecision.update({ where: { id: decision.id }, data: { state: "EXECUTING", evidence: { ...snapshot.data, reviewedAt: now.toISOString() } } });
       if (!keeping) {
         const business = readBusiness(next.business);
@@ -568,7 +608,7 @@ export async function applyOrderAction(id: string, input: z.infer<typeof orderAc
       }
       next.financialReview = false;
       approvedDecisionId = decision.id;
-      detail = `${quote.courier} · ${quote.service} · approved shipping cost ${moneyMYR(snapshot.data.nextCost)}. Local decision saved. No external booking was confirmed.`;
+      detail = `${quote.courier} · ${quote.service} · approved shipping cost ${moneyMYR(snapshot.data.nextCost)}${snapshot.data.override ? ` (seller override: ${snapshot.data.override.reason})` : ""}. Local decision saved. No external booking was confirmed.`;
     }
     if (action === "REQUEST_COMMITMENT") {
       if (!value) return fail("Enter the proposed delivery date and why a revision is needed.");
@@ -599,6 +639,11 @@ export async function applyOrderAction(id: string, input: z.infer<typeof orderAc
       budgetException = true;
       detail = `${quote.data.reference}: ${value}`;
     }
+    if (action === "CLEAR_REVIEW") {
+      if (!order.manuallyEscalated) return fail("This order is not waiting for a review.");
+      next.manuallyEscalated = false;
+      detail = value || "Seller confirmed the review is done.";
+    }
     if (action === "ESCALATE") {
       next.manuallyEscalated = true;
       next.readinessApprovedAt = null;
@@ -625,7 +670,7 @@ export async function applyOrderAction(id: string, input: z.infer<typeof orderAc
       if (request.confirmedAt) return { order: { ...order, analysis: orderAnalysis(order, now) }, options: undefined } as const;
       const quote = quoteSchema.safeParse(order.quote);
       if (!quote.success || request.serviceCode !== quote.data.code) return fail("The saved booking request has no matching quotation evidence.");
-      const receipt = mockCarrier.verifyBooking({ reference: request.reference, requestedAt: request.createdAt, maxDays: quote.data.maxDays, now, timeout: value === "SIMULATE_TIMEOUT" });
+      const receipt = mockCarrier.verifyBooking({ reference: request.reference, requestedAt: request.createdAt, maxDays: quote.data.maxDays, now, timeout: value === "SIMULATE_TIMEOUT" || (order.orderNumber === "HM-D01-PENDING" && request.status === "DEMO_REQUESTED") });
       if (receipt.status === "UNCERTAIN") {
         await tx.smeBooking.update({ where: { id: request.id }, data: { status: "REQUIRES_REVIEW", providerEvidence: { source: mockCarrier.source, result: receipt.detail, checkedAt: now.toISOString() } } });
         detail = receipt.detail;
@@ -646,7 +691,8 @@ export async function applyOrderAction(id: string, input: z.infer<typeof orderAc
     if (action === "REFRESH_TRACKING") {
       const request = order.requests[0];
       if (!request?.confirmedAt || !request.trackingId) return fail("Tracking requires a confirmed booking and a connected tracking adapter.");
-      const event = mockCarrier.nextEvent({ reference: request.reference, confirmedAt: request.confirmedAt, step: order.trackingEvents.length, scenario: order.source === "LIFECYCLE_DEMO" ? order.orderNumber : "", now });
+      const event = mockCarrier.nextEvent({ reference: request.reference, confirmedAt: request.confirmedAt, step: order.trackingEvents.length, scenario: order.source === "LIFECYCLE_DEMO" ? order.orderNumber : "", now,
+        resumed: order.courierRequests.some(({ state }) => state === "CONFIRMED"), latest: order.trackingEvents[0] });
       if (!event) return { order: { ...order, analysis: orderAnalysis(order, now) }, options: undefined } as const;
       await tx.smeTrackingEvent.upsert({ where: { orderId_eventKey: { orderId: id, eventKey: event.eventKey } }, create: { ...event, orderId: id }, update: {} });
       if (event.kind === "PICKED_UP") next.bookingState = "HANDED_OVER";
@@ -666,6 +712,20 @@ export async function applyOrderAction(id: string, input: z.infer<typeof orderAc
       } } });
       detail = `${courierRequestActions[kind]} · ${reference} · mock provider response pending.`;
       outcome = "EXECUTION_PENDING";
+    }
+    if (action === "REPORT_NOT_RECEIVED") {
+      const latest = order.trackingEvents[0];
+      if (latest?.kind !== "DELIVERED") return fail("Only a parcel the courier marked as delivered can be reported as not received.");
+      await tx.smeTrackingEvent.create({ data: { orderId: id, eventKey: `${latest.eventKey}:disputed`, kind: "DISPUTED", occurredAt: now,
+        description: `Customer report: ${value || "the parcel was not received."}`, source: "Customer report (recorded by seller)" } });
+      next.bookingState = "DISPATCHED";
+      detail = `Customer disputes delivery: ${value || "parcel not received"}. Courier says delivered at ${latest.occurredAt.toISOString()}.`;
+      outcome = "REQUIRES_REVIEW";
+    }
+    if (action === "NOTE_EVIDENCE") {
+      if (!value) return fail("Describe what you checked or attached.");
+      if (canChangeService(order.bookingState)) return fail("Add case notes once the parcel is booked.");
+      detail = value;
     }
     if (action === "CHECK_COURIER_REQUEST") {
       const request = order.courierRequests.find(({ reference }) => reference === value);

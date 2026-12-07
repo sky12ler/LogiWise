@@ -150,7 +150,7 @@ assert.equal((await api("/api/orders")).find(({ id }) => id === booking.order.id
 assert.equal((await api("/api/orders", "POST", { source: "BUSINESS_DEMO" }, 201)).imported, 4);
 const businessOrders = (await api("/api/orders")).filter(({ orderNumber }) => orderNumber.startsWith("HM-PROMISE"));
 const [existingCourier, noCourier, missingCosts, changes] = businessOrders.sort((a, b) => a.orderNumber.localeCompare(b.orderNumber));
-assert.equal(existingCourier.businessAssessment.promise.status, "CONFLICT");
+assert.equal(existingCourier.businessAssessment.promise.status, "AT_RISK");
 assert.equal(existingCourier.businessAssessment.financial.contribution, 2500);
 assert(existingCourier.businessAssessment.fasterReducesContribution);
 const tradeOff = await action(existingCourier.id, "COMPARE", undefined, 200, false);

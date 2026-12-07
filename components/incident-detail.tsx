@@ -74,7 +74,7 @@ export function IncidentDetail({ incident, busy, action, attach, refresh, back, 
 
   return <div className="min-w-0 space-y-4" aria-busy={busy}>
     <div className="flex flex-wrap gap-2"><Button variant="ghost" onClick={back}><ArrowLeft aria-hidden="true" className="h-4 w-4" /> Back to Queue</Button></div>
-    <HeaderContext targetId="incident-title"><span className="truncate text-sm font-black">{incident.incidentNumber}<span className="hidden sm:inline"> · {incident.category}</span></span><Badge tone={priorityTone(incident.analysis.priority)}>{label(incident.analysis.priority)}</Badge></HeaderContext>
+    <HeaderContext targetId="incident-title"><span className="truncate text-sm font-black">{incident.incidentNumber}<span className="hidden sm:inline"> · {incident.category}</span></span><span className="shrink-0 whitespace-nowrap"><Badge tone={priorityTone(incident.analysis.priority)}>{label(incident.analysis.priority)}</Badge></span></HeaderContext>
 
     {/* 1. Incident header */}
     <header className="space-y-2">

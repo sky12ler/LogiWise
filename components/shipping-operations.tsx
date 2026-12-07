@@ -20,6 +20,8 @@ import type { quotationReview } from "@/lib/quotation-reviews";
 import { EvidenceFields, QuotationOutput, verificationLabels } from "./shipping-output";
 import { ShipmentBoard } from "./shipment-lifecycle";
 import { NextStep } from "./next-step";
+import { AuditTable } from "./audit-table";
+import { smeAuditEntries } from "@/lib/audit-trail";
 
 type Order = {
   id: string; orderNumber: string; recipient: string | null; destination: string | null; postcode: string | null;
@@ -29,8 +31,8 @@ type Order = {
   bookingState: string; bookingReference: string | null; quote: unknown; readiness: string; held: boolean; readinessApprovedAt: string | null;
   source: string; sourceReference: string; retrievedAt: string;
   exceptions: ShippingIssue[];
-  actions: { id: string; action: string; detail: string; actor: string; createdAt: string }[];
-  requests: { reference: string; status: string }[];
+  actions: { id: string; action: string; detail: string; actor: string; createdAt: string; approved?: boolean; outcome?: string }[];
+  requests: { reference: string; status: string; createdAt: string }[];
   business: unknown;
   businessAssessment: BusinessAssessment & { fasterReducesContribution: boolean };
   financialReview: boolean;
@@ -209,7 +211,7 @@ export function ShippingOperations({ navigation }: { navigation: WorkspaceNaviga
   });
   const runAction = async (action: string, value?: string, fields?: Record<string, string>, options: { confirmed?: boolean } = {}) => {
     if (!order) return;
-    const approved = ["SELECT_SERVICE", "REVISE_COMMITMENT", "ACCEPT_SOURCE_COMMITMENT", "HOLD", "RELEASE", "APPROVE_READINESS", "BOOK", "VERIFY_BOOKING", "REQUEST_COURIER", "ESCALATE", "APPROVE_BUDGET_EXCEPTION", "APPROVE_DECISION", "CANCEL_BOOKING"].includes(action);
+    const approved = ["SELECT_SERVICE", "REVISE_COMMITMENT", "ACCEPT_SOURCE_COMMITMENT", "HOLD", "RELEASE", "APPROVE_READINESS", "BOOK", "VERIFY_BOOKING", "REQUEST_COURIER", "ESCALATE", "APPROVE_BUDGET_EXCEPTION", "APPROVE_DECISION", "CANCEL_BOOKING"].includes(action) || Boolean(fields?.override);
     if (approved && !options.confirmed && !window.confirm(`Confirm ${label(action).toLowerCase()} for ${order.orderNumber}${action === "ACCEPT_SOURCE_COMMITMENT" ? ` using marketplace date ${value}` : ""}?`)) return;
     let result: { order: Order; options?: QuoteOption[] } | undefined;
     await run(async () => {
@@ -243,7 +245,6 @@ export function ShippingOperations({ navigation }: { navigation: WorkspaceNaviga
     const searchable = `${item.orderNumber} ${item.recipient || ""} ${item.courier || ""} ${item.destination || ""} ${item.analysis.lifecycle.trackingId || ""} ${row.issue}`.toLowerCase();
     return searchable.includes(search.trim().toLowerCase());
   }).sort((a, b) => compareBusinessPriority(a.item.analysis.priority, b.item.analysis.priority) || a.item.orderNumber.localeCompare(b.item.orderNumber));
-  const latest = orders.flatMap((item) => item.actions.map((entry) => ({ ...entry, orderNumber: item.orderNumber, orderId: item.id }))).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const decisions = orders.flatMap((item) => item.decisions.filter(({ kind }) => kind !== "COMPARISON").map((decision) => ({ ...decision, orderId: item.id, orderNumber: item.orderNumber }))).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const includedContribution = orders.filter((item) => item.businessAssessment.financial.completeness === "COMPLETE");
   const pillars = phaseKeys.map(([key, filterKey, text]) => {
@@ -377,13 +378,8 @@ export function ShippingOperations({ navigation }: { navigation: WorkspaceNaviga
     {quoteHistory.length > 0 && <details className="card p-5"><summary className="cursor-pointer font-black">Quotation history</summary><ul className="mt-2 divide-y">
       {quoteHistory.map((entry) => <li key={entry.id} className="py-2 text-sm"><button className="font-bold text-brand-600 underline" disabled={busy} onClick={() => run(async () => showQuotation(await request(`/api/upload/pdf?id=${encodeURIComponent(entry.id)}`)))}>{entry.fileName}</button> · {day(entry.createdAt)}</li>)}
     </ul></details>}
-    <section className="card space-y-3 p-4" aria-label="Order activity">
-      <h3 className="font-black text-lg">Order activity and audit history</h3>
-      {latest.length ? <ul className="divide-y">{latest.slice(0, 60).map((entry) => <li className="py-3 text-sm" key={entry.id}>
-        <button type="button" className="font-bold underline" onClick={() => reviewOrder(entry.orderId)}>{entry.orderNumber}</button> · {label(entry.action)} · {entry.actor} · {day(entry.createdAt)}
-        <p className="mt-1 break-words text-slate-600">{entry.detail}</p>
-      </li>)}</ul> : <Empty>Saved order actions, bookings, courier requests and communications appear here.</Empty>}
-    </section>
+    <AuditTable refLabel="Order ID" rows={smeAuditEntries(orders).map((entry) => ({ ...entry, open: () => reviewOrder(entry.refId) }))}
+      emptyText="Saved order actions, bookings, courier requests and communications appear here." />
     {decisions.length > 0 && <details className="card p-4"><summary className="cursor-pointer font-bold">Seller decisions</summary><ul className="mt-2 divide-y">
       {decisions.slice(0, 40).map((entry) => <li key={entry.id} className="py-2 text-sm"><button className="font-bold underline" onClick={() => reviewOrder(entry.orderId)}>{entry.orderNumber}</button> · {label(entry.kind)} · {label(entry.state)} · {day(entry.createdAt)} {entry.outcome}</li>)}
     </ul></details>}
@@ -456,14 +452,14 @@ function OrderDecision({ order, close, busy, error, notice, runAction, refresh, 
   const [chosen, setChosen] = useState<string | null>(null);
   const row = sellerQueueRow(order);
   const openCompare = () => { setCompareSignal((value) => value + 1); if (!order.analysis.options.length) void compare(); };
-  const act = (action: string, value?: string, confirmed?: boolean) => runAction(action, value, undefined, { confirmed });
+  const act = (action: string, value?: string, confirmed?: boolean, fields?: Record<string, string>) => runAction(action, value, fields, { confirmed });
   const customerUpdate = <CustomerDraftDialog order={order} busy={busy} act={runAction} onCommunicationChange={refresh} choosing label="Write customer update" tour={false} />;
   const brief = <DecisionBrief order={order} busy={busy} canSelect={changeable} compare={compare} comparing={comparing} savedQuote={quote} featureId={featureId}
     compareSignal={compareSignal} onCompareHandled={() => setCompareSignal(0)} onChoose={(code) => { setChosen(code); focusSection("seller-recommendation"); }} />;
   return <article aria-labelledby="order-title" aria-busy={busy} className="card min-w-0 p-3 sm:p-5">
       <Button variant="ghost" className="mb-2" onClick={close}>Back to List</Button>
       {/* Once the title scrolls away, the order name stays visible in the app header. */}
-      <HeaderContext targetId="order-title"><span className="truncate text-sm font-black"><span className="sm:hidden">{order.orderNumber}</span><span className="hidden sm:inline">{order.orderNumber} · {order.recipient || "Order detail"}</span></span><Badge tone={statusTone(row.resolution)}>{statusText[row.resolution]}</Badge></HeaderContext>
+      <HeaderContext targetId="order-title"><span className="truncate text-sm font-black"><span className="sm:hidden">{order.orderNumber}</span><span className="hidden sm:inline">{order.orderNumber} · {order.recipient || "Order detail"}</span></span><span className="shrink-0 whitespace-nowrap"><Badge tone={statusTone(row.resolution)}>{statusText[row.resolution]}</Badge></span></HeaderContext>
       <header className="mb-3 flex flex-wrap items-start justify-between gap-2">
         <div><h3 id="order-title" tabIndex={-1} className="decision-anchor text-xl font-black sm:text-2xl">{order.orderNumber} · {order.recipient || "Order detail"}</h3>
           <p className="mt-1 break-words text-sm text-slate-600">{((source) => /^[A-Z_]+$/.test(source) ? label(source) : source)(order.analysis.sourceVerification.provenance[0]?.source || order.source)} · {order.courier || "No courier yet"}</p>
@@ -531,6 +527,7 @@ const filterNames: Record<string, string> = {
 
 /** What the seller sees after each action, in plain words. */
 const actionNotices: Record<string, string> = {
+  CLEAR_REVIEW: "Review cleared. You can continue with this order.",
   REFRESH_TRACKING: "Tracking updated.", REFRESH_QUOTE: "New price received.", EDIT: "Order details saved.", PROPOSE_DECISION: "Courier choice saved.",
   APPROVE_DECISION: "Courier changed. Nothing is booked yet: book it when you're ready.", REQUEST_COURIER: "Request sent to the courier.", CHECK_COURIER_REQUEST: "Checked for the courier's reply.",
   ESCALATE: "Sent for review.", APPROVE_BUDGET_EXCEPTION: "Extra shipping cost approved.", RECALCULATE: "Order checked again.", CHECK_BOOKING: "Booking status checked.",

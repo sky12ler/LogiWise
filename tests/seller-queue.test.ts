@@ -27,11 +27,11 @@ describe("seller priority queue", () => {
       business: { promise: { status: "CONFLICT" }, financial: { belowThreshold: true, contribution: 900 } },
       best: { business: { financial: { contribution: 700, belowThreshold: true } } },
     } }));
-    expect(row).toMatchObject({ issue: "Will arrive late", impact: "Late and below your profit target", feasibility: "Faster courier lowers profit", next: "Fix late delivery" });
+    expect(row).toMatchObject({ issue: "Will arrive late", impact: "Late and below your profit target", feasibility: "Faster courier lowers profit", next: "Review promise & profit" });
   });
 
   it("asks for a weight check on a source conflict", () => {
-    expect(sellerQueueRow(order({ analysis: { check: { issues: [{ code: "QUOTED_WEIGHT_CONFLICT" }] } } }))).toMatchObject({ issue: "Order details don't match", next: "Check parcel weight" });
+    expect(sellerQueueRow(order({ analysis: { check: { issues: [{ code: "QUOTED_WEIGHT_CONFLICT" }] } } }))).toMatchObject({ issue: "Order details don't match", next: "Verify weight conflict" });
   });
 
   it("asks for a fresh quote when the quotation expired", () => {
@@ -41,16 +41,16 @@ describe("seller priority queue", () => {
   it("tracks a delivery delay through the courier request", () => {
     const delayed = { status: "In transit", issues: [{ code: "DELAY", kind: "eta" as const }], requests: [] as { kind: string; state: string }[] };
     expect(sellerQueueRow(order({ bookingState: "DISPATCHED", analysis: { lifecycle: delayed, priority: { attention: true } } })))
-      .toMatchObject({ issue: "Courier delay", feasibility: "Courier not contacted yet", next: "Ask for a new delivery date", execution: "Confirmed", resolution: "Needs Attention" });
+      .toMatchObject({ issue: "Courier delay", feasibility: "Courier not contacted yet", next: "Review delay resolution", execution: "Confirmed", resolution: "Needs Attention" });
     expect(sellerQueueRow(order({ bookingState: "DISPATCHED", analysis: { lifecycle: { ...delayed, requests: [{ kind: "eta", state: "EXECUTION_PENDING" }] }, priority: { attention: true } } })))
       .toMatchObject({ feasibility: "Waiting for the courier's reply", execution: "Submitted", resolution: "Monitoring" });
   });
 
   it("covers booking, damage and return cases", () => {
     const booked = (code: string, kind?: "claims-review" | "return-review") => sellerQueueRow(order({ bookingState: "BOOKED", analysis: { lifecycle: { status: "In transit", issues: [{ code, kind }], requests: [] } } }));
-    expect(booked("UNCONFIRMED_BOOKING")).toMatchObject({ issue: "Waiting for booking confirmation", next: "Check booking" });
-    expect(booked("DAMAGE", "claims-review")).toMatchObject({ issue: "Parcel damaged", impact: "You may need to make a claim", feasibility: "Photos or proof needed", next: "Ask for a damage check" });
-    expect(booked("RETURNED", "return-review")).toMatchObject({ issue: "Parcel being sent back", feasibility: "Return is on the way", next: "Watch the return" });
+    expect(booked("UNCONFIRMED_BOOKING")).toMatchObject({ issue: "Waiting for booking confirmation", next: "Check booking status" });
+    expect(booked("DAMAGE", "claims-review")).toMatchObject({ issue: "Parcel damaged", impact: "You may need to make a claim", feasibility: "Photos or proof needed", next: "Review damage case" });
+    expect(booked("RETURNED", "return-review")).toMatchObject({ issue: "Parcel being sent back", feasibility: "Return is on the way", next: "Ask about the return" });
   });
 
   it("derives decision and resolution states", () => {
