@@ -5,7 +5,7 @@ type Patch = Partial<Omit<QueueOrder, "analysis">> & { analysis?: Partial<QueueO
 const order = (patch: Patch = {}): QueueOrder => {
   const { analysis, ...rest } = patch;
   return {
-    courier: "Demo Parcel", bookingState: "COURIER_SELECTED", financialReview: false, decisions: [], ...rest,
+    courier: "Meteor Parcel", bookingState: "COURIER_SELECTED", financialReview: false, decisions: [], ...rest,
     analysis: {
       check: { issues: [] }, problems: [], best: null, options: [],
       business: { promise: { status: "COMPATIBLE" }, financial: { belowThreshold: false, contribution: 2500 } },

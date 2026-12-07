@@ -25,13 +25,13 @@ const dayIn = (days: number) => malaysiaDate(new Date(Date.now() + days * 86_400
 function demoOrders() {
   const common = { parcelCategory: "General goods", weightKg: 2, lengthCm: 30, widthCm: 20, heightCm: 15, budget: 35 };
   return [
-    { ...common, orderNumber: "HM-3001", recipient: "Demo Aina", destination: "George Town", postcode: "10200", serviceCode: "PARCEL_STANDARD", requiredBy: dayIn(2), bookingState: "COURIER_SELECTED" },
-    { ...common, orderNumber: "HM-3002", recipient: "Demo Kumar", destination: "Shah Alam", postcode: "40000", requiredBy: dayIn(5), bookingState: "NOT_BOOKED" },
-    { ...common, orderNumber: "HM-3003", recipient: "Demo Mei", destination: "Ipoh", postcode: "", bookingState: "NOT_BOOKED" },
-    { ...common, orderNumber: "HM-3004", recipient: "Demo Hana", destination: "Johor Bahru", postcode: "80000", serviceCode: "PARCEL_EXPRESS", bookingState: "BOOKING_PENDING" },
-    { ...common, orderNumber: "HM-3005", recipient: "Demo Faris", destination: "Kota Kinabalu", postcode: "88000", serviceCode: "BORNEO_STANDARD", bookingState: "BOOKED", bookingReference: "SYNTH-CONF-05" },
-    { ...common, orderNumber: "HM-3006", recipient: "Demo Liyana", destination: "Melaka", postcode: "75000", serviceCode: "PARCEL_STANDARD", bookingState: "HANDED_OVER", bookingReference: "SYNTH-CONF-06" },
-    { ...common, orderNumber: "HM-3007", recipient: "Demo Ravi", destination: "Kuala Lumpur", postcode: "50000", serviceCode: "PARCEL_STANDARD", bookingState: "DISPATCHED", bookingReference: "SYNTH-CONF-07" },
+    { ...common, orderNumber: "HM-3001", recipient: "Aina", destination: "George Town", postcode: "10200", serviceCode: "PARCEL_STANDARD", requiredBy: dayIn(2), bookingState: "COURIER_SELECTED" },
+    { ...common, orderNumber: "HM-3002", recipient: "Kumar", destination: "Shah Alam", postcode: "40000", requiredBy: dayIn(5), bookingState: "NOT_BOOKED" },
+    { ...common, orderNumber: "HM-3003", recipient: "Mei", destination: "Ipoh", postcode: "", bookingState: "NOT_BOOKED" },
+    { ...common, orderNumber: "HM-3004", recipient: "Hana", destination: "Johor Bahru", postcode: "80000", serviceCode: "PARCEL_EXPRESS", bookingState: "BOOKING_PENDING" },
+    { ...common, orderNumber: "HM-3005", recipient: "Faris", destination: "Kota Kinabalu", postcode: "88000", serviceCode: "BORNEO_STANDARD", bookingState: "BOOKED", bookingReference: "SYNTH-CONF-05" },
+    { ...common, orderNumber: "HM-3006", recipient: "Liyana", destination: "Melaka", postcode: "75000", serviceCode: "PARCEL_STANDARD", bookingState: "HANDED_OVER", bookingReference: "SYNTH-CONF-06" },
+    { ...common, orderNumber: "HM-3007", recipient: "Ravi", destination: "Kuala Lumpur", postcode: "50000", serviceCode: "PARCEL_STANDARD", bookingState: "DISPATCHED", bookingReference: "SYNTH-CONF-07" },
   ];
 }
 
@@ -44,10 +44,10 @@ function demoBusinessOrders() {
     commitmentType: "SELLER", commitmentSource: "Order confirmation", dispatchBy: dayIn(0),
   };
   return [
-    { ...base, orderNumber: "HM-PROMISE-01", recipient: "Demo Aina", serviceCode: "PARCEL_STANDARD", promisedBy: dayIn(2) },
-    { ...base, orderNumber: "HM-PROMISE-02", recipient: "Demo Kumar", sellingPrice: 115, customerShipping: 4, promisedBy: dayIn(5), minimumContribution: 30 },
-    { ...base, orderNumber: "HM-PROMISE-03", recipient: "Demo Mei", serviceCode: "PARCEL_STANDARD", promisedBy: dayIn(5), productCost: null },
-    { ...base, orderNumber: "HM-PROMISE-04", recipient: "Demo Hana", serviceCode: "PARCEL_STANDARD", promisedBy: dayIn(5), commitmentType: "MARKETPLACE", commitmentSource: "Marketplace order SLA", minimumContribution: 24 },
+    { ...base, orderNumber: "HM-PROMISE-01", recipient: "Aina", serviceCode: "PARCEL_STANDARD", promisedBy: dayIn(2) },
+    { ...base, orderNumber: "HM-PROMISE-02", recipient: "Kumar", sellingPrice: 115, customerShipping: 4, promisedBy: dayIn(5), minimumContribution: 30 },
+    { ...base, orderNumber: "HM-PROMISE-03", recipient: "Mei", serviceCode: "PARCEL_STANDARD", promisedBy: dayIn(5), productCost: null },
+    { ...base, orderNumber: "HM-PROMISE-04", recipient: "Hana", serviceCode: "PARCEL_STANDARD", promisedBy: dayIn(5), commitmentType: "MARKETPLACE", commitmentSource: "Marketplace order SLA", minimumContribution: 24 },
   ];
 }
 

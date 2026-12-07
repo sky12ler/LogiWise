@@ -52,6 +52,7 @@ export function NextStep({ order, row, busy, act, openEditor, openCompare, chose
   const [problem, setProblem] = useState("");
   const [working, setWorking] = useState(false);
   const [overrideReason, setOverrideReason] = useState("");
+  const [seenChoice, setSeenChoice] = useState<string | null>(null);
   const { analysis } = order;
   // Suggest the earliest date the current courier can make when no courier arrives on time.
   const [newDate, setNewDate] = useState(analysis.business.promise.latest ?? "");
@@ -88,6 +89,12 @@ export function NextStep({ order, row, busy, act, openEditor, openCompare, chose
     : condition === 7 && overridden ? null
     : best && best.code !== analysis.currentServiceCode ? plan(best.code)
       : condition === 11 || condition === 8 || condition === 9 ? plan(null) : null;
+  // Picking a courier that passes every check goes straight to "Check and confirm": choose, then book.
+  if (chosen !== seenChoice) {
+    setSeenChoice(chosen);
+    const picked = chosen ? plan(chosen) : null;
+    if (picked && !picked.risks.length && row.phase === "BEFORE_BOOKING") setReview(picked);
+  }
 
   const record = (choice: SellerChoice, why?: string) => condition ? act("SELLER_DECISION", sellerDecisionDetail(choice, condition, why)) : Promise.resolve(undefined);
   const guard = async (work: () => Promise<void>) => { setWorking(true); setProblem(""); try { await work(); } finally { setWorking(false); } };
@@ -169,7 +176,7 @@ export function NextStep({ order, row, busy, act, openEditor, openCompare, chose
       <p className="text-lg font-black">{recommended.name}</p>
       <PlanFacts plan={recommended} />
       {reasonText && <p className="mt-1 text-sm">{reasonText}</p>}
-      {switching && <p className="mt-1 text-sm text-slate-700">This only changes the courier. Nothing is booked yet: you book it in the next step.</p>}
+      {switching && recommended.risks.length > 0 && <p className="mt-1 text-sm text-slate-700">This only changes the courier. Nothing is booked yet: you book it in the next step.</p>}
       {switching && recommended.risks.length > 0 && <div className="mt-2 space-y-2 rounded-lg border border-red-200 bg-surface p-2 text-sm">
         <p className="font-bold text-red-800">This courier fails a check. You can still choose it:</p>
         <ul className="list-disc pl-5">{recommended.risks.map((risk) => <li key={risk}>{risk}</li>)}</ul>
@@ -179,8 +186,10 @@ export function NextStep({ order, row, busy, act, openEditor, openCompare, chose
       </div>}
     </div>;
     const currentBox = currentPlan && <div className="rounded-xl bg-orange-50 p-3"><p className="text-sm font-bold text-orange-900">Current courier</p><p className="text-lg font-black">{currentPlan.name}</p><PlanFacts plan={currentPlan} /></div>;
-    const primary = recommended ? switching
-      ? <Button data-tour="seller-actions" disabled={disabled || (recommended.risks.length > 0 && !overrideReason.trim())} loading={working} onClick={() => switchTo(recommended)}>{recommended.risks.length ? "Switch anyway to" : "Switch to"} {recommended.name}</Button>
+    // A courier that passes every check is switched and booked in one go; a flagged one is switched first, then the date is sorted out.
+    const risky = switching && Boolean(recommended?.risks.length);
+    const primary = recommended ? risky
+      ? <Button data-tour="seller-actions" disabled={disabled || !overrideReason.trim()} loading={working} onClick={() => switchTo(recommended)}>Switch anyway to {recommended.name}</Button>
       : <Button data-tour="seller-actions" disabled={disabled} onClick={() => setReview(recommended)}>Book {recommended.name}</Button>
       : <Button data-tour="seller-actions" disabled={disabled} onClick={openCompare}><Truck className="h-4 w-4" aria-hidden="true" />Compare couriers</Button>;
     const others = recommended && <Button data-tour="seller-compare" variant="secondary" disabled={disabled} onClick={openCompare}>See other options</Button>;
@@ -192,6 +201,7 @@ export function NextStep({ order, row, busy, act, openEditor, openCompare, chose
       <div className="flex flex-wrap gap-2">{switching && primary}<Button data-tour={switching ? undefined : "seller-actions"} variant={switching ? "secondary" : "primary"} disabled={disabled} loading={working} onClick={keep}>{keepLabel}</Button>{others}</div></div>;
     const later = (title: string, hint: string): FlowStep => ({ title, hint });
     const bookLater = later("Book the courier", "Once the problem is fixed, you check the courier and price once and we book it.");
+    const afterChoose = risky || !recommended ? bookLater : later("Courier confirms the booking", "In the demo this takes a few seconds.");
     const recheck = later("We check the order again", "This happens automatically when you save. The problem disappears once everything is correct.");
     const steps: FlowStep[] = underReview ? [{ title: "Finish the review", body: doThis("You sent this order for a review, so booking is paused. When the check is done, continue here.", "Review done: continue", clearReview) }, bookLater]
       : condition === 1 ? [{ title: "Fill in the missing details", body: doThis("Open the order, fill in the empty fields and save.", "Fix order details", openEditor) }, recheck, bookLater]
@@ -200,8 +210,8 @@ export function NextStep({ order, row, busy, act, openEditor, openCompare, chose
         later("Check the new price", "We compare it with your budget and delivery date. The old price is kept only as history."), bookLater]
       : condition === 4 ? [{ title: "Ask the courier to check the charges", done: did("ESCALATE") || Boolean(order.manuallyEscalated), body: doThis("The listed charges don't add up to the total. Ask the courier to check them.", "Ask the courier to check", askCharges) },
         { title: "Get the corrected price", hint: "After the courier replies, get the updated price.", body: doThis("Once the courier has replied, get the corrected price.", "Get the corrected price", refreshQuote) }, bookLater]
-      : condition === 5 ? [{ title: "Choose a courier", body: choose }, bookLater]
-      : condition === 6 ? [{ title: "Switch to a courier that can take it", body: choose }, bookLater]
+      : condition === 5 ? [{ title: "Choose and book a courier", body: choose }, afterChoose]
+      : condition === 6 ? [{ title: "Book a courier that can take it", body: choose }, afterChoose]
       : condition === 7 && !recommended ? [{ title: overridden ? "You chose a later courier: agree a new date with the customer" : "No courier arrives in time: agree a new date with the customer", body: <div className="space-y-3">
           <p>{overridden ? "You kept a courier that can't" : "None of the couriers can"} deliver by <b>{analysis.business.promise.date || "the promised date"}</b>{analysis.business.promise.latest && <>. With {order.courier || "the current courier"} it arrives by <b>{analysis.business.promise.latest}</b></>}. Ask the customer if a later date is OK.</p>
           <div className="flex flex-wrap gap-2">{customerUpdate}<Button variant="secondary" disabled={disabled} onClick={openCompare}><Truck className="h-4 w-4" aria-hidden="true" />See all couriers</Button></div>
@@ -212,7 +222,7 @@ export function NextStep({ order, row, busy, act, openEditor, openCompare, chose
           </div>
           {marketplace && <p className="text-slate-600">This date comes from the marketplace, so it can&apos;t be changed here. Your request is saved for review.</p>}
         </div> }, bookLater]
-      : condition === 7 ? [{ title: "Switch to a faster courier", body: choose }, bookLater,
+      : condition === 7 ? [{ title: risky ? "Switch to the courier you picked" : "Book a faster courier", body: choose }, afterChoose,
         later("Tell the customer if the date changes", "If the parcel will still be late, send the customer a short update.")]
       : condition === 8 ? [{ title: switching ? "Pick a cheaper courier, or accept the lower profit" : "Accept the lower profit?", done: seller?.choice === "ACCEPT", body: tradeOff("Accept the lower profit", acceptProfit) },
         { title: "Book the courier", hint: bookLater.hint, body: currentPlan ? <Button data-tour="seller-actions" disabled={disabled} onClick={() => setReview(currentPlan)}>Book {currentPlan.name}</Button> : choose }]

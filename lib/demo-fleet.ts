@@ -14,10 +14,10 @@ const vehicles = [
   ...log01.vehicles,
 ];
 const drivers = [
-  { id: "ST-DR-12", name: "Demo Farah", zone: "Klang Valley", vehicleId: "ST-VAN-12", available: true },
-  { id: "ST-DR-15", name: "Demo Hakim", zone: "Klang Valley", vehicleId: "ST-VAN-15", available: true },
-  { id: "ST-DR-18", name: "Demo Daniel", zone: "Southern", vehicleId: "ST-VAN-12", available: false },
-  { id: "ST-DR-21", name: "Demo Suraya", zone: "Klang Valley", vehicleId: "ST-VAN-15", available: false },
+  { id: "ST-DR-12", name: "Farah", zone: "Klang Valley", vehicleId: "ST-VAN-12", available: true },
+  { id: "ST-DR-15", name: "Hakim", zone: "Klang Valley", vehicleId: "ST-VAN-15", available: true },
+  { id: "ST-DR-18", name: "Daniel", zone: "Southern", vehicleId: "ST-VAN-12", available: false },
+  { id: "ST-DR-21", name: "Suraya", zone: "Klang Valley", vehicleId: "ST-VAN-15", available: false },
   ...log01.drivers,
 ];
 const routes = [

@@ -38,7 +38,7 @@ assert.equal((await api("/api/orders", "POST", { source: "DEMO_API" })).imported
 const orders = await api("/api/orders");
 const conflict = orders.find(({ orderNumber }) => orderNumber === "HM-3001");
 assert(conflict.exceptions.some(({ code }) => code === "DEADLINE_CONFLICT"));
-assert.equal(conflict.courier, "Demo Parcel");
+assert.equal(conflict.courier, "Meteor Parcel");
 const options = await action(conflict.id, "COMPARE");
 assert(options.options.find(({ quote }) => quote.code === "PARCEL_STANDARD").issues.some(({ code }) => code === "DEADLINE_CONFLICT"));
 await action(conflict.id, "SELECT_SERVICE", "PARCEL_EXPRESS", 409, false);
