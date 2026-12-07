@@ -8,6 +8,8 @@ export type AuditResultTone = "green" | "orange" | "red" | "blue" | "slate";
 export type AuditEntry = {
   id: string; workspaceType: AuditWorkspace; at: string; ref: string; refId: string;
   event: string; by: string; result: string; tone: AuditResultTone; what: string; why: string; evidence: string; source: string;
+  /** The recorded action code (or SCAN_<kind> for a courier scan), so a screen can pick the entries for one step. */
+  action?: string;
 };
 
 // [event name, why it happened]
@@ -55,7 +57,7 @@ export function resultOf(outcome: string, action = ""): [string, AuditResultTone
   if (outcome === "EXECUTION_PENDING") return ["Pending · waiting for courier", "orange"];
   if (outcome === "REQUIRES_REVIEW" || outcome === "BLOCKED_REVALIDATION") return ["Review required", "red"];
   if (outcome.includes("FAIL") || outcome === "REJECTED") return ["Failed", "red"];
-  if (outcome === "SIMULATED_SUCCESS") return ["Done (mock)", "green"];
+  if (outcome === "SIMULATED_SUCCESS") return ["Done · Courier API (automatic)", "green"];
   if (outcome === "PENDING_APPROVAL" || outcome === "PENDING") return ["Awaiting approval", "orange"];
   return ["Done", "green"];
 }
@@ -72,20 +74,20 @@ export function smeAuditEntries(orders: SmeOrderLike[]): AuditEntry[] {
       const [event, why] = smeEvents[entry.action] ?? [entry.action.toLowerCase().replaceAll("_", " "), "Seller action on this order."];
       const [result, tone] = resultOf(entry.outcome ?? "SUCCESS", entry.action);
       const mock = mockActions.has(entry.action) || entry.action === "BOOK" || entry.action === "REQUEST_COURIER";
-      const by = mockActions.has(entry.action) ? "Mock courier adapter" : entry.approved ? "Seller (authorised)" : entry.actor.includes("seller") ? "Seller" : entry.actor;
-      return { id: entry.id, workspaceType: "SME", at: entry.createdAt, ref: order.orderNumber, refId: order.id,
+      const by = mockActions.has(entry.action) ? "Courier API (automatic · demo)" : entry.approved ? "Seller (authorised)" : entry.actor.includes("seller") ? "Seller" : entry.actor;
+      return { id: entry.id, workspaceType: "SME", at: entry.createdAt, ref: order.orderNumber, refId: order.id, action: entry.action,
         event: entry.action === "CONFIRM_BOOKING" && tone === "green" ? "Demo booking confirmed" : event, by, result, tone,
-        what: entry.detail || event, why, evidence: entry.detail || "No extra detail recorded.", source: mock ? "Mock source" : "LogiWise record" };
+        what: entry.detail || event, why, evidence: entry.detail || "No extra detail recorded.", source: mock ? "Courier API · demo data" : "LogiWise record" };
     }),
     // Courier scans arrive without a seller click (or from the demo fixtures), so they are listed on their own.
     ...order.analysis.lifecycle.events.map((scan): AuditEntry => {
       const customer = scan.source.startsWith("Customer");
       const problem = !["PICKED_UP", "IN_TRANSIT", "DELIVERED"].includes(scan.kind);
-      return { id: `scan-${scan.id}`, workspaceType: "SME", at: scan.occurredAt, ref: order.orderNumber, refId: order.id,
+      return { id: `scan-${scan.id}`, workspaceType: "SME", at: scan.occurredAt, ref: order.orderNumber, refId: order.id, action: `SCAN_${scan.kind}`,
         event: customer ? "Customer report recorded" : `Courier update: ${scan.kind.toLowerCase().replaceAll("_", " ")}`,
-        by: customer ? "Seller (customer report)" : "Mock courier adapter", result: problem ? "Review required" : scan.kind === "DELIVERED" ? "Delivered" : "Recorded",
+        by: customer ? "Seller (customer report)" : "Courier API (automatic · demo)", result: problem ? "Review required" : scan.kind === "DELIVERED" ? "Delivered" : "Recorded",
         tone: problem ? "red" : "green", what: scan.description, why: customer ? "The customer contacted the seller." : "The courier sent a tracking event.",
-        evidence: `${scan.kind} · ${scan.source}`, source: customer ? "Customer report" : "Mock source" };
+        evidence: `${scan.kind} · ${scan.source}`, source: customer ? "Customer report" : "Courier API · demo data" };
     }),
   ]).sort((a, b) => b.at.localeCompare(a.at));
 }

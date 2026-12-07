@@ -1,53 +1,130 @@
 "use client";
 
-import { useState } from "react";
+import { Fragment, useMemo, useState } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { moneyMYR } from "@/lib/order-business";
 import { sellerQueueRow, type QueueOrder } from "@/lib/seller-queue";
 import type { OrderAnalysis } from "@/lib/sme-orders";
+import { smeAuditEntries } from "@/lib/audit-trail";
 import { formatDate } from "@/lib/utils";
-import { Badge } from "./ui";
+import { Badge, Button } from "./ui";
 import { FilterChips } from "./workspace-features";
+import { OrderTimeline } from "./order-timeline";
 import { compareBusinessPriority } from "@/lib/business-priority";
 
-type TrackedOrder = Omit<QueueOrder, "analysis"> & { id: string; orderNumber: string; bookingState: string; courier: string | null; analysis: OrderAnalysis };
+type TrackedOrder = Omit<QueueOrder, "analysis"> & {
+  id: string; orderNumber: string; bookingState: string; courier: string | null; recipient?: string | null; analysis: OrderAnalysis;
+  actions: { id: string; action: string; detail: string; actor: string; createdAt: string; approved?: boolean; outcome?: string }[];
+};
 // Courier evidence carries machine timestamps; show them the way the rest of the page does.
 const readable = (text: string) => text.replace(/\d{4}-\d{2}-\d{2}T[\d:.]+Z/g, (iso) => formatDate(iso));
+const when = (value: string) => new Intl.DateTimeFormat("en-MY", { timeZone: "Asia/Kuala_Lumpur", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(value));
+const progressSteps = ["Booking sent", "Booked", "Picked up", "In transit", "Delivered"];
+
+/** Where the parcel is in its journey, from the booking state and the courier's own scans. */
+function progressOf(order: TrackedOrder) {
+  const { events, status } = order.analysis.lifecycle;
+  const seen = (kind: string) => events.some((event) => event.kind === kind);
+  if (status === "Delivered" || seen("DELIVERED")) return 4;
+  if (seen("IN_TRANSIT") || status === "In transit") return 3;
+  if (seen("PICKED_UP")) return 2;
+  return order.bookingState === "BOOKING_PENDING" ? 0 : 1;
+}
+
+function Progress({ order }: { order: TrackedOrder }) {
+  const step = progressOf(order);
+  const returned = /return/i.test(order.analysis.lifecycle.status);
+  return <div aria-label={`Progress: ${returned ? order.analysis.lifecycle.status : progressSteps[step]}`}>
+    <div className="flex items-center gap-0.5" aria-hidden="true">{progressSteps.map((name, index) =>
+      <span key={name} title={name} className={`h-1.5 flex-1 rounded-full ${returned ? "bg-slate-400" : index <= step ? index === 4 ? "bg-emerald-600" : "bg-brand-500" : "bg-slate-200"}`} />)}</div>
+    <p className="mt-1 text-xs font-semibold text-slate-600">{returned ? order.analysis.lifecycle.status : `${step + 1}/5 · ${progressSteps[step]}`}</p>
+  </div>;
+}
 
 export function ShipmentBoard({ orders, open }: { orders: TrackedOrder[]; open: (id: string, stage: number) => void }) {
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState("EXCEPTIONS");
-  const shipments = orders.filter(({ bookingState }) => !["NOT_BOOKED", "COURIER_SELECTED"].includes(bookingState));
+  const [filter, setFilter] = useState("ALL");
+  const [expanded, setExpanded] = useState<string[]>([]);
+  const shipments = useMemo(() => orders.filter(({ bookingState }) => !["NOT_BOOKED", "COURIER_SELECTED"].includes(bookingState)), [orders]);
+  const timelines = useMemo(() => new Map(shipments.map((order) => [order.id, smeAuditEntries([order])])), [shipments]);
   const exceptions = shipments.filter(({ analysis }) => analysis.lifecycle.issues.length > 0);
   const waiting = shipments.filter(({ analysis: { lifecycle } }) => lifecycle.requests.some(({ state }) => state === "EXECUTION_PENDING"));
-  const rows = (filter === "EXCEPTIONS" ? exceptions : filter === "WAITING" ? waiting : shipments).filter((order) => {
-    const { trackingId, status } = order.analysis.lifecycle;
-    return (["ALL", "EXCEPTIONS", "WAITING"].includes(filter) || status === filter)
-      && `${order.orderNumber} ${trackingId || ""} ${order.courier || ""}`.toLowerCase().includes(search.trim().toLowerCase());
-  }).sort((a, b) => compareBusinessPriority(a.analysis.priority, b.analysis.priority) || a.orderNumber.localeCompare(b.orderNumber));
+  const delivered = shipments.filter((order) => progressOf(order) === 4);
+  const rows = (filter === "EXCEPTIONS" ? exceptions : filter === "WAITING" ? waiting : filter === "DELIVERED" ? delivered
+    : filter === "MOVING" ? shipments.filter((order) => progressOf(order) < 4 && !order.analysis.lifecycle.issues.length) : shipments).filter((order) =>
+    `${order.orderNumber} ${order.analysis.lifecycle.trackingId || ""} ${order.courier || ""} ${order.recipient || ""}`.toLowerCase().includes(search.trim().toLowerCase()))
+    .sort((a, b) => Number(b.analysis.lifecycle.issues.length > 0) - Number(a.analysis.lifecycle.issues.length > 0)
+      || compareBusinessPriority(a.analysis.priority, b.analysis.priority) || a.orderNumber.localeCompare(b.orderNumber));
   const metrics: [string, number, string][] = [
-    ["Delivery exceptions", exceptions.length, "EXCEPTIONS"], ["Awaiting courier response", waiting.length, "WAITING"],
-    ["In transit", shipments.filter(({ analysis }) => analysis.lifecycle.status === "In transit").length, "In transit"],
-    ["All shipments", shipments.length, "ALL"],
+    ["All shipments", shipments.length, "ALL"], ["Problems", exceptions.length, "EXCEPTIONS"], ["Waiting for courier", waiting.length, "WAITING"],
+    ["On the way", shipments.filter((order) => progressOf(order) < 4 && !order.analysis.lifecycle.issues.length).length, "MOVING"], ["Delivered", delivered.length, "DELIVERED"],
   ];
+  const toggle = (id: string) => setExpanded((ids) => ids.includes(id) ? ids.filter((entry) => entry !== id) : [...ids, id]);
+
   return <section id="shipments" tabIndex={-1} className="card min-w-0 scroll-mt-24 space-y-4 p-4 sm:p-5">
-    <div><h3 className="text-xl font-black">Delivery exceptions</h3>
-      <p className="text-sm text-slate-600">Booked shipments ranked by business impact: delivery promise, contribution at stake and courier evidence.</p></div>
+    <div><h3 className="text-xl font-black">Shipments &amp; tracking</h3>
+      <p className="text-sm text-slate-600">Every booked shipment: where it is, any problem, the next step and the last thing done. Open a row&apos;s arrow to see its full timeline.</p></div>
     <div className="flex flex-wrap items-center gap-2">
       <FilterChips label="Filter shipments" value={filter} options={metrics.map(([name, count, key]) => [key, name, count] as const)} choose={setFilter} />
-      <input className="field ml-auto max-w-sm" aria-label="Search shipment records" placeholder="Order, tracking, or courier" value={search} onChange={(event) => setSearch(event.target.value)} />
+      <input className="field ml-auto max-w-sm" aria-label="Search shipment records" placeholder="Order, tracking, courier or customer" value={search} onChange={(event) => setSearch(event.target.value)} />
     </div>
-    {rows.length ? <ul className="divide-y border-y">{rows.map((order) => {
-      const { lifecycle, priority } = order.analysis;
-      const issue = lifecycle.issues.find(({ code }) => code !== "COURIER_CASE_OPEN") ?? lifecycle.issues[0];
-      const row = sellerQueueRow(order);
-      return <li key={order.id}><button type="button" className="decision-row" onClick={() => open(order.id, 3)}>
-        <span className="flex flex-wrap items-center justify-between gap-2"><strong>{order.orderNumber}</strong>
-          <span className="flex gap-1">{issue && <Badge tone={issue.severity === "HIGH" ? "red" : "orange"}>{issue.title}</Badge>}<Badge tone={priority.priority === "HIGH" ? "red" : priority.priority === "LOW" ? "green" : "orange"}>{priority.priority.replaceAll("_", " ")}</Badge></span></span>
-        <span className="block text-sm text-slate-600">{order.courier || "Courier"} · {lifecycle.status}{lifecycle.trackingId ? ` · ${lifecycle.trackingId}` : ""}{lifecycle.lastUpdated ? ` · ${formatDate(lifecycle.lastUpdated)}` : ""}</span>
-        {issue && <span className="block text-sm">{readable(issue.evidence)}</span>}
-        <span className="block text-sm text-slate-700">Promise {priority.commitment || "unverified"} · {moneyMYR(priority.financialImpact)} contribution</span>
-        {issue && <span className="block text-sm font-semibold text-orange-900">Next: {row.next}</span>}
-      </button></li>;
-    })}</ul> : <p className="text-sm text-slate-600">{filter === "EXCEPTIONS" ? "No delivery exceptions. Booked shipments are tracking normally." : "No shipments match this view."}</p>}
+    {!rows.length ? <p className="text-sm text-slate-600">{filter === "EXCEPTIONS" ? "No delivery problems. Booked shipments are tracking normally." : "No shipments match this view."}</p> : <>
+      {/* Desktop table */}
+      <div className="hidden overflow-x-auto md:block">
+        <table className="w-full min-w-[960px] table-fixed border-separate border-spacing-0 text-sm">
+          <thead><tr className="text-left text-xs font-bold uppercase tracking-wide text-slate-600">
+            <th className="w-[36px] border-b bg-slate-50 p-2"><span className="sr-only">Timeline</span></th>
+            <th className="w-[140px] border-b bg-slate-50 p-2">Order</th><th className="w-[150px] border-b bg-slate-50 p-2">Courier / tracking</th>
+            <th className="w-[150px] border-b bg-slate-50 p-2">Progress</th><th className="w-[170px] border-b bg-slate-50 p-2">Status</th>
+            <th className="border-b bg-slate-50 p-2">Next step</th><th className="w-[200px] border-b bg-slate-50 p-2">Last action</th>
+          </tr></thead>
+          <tbody>{rows.map((order) => {
+            const { lifecycle, priority } = order.analysis;
+            const issue = lifecycle.issues.find(({ code }) => code !== "COURIER_CASE_OPEN") ?? lifecycle.issues[0];
+            const timeline = timelines.get(order.id) ?? [];
+            const last = timeline[0];
+            const isOpen = expanded.includes(order.id);
+            return <Fragment key={order.id}>
+              <tr tabIndex={0} aria-label={`Open ${order.orderNumber}`} className={`cursor-pointer align-top hover:bg-brand-50/60 focus-visible:bg-brand-50 focus-visible:outline-none ${isOpen ? "bg-slate-50" : ""}`}
+                onClick={() => open(order.id, 3)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(order.id, 3); } }}>
+                <td className="border-b p-2"><button type="button" aria-expanded={isOpen} aria-label={`${isOpen ? "Hide" : "Show"} timeline for ${order.orderNumber}`} className="rounded p-0.5 hover:bg-slate-200"
+                  onClick={(event) => { event.stopPropagation(); toggle(order.id); }} onKeyDown={(event) => event.stopPropagation()}>
+                  {isOpen ? <ChevronDown aria-hidden="true" className="h-4 w-4" /> : <ChevronRight aria-hidden="true" className="h-4 w-4" />}</button></td>
+                <td className="border-b p-2"><p className="break-words font-bold">{order.orderNumber}</p><p className="text-xs text-slate-600">{order.recipient || "Customer not recorded"}</p>
+                  <Badge tone={priority.priority === "HIGH" ? "red" : priority.priority === "LOW" ? "green" : "orange"}>{priority.priority.replaceAll("_", " ")}</Badge></td>
+                <td className="border-b p-2"><p className="font-semibold">{order.courier || "Courier"}</p><p className="break-words text-xs text-slate-600">{lifecycle.trackingId || "No tracking yet"}</p></td>
+                <td className="border-b p-2"><Progress order={order} /></td>
+                <td className="border-b p-2"><p className="font-semibold">{lifecycle.status}</p>
+                  {issue && <Badge tone={issue.severity === "HIGH" ? "red" : "orange"}>{issue.title}</Badge>}
+                  {lifecycle.expectedDelivery && <p className="text-xs text-slate-600">Expected {formatDate(lifecycle.expectedDelivery)}</p>}</td>
+                <td className="border-b p-2"><p className={issue ? "font-semibold text-orange-900" : "text-slate-700"}>{issue ? sellerQueueRow(order).next : progressOf(order) === 4 ? "Nothing to do" : "Watch the tracking"}</p>
+                  {issue && <p className="line-clamp-2 text-xs text-slate-600" title={readable(issue.evidence)}>{readable(issue.evidence)}</p>}
+                  <p className="text-xs text-slate-500">Promise {priority.commitment || "unverified"} · {moneyMYR(priority.financialImpact)}</p></td>
+                <td className="border-b p-2">{last ? <><p className="font-semibold">{last.event}</p><p className="text-xs text-slate-600">{last.by} · {when(last.at)}</p></> : <span className="text-slate-400">—</span>}</td>
+              </tr>
+              {isOpen && <tr className="bg-slate-50"><td className="border-b" /><td colSpan={6} className="border-b p-3"><OrderTimeline entries={timeline} title={`Timeline for ${order.orderNumber}`} /></td></tr>}
+            </Fragment>;
+          })}</tbody>
+        </table>
+      </div>
+      {/* Phone cards */}
+      <ul className="divide-y border-y md:hidden">{rows.map((order) => {
+        const { lifecycle } = order.analysis;
+        const issue = lifecycle.issues.find(({ code }) => code !== "COURIER_CASE_OPEN") ?? lifecycle.issues[0];
+        const timeline = timelines.get(order.id) ?? [];
+        const isOpen = expanded.includes(order.id);
+        return <li key={order.id} className="space-y-2 py-3">
+          <button type="button" className="w-full space-y-1.5 text-left" onClick={() => open(order.id, 3)}>
+            <span className="flex flex-wrap items-center justify-between gap-2"><b>{order.orderNumber}</b>{issue && <Badge tone={issue.severity === "HIGH" ? "red" : "orange"}>{issue.title}</Badge>}</span>
+            <span className="block text-xs text-slate-600">{order.courier || "Courier"} · {lifecycle.trackingId || "No tracking yet"} · {lifecycle.status}</span>
+            <Progress order={order} />
+            <span className={`block text-sm ${issue ? "font-semibold text-orange-900" : "text-slate-700"}`}>Next: {issue ? sellerQueueRow(order).next : progressOf(order) === 4 ? "Nothing to do" : "Watch the tracking"}</span>
+            {timeline[0] && <span className="block text-xs text-slate-500">Last: {timeline[0].event} · {timeline[0].by} · {when(timeline[0].at)}</span>}
+          </button>
+          <Button variant="ghost" className="min-h-9 px-3 py-1" aria-expanded={isOpen} onClick={() => toggle(order.id)}>{isOpen ? "Hide timeline" : `Show timeline (${timeline.length})`}</Button>
+          {isOpen && <OrderTimeline entries={timeline} title={`Timeline for ${order.orderNumber}`} />}
+        </li>;
+      })}</ul>
+    </>}
   </section>;
 }

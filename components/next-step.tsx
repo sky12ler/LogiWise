@@ -10,6 +10,8 @@ import { askCourier, shippingCaseFor, shippingCases, type ShippingCaseId } from 
 import { latestSellerDecision, smeConditions, sellerDecisionDetail, type SellerChoice } from "@/lib/sme-conditions";
 import { formatDate } from "@/lib/utils";
 import { EvidenceFields } from "./shipping-output";
+import { smeAuditEntries, type AuditEntry } from "@/lib/audit-trail";
+import { OrderTimeline, StepRecord } from "./order-timeline";
 import { Badge, Button } from "./ui";
 
 type Act = (action: string, value?: string, confirmed?: boolean, fields?: Record<string, string>) => Promise<{ order: StepOrder } | undefined>;
@@ -18,7 +20,7 @@ export type StepOrder = {
   customerDraft: string | null; business: unknown; analysis: OrderAnalysis; manuallyEscalated?: boolean; financialReview?: boolean;
   requests: { reference: string; status?: string; createdAt?: string }[];
   recipient?: string | null; destination?: string | null; postcode?: string | null; parcelCategory?: string | null; weightKg?: number | null;
-  actions: { action: string; detail: string; createdAt: string }[];
+  actions: { action: string; detail: string; createdAt: string; id?: string; actor?: string; outcome?: string; approved?: boolean }[];
   decisions: { id: string; state: string; kind: string; outcome: string | null; createdAt: string; evidence: { quote?: { code: string; courier: string; service: string }; override?: { reason: string } } }[];
 };
 type Plan = { code: string | null; name: string; price: number | null; arrives: string | null; status: string; contribution: number | null; change: number | null; risks: string[] };
@@ -67,6 +69,8 @@ export function NextStep({ order, row, busy, act, openEditor, openCompare, chose
   const booked = row.phase !== "BEFORE_BOOKING";
   const current = quoteSchema.safeParse(order.quote);
   const disabled = busy || working;
+  // Every recorded action and courier scan for this order (same records as Activity & History), newest first.
+  const entries = smeAuditEntries([{ ...order, actions: order.actions.map((entry, index) => ({ ...entry, id: entry.id ?? `${entry.action}-${index}`, actor: entry.actor ?? "seller" })) }]);
 
   const plan = (code: string | null): Plan | null => {
     const option = code ? analysis.options.find((entry) => entry.code === code) : undefined;
@@ -248,6 +252,7 @@ export function NextStep({ order, row, busy, act, openEditor, openCompare, chose
       </div>
       : review ? <ConfirmPanel plan={review} busy={disabled} budget={condition === 9} confirm={() => book(review)} back={() => setReview(null)} />
       : <>
+        <OrderTimeline entries={entries} title="What's been done on this order" />
         <FlowSteps steps={steps} />
         <Button variant="ghost" disabled={disabled} onClick={() => setDeclining(!declining)}>Other choices</Button>
         {declining && <OtherChoices busy={disabled} reason={reason} setReason={setReason} keepLabel={condition === 7 ? `Keep ${order.courier || "current courier"} (arrives late)` : "Don't follow this advice"}
@@ -280,9 +285,14 @@ export function NextStep({ order, row, busy, act, openEditor, openCompare, chose
   const incident = issue && !pendingBooking;
   const noted = (prefix: string) => order.actions.some(({ action, detail }) => action === "NOTE_EVIDENCE" && detail.startsWith(prefix));
   const latest = lifecycle.events[0];
+  // What was done for each step since the booking, oldest first, so a finished step still shows what happened.
+  const bookedAt = order.actions.filter(({ action }) => action === "BOOK").map(({ createdAt }) => createdAt).sort().at(-1) ?? "";
+  const logFor = (match: (entry: AuditEntry) => boolean) => entries.filter((entry) => entry.at >= bookedAt && match(entry)).reverse();
+  const actionIs = (...names: string[]) => (entry: AuditEntry) => names.includes(entry.action ?? "");
+  const noteStarts = (prefix: string) => (entry: AuditEntry) => entry.action === "NOTE_EVIDENCE" && entry.what.startsWith(prefix);
   const askButtons = kinds.filter((kind) => !sent.some((entry) => entry.kind === kind));
   const courierStep: FlowStep = { title: caseId === "SME-D07" ? "Ask the courier to investigate" : caseId === "SME-D06" ? "Ask for an inspection or claim" : issue?.kind ? askCourier[issue.kind] : "Check with the courier",
-    done: answered, body: <div className="space-y-2">
+    done: answered, log: logFor(actionIs("REQUEST_COURIER", "CHECK_COURIER_REQUEST")), body: <div className="space-y-2">
       {sent.map((entry) => <div key={entry.reference} className="rounded-lg bg-slate-50 p-2">
         <p><b>{askCourier[entry.kind] ?? entry.kind}</b> · {entry.reference} · {entry.state === "CONFIRMED" ? "courier replied" : "waiting for the courier"}</p>
         {entry.state !== "CONFIRMED" && <Button className="mt-1 min-h-9 px-3 py-1" variant="secondary" disabled={disabled} onClick={() => guard(async () => { await act("CHECK_COURIER_REQUEST", entry.reference); })}>Check for a reply</Button>}
@@ -292,13 +302,13 @@ export function NextStep({ order, row, busy, act, openEditor, openCompare, chose
         {askButtons.map((kind, index) => <Button key={kind} variant={index === 0 && !sent.length && caseId !== "SME-D04" ? "primary" : "secondary"} disabled={disabled} onClick={() => ask(kind)}>{askCourier[kind] ?? kind}</Button>)}
       </div> : <p>Contact {order.courier || "the courier"} through its own support channel. This courier isn&apos;t connected to LogiWise for direct requests.</p>}
     </div> };
-  const extraSteps: FlowStep[] = caseId === "SME-D05" ? [{ title: "Confirm the customer will be available", done: noted("Recipient"), body: <div className="space-y-2">
+  const extraSteps: FlowStep[] = caseId === "SME-D05" ? [{ title: "Confirm the customer will be available", done: noted("Recipient"), log: logFor(noteStarts("Recipient")), body: <div className="space-y-2">
       <p>Check with {order.recipient || "the customer"} before asking for another try, so the next attempt doesn&apos;t fail too.</p>
       <div className="flex flex-wrap gap-2">
         <Button disabled={disabled} onClick={() => note("Recipient confirmed they will be home for the next delivery attempt.")}>Customer will be home</Button>
         <Button variant="secondary" disabled={disabled} onClick={() => note("Recipient prefers to collect the parcel from a pickup point.")}>Customer prefers a pickup point</Button>
       </div></div> }]
-    : caseId === "SME-D06" ? [{ title: "Add photos of the damage", done: noted("Photo"), body: <div className="space-y-2">
+    : caseId === "SME-D06" ? [{ title: "Add photos of the damage", done: noted("Photo"), log: logFor(noteStarts("Photo")), body: <div className="space-y-2">
       <p>Take photos of the box and the item. The courier needs them for the inspection and any claim.</p>
       <label className="inline-block"><span className="sr-only">Choose damage photos</span>
         <input type="file" accept="image/*" multiple disabled={disabled} className="text-sm" onChange={(event) => {
@@ -309,8 +319,8 @@ export function NextStep({ order, row, busy, act, openEditor, openCompare, chose
       <p className="text-xs text-slate-500">Demo: only the file names are saved to the case record.</p></div> }]
     : [];
   const steps: FlowStep[] = incident ? [...extraSteps, courierStep,
-    { title: caseId === "SME-D07" ? "Prepare a message for the customer" : "Tell the customer", done: Boolean(order.customerDraft), body: <div>{customerUpdate}</div> },
-    { title: caseId === "SME-D07" ? "Record the verified result" : "Confirm it's solved", done: delivered, body: <div className="space-y-2">
+    { title: caseId === "SME-D07" ? "Prepare a message for the customer" : "Tell the customer", done: Boolean(order.customerDraft), log: logFor(actionIs("DRAFT_CUSTOMER", "SAVE_DRAFT")), body: <div>{customerUpdate}</div> },
+    { title: caseId === "SME-D07" ? "Record the verified result" : "Confirm it's solved", done: delivered, log: logFor((entry) => (entry.action ?? "").startsWith("SCAN_")), body: <div className="space-y-2">
       <p>{latest ? `Latest update: ${latest.description}` : "No tracking update yet."}</p>
       {answered ? <p className="text-slate-700">The courier replied. Refresh tracking to get the result.</p> : <p className="text-slate-600">Refresh after the courier replies.</p>}
       {lifecycle.simulated && <Button variant="secondary" disabled={disabled} onClick={refresh}>Refresh tracking</Button>}</div> },
@@ -332,6 +342,7 @@ export function NextStep({ order, row, busy, act, openEditor, openCompare, chose
       <p className="text-slate-600">Contact courier: call or message {order.courier || "the courier"} with the request ID above. <b>Don&apos;t book again</b> while this one is unanswered, or you may pay twice.</p>
       {order.manuallyEscalated && <p className="rounded-xl bg-slate-50 p-3"><b>Marked for manual review.</b> Keep checking the status. Nothing new is booked.</p>}
     </div>}
+    <OrderTimeline entries={entries} title="What's been done on this order" />
     {incident && <FlowSteps steps={steps} showAll />}
     {shipCase && <div className="text-sm"><p className="font-bold">What happens next</p>
       <ol className="mt-1 flex flex-wrap items-center gap-1 text-slate-700">{shipCase.next.map((text, index) => <li key={text} className="flex items-center gap-1">{index > 0 && <span aria-hidden="true">→</span>}<span className="rounded-full bg-slate-100 px-2 py-0.5">{text}</span></li>)}</ol></div>}
@@ -350,12 +361,11 @@ export function NextStep({ order, row, busy, act, openEditor, openCompare, chose
     {problem && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-800">{problem}</p>}
     {(incident || pendingBooking) && condition && <AiIdeas key={`${order.id}-${condition}`} orderId={order.id} condition={condition} />}
     {spec && <WhyDetails spec={spec} />}
-    <details className="text-sm"><summary className="cursor-pointer font-bold">Booking details and tracking history</summary>
+    <details className="text-sm"><summary className="cursor-pointer font-bold">Booking details</summary>
       <div className="mt-2"><EvidenceFields fields={[
         ["Booking", lifecycle.bookingReference], ["Tracking", lifecycle.trackingId], ["Confirmed price", moneyMYR(lifecycle.amountSen)],
         ["Expected delivery", lifecycle.expectedDelivery ? formatDate(lifecycle.expectedDelivery) : null], ["Pickup by", lifecycle.pickupBy ? formatDate(lifecycle.pickupBy) : null],
       ]} /></div>
-      {lifecycle.events.length > 0 && <ol className="mt-2 divide-y">{lifecycle.events.map((event) => <li key={event.id} className="py-2"><b>{formatDate(event.occurredAt)}</b> · {event.description} <span className="text-xs text-slate-500">({event.source})</span></li>)}</ol>}
       {lifecycle.simulated && <a className="mt-2 inline-block font-bold underline" href={`/api/orders/${encodeURIComponent(order.id)}/label`}>Download demo shipping label</a>}
     </details>
   </section>;
@@ -428,7 +438,7 @@ function NotReceived({ busy, report }: { busy: boolean; report: (text: string) =
   </div>;
 }
 
-type FlowStep = { title: string; done?: boolean; body?: ReactNode; hint?: string };
+type FlowStep = { title: string; done?: boolean; body?: ReactNode; hint?: string; log?: AuditEntry[] };
 
 /** Numbered steps. The current step shows its action; later steps say what will happen. showAll opens every unfinished step. */
 function FlowSteps({ steps, showAll = false }: { steps: FlowStep[]; showAll?: boolean }) {
@@ -440,6 +450,7 @@ function FlowSteps({ steps, showAll = false }: { steps: FlowStep[]; showAll?: bo
       <div className="flex items-center gap-2">{step.done ? <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" aria-hidden="true" />
         : <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-xs font-black ${current ? "bg-brand-600 text-white" : "bg-slate-200"}`}>{index + 1}</span>}
         <b className={!current && !step.done ? "text-slate-600" : undefined}>{step.title}</b>{step.done && <span className="sr-only">done</span>}</div>
+      {step.log && <StepRecord entries={step.log} />}
       {open ? <div className="mt-2 pl-8 text-sm">{step.body}</div> : !step.done && step.hint ? <p className="mt-1 pl-8 text-sm text-slate-600">{step.hint}</p> : null}
     </li>;
   })}</ol>;

@@ -3,6 +3,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { featureRoute, features, getFeature, type WorkspaceFeature, type WorkspaceNavigation, type WorkspaceRole } from "@/lib/workspace-navigation";
 import { methodGroups } from "@/lib/recovery-methods";
+import { smeConditions } from "@/lib/sme-conditions";
 import { Badge, Button, Empty, focusSection } from "./ui";
 
 export function useFeatureExample(role: WorkspaceRole, navigation: WorkspaceNavigation, resolve: (feature: WorkspaceFeature, signal: AbortSignal) => Promise<string>) {
@@ -96,6 +97,10 @@ export function FeatureExplorer({ role, navigation, examples, choices, stats }: 
           </div>
           <p className="text-sm text-slate-700">{feature.description}</p>
           <p className="text-sm text-slate-600">{feature.outcome}</p>
+          {feature.situations && <div className="space-y-1">
+            <p className="text-xs font-bold uppercase tracking-wide text-slate-600">Handles these situations</p>
+            <ul className="flex flex-wrap gap-1" aria-label={`Situations handled by ${feature.label}`}>{feature.situations.map((id) => <li key={id} className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-700">{smeConditions[id as keyof typeof smeConditions]?.title ?? `Situation ${id}`}</li>)}</ul>
+          </div>}
           {role === "LOGISTICS" && feature.categories && <div className="space-y-1">
             <p className="text-xs font-bold uppercase tracking-wide text-slate-600">Used for</p>
             <ul className="flex flex-wrap gap-1" aria-label={`Incident types that use ${feature.label}`}>{feature.categories.map((item) => <li key={item} className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-700">{item}</li>)}</ul>
