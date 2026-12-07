@@ -24,7 +24,7 @@ export const guideSteps: Record<GuideRole, GuideStep[]> = {
   ],
   LOGISTICS: [
     { title: "Your operations dashboard", target: "logistics-overview", view: "overview", text: "See open incidents, high priorities, SLA risk and pending actions. Review urgent cases first." },
-    { title: "Browse recovery scenarios", target: "nav-recovery-plans", related: "explore-recovery-plans", view: "overview", text: "Recovery Plans groups supported scenarios. Choose a saved matching incident or open a single synthetic example." },
+    { title: "Browse recovery scenarios", target: "nav-recovery-plans", view: "overview", text: "Recovery Plans groups supported scenarios. Choose a saved matching incident or open a single synthetic example." },
     { title: "Try Vehicle Breakdown", target: "example-vehicle-breakdown", related: "logistics-plan", sample: true, text: "Try Example opens the synthetic breakdown and its linked evidence. You can retry the example or the operational evidence if it fails to load." },
     { title: "Understand the recovery strategy", target: "logistics-plan", related: "logistics-assessment", sample: true, text: "Each recovery option for this category and root cause is checked individually. Select one to expand its actions, feasibility, approval requirements and the Approve, Reject, Replan and Hold / Escalate controls." },
     { title: "Review specific resources", target: "logistics-resources", related: "logistics-feasibility", sample: true, text: "Review the feasibility checklist (Eligible, Ineligible or Requires Verification), the driver and route comparison and why other candidates were rejected. Eligibility depends on current evidence." },

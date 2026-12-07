@@ -134,9 +134,14 @@ export function LogiWiseApp() {
     window.history.pushState(null, "", window.location.pathname);
     setRole(null); setData(null); setMobileNav(false); setExample(undefined);
   };
-  const navigate = (next: WorkspaceRoute) => {
+  const navigate = (next: WorkspaceRoute, options?: { replace?: boolean }) => {
     if (role === "ADMIN") return;
     const href = workspaceHref(role, next);
+    if (options?.replace) {
+      if (window.location.search !== href) window.history.replaceState(null, "", href);
+      setRoute(next);
+      return;
+    }
     if (window.location.search !== href) window.history.pushState(null, "", href);
     setRoute(next);
     setExample(undefined);

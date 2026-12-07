@@ -1,10 +1,10 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { AlertTriangle, CheckCircle2, ChevronDown, Clock3, FileUp, Plus, RefreshCw } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Clock3, FileUp, Plus, RefreshCw } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { parseCsv } from "@/lib/csv";
-import { destinations, getFeature, type WorkspaceNavigation } from "@/lib/workspace-navigation";
+import { destinations, getFeature, queueFiltersOf, type QueueFilters, type WorkspaceNavigation } from "@/lib/workspace-navigation";
 import { FeatureExplorer, FeatureTabs, FilterChips, useFeatureExample } from "./workspace-features";
 import { FleetResources } from "./fleet-resources";
 import { incidentCategories, resolutionProgress } from "@/lib/resolution-plan";
@@ -18,12 +18,17 @@ import { AuditReport } from "./audit-report";
 import { AuditTable } from "./audit-table";
 import { logisticsAuditEntries } from "@/lib/audit-trail";
 import { useAssistantRecord } from "./assistant-workspace";
+import { rootCauseLabels, type RootCauseKey } from "@/lib/recovery-options";
+import { causeOf, CaseTrend, DelayCauses, matchesStage, NeedsAttention, overviewFilterMatch, PriorityMix, RecoveryPipeline, stageOptions } from "./operations-overview";
+import { categoryDefinition } from "@/lib/incident-taxonomy";
 
 type Incident = BootstrapData["incidents"][number];
 type ImportReport = { imported: number; duplicate: number; invalid: number; incidents: { id: string }[]; rows: { row: number; status: string; note: string; incidentNumber?: string; priority?: string }[] };
 const categories = [...incidentCategories];
 const label = (value: string) => value.toLowerCase().replaceAll("_", " ").replace(/^./, (char) => char.toUpperCase());
 const priorityOf = (incident: Incident) => incident.analysis.priority;
+const queueChips = [["ALL", "All"], ["HIGH", "High"], ["MEDIUM", "Medium"], ["LOW", "Low"], ["REQUIRES_REVIEW", "Requires Review"], ["SLA_RISK", "SLA at risk"], ["ATTENTION", "Needs attention"], ["PENDING", "Pending Action"]] as const;
+const queueChipKeys: readonly string[] = queueChips.map(([key]) => key);
 
 async function json<T>(url: string, options?: RequestInit): Promise<T> {
   const response = await fetch(url, options);
@@ -37,11 +42,15 @@ export function LogisticsDashboard({ data, refresh, navigation }: {
 }) {
   const { route, navigate } = navigation;
   const feature = getFeature("LOGISTICS", route.feature);
-  const [search, setSearch] = useState("");
-  const priority = route.filter || "ALL";
-  const [status, setStatus] = useState("ALL");
+  // Every queue filter is read from the URL (see QueueFilters); unknown values fall back to "All".
+  const priority = queueChipKeys.includes(route.filter || "") ? route.filter! : "ALL";
+  const stage = stageOptions.some(([key]) => key === route.stage) ? route.stage! : "ALL";
+  const search = route.q || "";
   const [batch, setBatch] = useState<string[]>([]);
-  const [category, setCategory] = useState("ALL");
+  const category = categories.includes(route.category || "") ? route.category! : "ALL";
+  const cause = route.cause && route.cause in rootCauseLabels ? route.cause : "ALL";
+  /** Changes some queue filters and keeps the rest. */
+  const setFilters = (next: QueueFilters, replace = false) => navigate({ view: "incident-queue", ...queueFiltersOf(route), ...next }, { replace });
   const [hideResolved, setHideResolved] = useState(true);
   const [importMenu, setImportMenu] = useState(false);
   const [demoTools, setDemoTools] = useState(false);
@@ -67,20 +76,22 @@ export function LogisticsDashboard({ data, refresh, navigation }: {
 
   const queue = useMemo(() => rankIncidents(data.incidents.filter((incident) => !batch.length || batch.includes(incident.incidentNumber))), [data.incidents, batch]);
   const ranks = useMemo(() => new Map(queue.map((incident, index) => [incident.id, index + 1])), [queue]);
-  const incidents = useMemo(() => {
-    const filtered = queue.filter((incident) => {
-      const keyword = `${incident.incidentNumber} ${incident.trackingId} ${incident.category} ${incident.assignedStaff || ""}`.toLowerCase();
-      return keyword.includes(search.trim().toLowerCase()) && matchesCaseFilter(incident, priority) && (status === "ALL" || incident.status === status)
-        && (category === "ALL" || incident.category === category) && (!hideResolved || status === "RESOLVED" || incident.status !== "RESOLVED");
-    });
-    return filtered;
-  }, [queue, search, priority, status, category, hideResolved]);
+  // Dropdowns and search narrow the list first; the chip counts are taken from that list, so each count is what clicking the chip shows.
+  const narrowed = useMemo(() => queue.filter((incident) => {
+    const keyword = `${incident.incidentNumber} ${incident.trackingId} ${incident.category} ${incident.assignedStaff || ""}`.toLowerCase();
+    return keyword.includes(search.trim().toLowerCase())
+      && (stage === "ALL" || matchesStage(incident, stage))
+      && (category === "ALL" || (categoryDefinition(incident.category)?.label ?? incident.category) === category)
+      && (cause === "ALL" || causeOf(incident) === cause)
+      && (!hideResolved || stage === "RESOLVED" || incident.status !== "RESOLVED");
+  }), [queue, search, stage, category, cause, hideResolved]);
+  const incidents = useMemo(() => narrowed.filter((incident) => matchesCaseFilter(incident, priority)), [narrowed, priority]);
   const selected = data.incidents.find((incident) => incident.id === route.record);
   useAssistantRecord(selected?.id, selected?.incidentNumber);
   const pick = (id: string) => {
     setError("");
     setNotice("");
-    navigate({ view: "incident-queue", filter: route.filter, record: id });
+    navigate({ view: "incident-queue", ...queueFiltersOf(route), record: id });
     focusSection("incident-title");
   };
   // Opens a case from the audit report at the approval and execution stage, where its next step is recorded.
@@ -123,7 +134,7 @@ export function LogisticsDashboard({ data, refresh, navigation }: {
     setReport(result); setPreview(undefined);
     if (result.incidents.length) {
       await refresh();
-      setManual(false); setSearch(""); setStatus("ALL");
+      setManual(false);
       const batchImport = payload.file instanceof File || Array.isArray(payload.rows) || ["PLAYBOOK_DEMO", "REFERENCE_DEMO", "OPS_DEMO"].includes(String(payload.source || ""));
       setBatch(batchImport ? result.rows.flatMap((row) => row.incidentNumber ? [row.incidentNumber] : []) : []);
       if (!batchImport) pick(result.incidents[0].id);
@@ -171,7 +182,8 @@ export function LogisticsDashboard({ data, refresh, navigation }: {
   });
   const pending = data.incidents.filter((incident) => matchesCaseFilter(incident, "PENDING")).length;
   const urgent = rankIncidents(data.incidents.filter((item) => item.status !== "RESOLVED")).slice(0, 3);
-  const queueChips = [["ALL", "All"], ["HIGH", "High"], ["MEDIUM", "Medium"], ["LOW", "Low"], ["REQUIRES_REVIEW", "Requires Review"], ["PENDING", "Pending Action"]] as const;
+  // From the Overview, open the queue with exactly these filters (everything else reset).
+  const toQueue = (filters: QueueFilters) => navigate({ view: "incident-queue", ...filters });
   return <div className="mx-auto max-w-[1500px] space-y-5">
     <header className="space-y-1">
       <p className="text-sm font-semibold text-slate-600">SwiftTrack Logistics · Demo Mode</p>
@@ -180,24 +192,37 @@ export function LogisticsDashboard({ data, refresh, navigation }: {
     {route.view === "overview" && <>
     <section data-tour="logistics-overview" className="grid grid-cols-2 gap-3 xl:grid-cols-4" aria-label="Operations summary">
       {[
-        ["Open incidents", data.incidents.filter((i) => i.status !== "RESOLVED").length, AlertTriangle],
-        ["High priority", data.incidents.filter((i) => priorityOf(i) === "HIGH" && i.status !== "RESOLVED").length, AlertTriangle],
-        ["SLA at risk", data.incidents.filter((i) => i.slaRisk === "AT_RISK" && i.status !== "RESOLVED").length, Clock3],
-        ["Recovery actions pending", pending, CheckCircle2],
-      ].map(([title, value, Icon]) => {
+        ["Open incidents", data.incidents.filter((i) => i.status !== "RESOLVED").length, AlertTriangle, "ALL"],
+        ["High priority", data.incidents.filter((i) => priorityOf(i) === "HIGH" && i.status !== "RESOLVED").length, AlertTriangle, "HIGH"],
+        ["SLA at risk", data.incidents.filter((i) => i.slaRisk === "AT_RISK" && i.status !== "RESOLVED").length, Clock3, "SLA_RISK"],
+        ["Recovery actions pending", pending, CheckCircle2, "PENDING"],
+      ].map(([title, value, Icon, filter]) => {
         const MetricIcon = Icon as typeof AlertTriangle;
-        return <div className="card flex min-w-0 items-start gap-2 p-3 sm:p-4" key={String(title)}><MetricIcon aria-hidden="true" className="mt-1 hidden h-5 w-5 shrink-0 text-brand-600 sm:block" /><div><p className="text-sm font-semibold text-slate-600">{String(title)}</p><p className="text-2xl font-black">{String(value)}</p></div></div>;
+        return <button type="button" onClick={() => toQueue(filter === "ALL" ? {} : { filter: String(filter) })} aria-label={`${title}: ${value}. Open in Incident Queue`}
+          className="card flex min-w-0 items-start gap-2 p-3 text-left transition hover:border-brand-500 hover:shadow-md sm:p-4" key={String(title)}>
+          <MetricIcon aria-hidden="true" className="mt-1 hidden h-5 w-5 shrink-0 text-brand-600 sm:block" />
+          <div className="min-w-0 flex-1"><p className="text-sm font-semibold text-slate-600">{String(title)}</p><p className="text-2xl font-black">{String(value)}</p></div>
+          <ChevronRight aria-hidden="true" className="mt-1 h-4 w-4 shrink-0 text-slate-400" />
+        </button>;
       })}
     </section>
-    <div className="flex flex-wrap gap-2">
-      <Button onClick={() => navigate({ view: "incident-queue", filter: "HIGH" })}>Review Priority Incidents</Button>
-      <Button data-tour="explore-recovery-plans" variant="secondary" onClick={() => navigate({ view: "recovery-plans" })}>Explore Recovery Scenarios</Button>
-      <Button variant="ghost" onClick={() => { setManual(true); navigate({ view: "incident-queue" }); focusSection("single-incident"); }}>Import or add an incident</Button>
+    <RecoveryPipeline incidents={data.incidents} choose={toQueue} />
+    <div className="grid gap-4 lg:grid-cols-2">
+      <section className="card flex flex-col gap-2 p-4"><h3 className="font-black">Priority incidents</h3>
+        {urgent.length ? <ul className="divide-y">{urgent.map((item) => <li key={item.id}><button type="button" className="decision-row" onClick={() => pick(item.id)}><strong>{item.incidentNumber}</strong> · <Priority value={priorityOf(item)} /><span className="block text-sm">{item.analysis.plan.title}</span></button></li>)}</ul>
+        : <p className="text-sm text-slate-600">Import cases or open an example in Recovery Plans.</p>}
+        <div className="mt-auto flex flex-wrap gap-2 border-t pt-3">
+          <Button onClick={() => toQueue({ filter: "HIGH" })}>Review Priority Incidents</Button>
+          <Button variant="ghost" onClick={() => { setManual(true); navigate({ view: "incident-queue" }); focusSection("single-incident"); }}>Import or add an incident</Button>
+        </div>
+      </section>
+      <NeedsAttention incidents={data.incidents} choose={toQueue} pick={pick} />
     </div>
-    <section className="card space-y-2 p-4"><h3 className="font-black">Priority incidents</h3>
-      {urgent.length ? <ul className="divide-y">{urgent.map((item) => <li key={item.id}><button type="button" className="decision-row" onClick={() => pick(item.id)}><strong>{item.incidentNumber}</strong> · <Priority value={priorityOf(item)} /><span className="block text-sm">{item.analysis.plan.title}</span></button></li>)}</ul>
-      : <p className="text-sm text-slate-600">Import cases or open an example in Recovery Plans.</p>}
-    </section>
+    <div className="grid gap-4 lg:grid-cols-2">
+      <PriorityMix incidents={data.incidents} choose={toQueue} />
+      <DelayCauses incidents={data.incidents} choose={toQueue} />
+    </div>
+    <CaseTrend incidents={data.incidents} />
     </>}
     {route.record && !selected && <Empty>This incident is unavailable in the logistics workspace. <Button variant="secondary" onClick={() => navigate({ view: "incident-queue" })}>Back to Incident Queue</Button></Empty>}
     {!selected && (error || notice) && <p role={error ? "alert" : "status"} className={`rounded-xl border p-3 text-sm font-semibold ${error ? "border-red-200 bg-red-50 text-red-800" : "border-emerald-200 bg-emerald-50 text-emerald-800"}`}>{error || notice}</p>}
@@ -250,14 +275,15 @@ export function LogisticsDashboard({ data, refresh, navigation }: {
             </div>}
           </div>
         </div>
-        <FilterChips label="Filter incidents" value={priority} options={queueChips.map(([key, title]) => [key, title, queue.filter((item) => matchesCaseFilter(item, key) && (!hideResolved || item.status !== "RESOLVED")).length])}
-          choose={(filter) => navigate({ view: "incident-queue", filter })} />
+        <FilterChips label="Filter incidents" value={priority} options={queueChips.map(([key, title]) => [key, title, narrowed.filter((item) => matchesCaseFilter(item, key)).length])}
+          choose={(filter) => setFilters({ filter: filter === "ALL" ? undefined : filter })} />
         <div className="flex flex-wrap items-center gap-2">
-          <input className="field w-auto min-w-72 max-w-full" aria-label="Search cases" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search ID, tracking, category, owner" />
-          <select className="field w-auto" aria-label="Filter status" value={status} onChange={(event) => setStatus(event.target.value)}><option value="ALL">All statuses</option>{["OPEN", "IN_PROGRESS", "ESCALATED", "RESOLVED"].map((item) => <option key={item} value={item}>{label(item)}</option>)}</select>
-          <select className="field w-auto" aria-label="Filter category" value={category} onChange={(event) => setCategory(event.target.value)}><option value="ALL">All categories</option>{categories.map((item) => <option key={item} value={item}>{item}</option>)}</select>
+          <input className="field w-auto min-w-72 max-w-full" aria-label="Search cases" value={search} onChange={(event) => setFilters({ q: event.target.value || undefined }, true)} placeholder="Search ID, tracking, category, owner" />
+          <label className="flex items-center gap-2 text-sm font-semibold">Stage<select className="field w-auto" value={stage} onChange={(event) => setFilters({ stage: event.target.value === "ALL" ? undefined : event.target.value })}><option value="ALL">All stages</option>{stageOptions.map(([key, title]) => <option key={key} value={key}>{title}</option>)}</select></label>
+          <label className="flex items-center gap-2 text-sm font-semibold">Category<select className="field w-auto" value={category} onChange={(event) => setFilters({ category: event.target.value === "ALL" ? undefined : event.target.value })}><option value="ALL">All categories</option>{categories.map((item) => <option key={item} value={item}>{item}</option>)}</select></label>
+          <label className="flex items-center gap-2 text-sm font-semibold">Root cause<select className="field w-auto" value={cause} onChange={(event) => setFilters({ cause: event.target.value === "ALL" ? undefined : event.target.value })}><option value="ALL">All root causes</option>{(Object.keys(rootCauseLabels) as RootCauseKey[]).map((item) => <option key={item} value={item}>{rootCauseLabels[item]}</option>)}</select></label>
           <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" className="h-4 w-4" checked={hideResolved} onChange={(event) => setHideResolved(event.target.checked)} /> Hide resolved</label>
-          {(batch.length > 0 || search || priority !== "ALL" || status !== "ALL" || category !== "ALL") && <Button variant="ghost" onClick={() => { setBatch([]); setSearch(""); setStatus("ALL"); setCategory("ALL"); navigate({ view: "incident-queue" }); }}>Clear filters</Button>}
+          {(batch.length > 0 || search || priority !== "ALL" || stage !== "ALL" || category !== "ALL" || cause !== "ALL") && <Button variant="ghost" onClick={() => { setBatch([]); navigate({ view: "incident-queue" }); }}>Clear filters</Button>}
         </div>
       </div>
       {incidents.length ? <IncidentTable incidents={incidents} ranks={ranks} busy={busy} pick={pick} />
@@ -265,7 +291,7 @@ export function LogisticsDashboard({ data, refresh, navigation }: {
     </section>}
     {selected && <section id="case-management" className="card min-w-0 decision-anchor p-3 sm:p-5" aria-labelledby="incident-title">
       <IncidentDetail key={selected.id} incident={selected} busy={busy} action={action} attach={attach} refresh={refresh} featureId={feature?.id}
-        error={error} notice={notice} back={() => navigate({ view: route.view, feature: route.feature, filter: route.filter })} />
+        error={error} notice={notice} back={() => navigate({ view: route.view, feature: route.feature, ...queueFiltersOf(route) })} />
     </section>}
     {route.view === "audit" && <AuditReport refresh={refresh} openCase={openCase} />}
     {route.view === "fleet" && <FleetResources incidents={data.incidents} />}
@@ -283,6 +309,8 @@ export function LogisticsDashboard({ data, refresh, navigation }: {
 
 function matchesCaseFilter(incident: Incident, filter: string) {
   if (filter === "ALL") return true;
+  const overview = overviewFilterMatch(incident, filter);
+  if (overview !== undefined) return overview;
   if (filter !== "PENDING") return priorityOf(incident) === filter;
   if (incident.status === "RESOLVED") return false;
   const progress = resolutionProgress(incident.analysis.plan, incident.actions);

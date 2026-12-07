@@ -2,7 +2,12 @@ import { Activity, ArrowLeftRight, BadgeDollarSign, Box, ClipboardCheck, Clipboa
 
 export type WorkspaceRole = "SME" | "LOGISTICS";
 export type WorkspaceView = "overview" | "orders" | "shipping-decisions" | "shipments" | "activity" | "incident-queue" | "recovery-plans" | "audit" | "fleet";
-export type WorkspaceRoute = { view: WorkspaceView; feature?: string; record?: string; filter?: string };
+/** Queue filters live in the URL so Overview links, chips, dropdowns, Refresh and Back always agree. */
+export type QueueFilters = { filter?: string; stage?: string; category?: string; cause?: string; q?: string };
+export type WorkspaceRoute = QueueFilters & { view: WorkspaceView; feature?: string; record?: string };
+export const queueFilterKeys = ["filter", "stage", "category", "cause", "q"] as const;
+/** Picks only the queue filters from a route, for carrying them across navigation. */
+export const queueFiltersOf = (route: WorkspaceRoute): QueueFilters => Object.fromEntries(queueFilterKeys.flatMap((key) => route[key] ? [[key, route[key]]] : []));
 type Destination = { id: WorkspaceView; label: string; icon: typeof Home };
 export const destinations: Record<WorkspaceRole, Destination[]> = {
   SME: [
@@ -77,7 +82,7 @@ export function workspaceHref(role: WorkspaceRole, route: WorkspaceRoute) {
   if (route.view !== "overview") query.set("view", route.view);
   if (route.feature) query.set("feature", route.feature);
   if (route.record) query.set("record", route.record);
-  if (route.filter) query.set("filter", route.filter);
+  for (const key of queueFilterKeys) if (route[key]) query.set(key, route[key]!);
   return `?${query}`;
 }
 
@@ -87,11 +92,12 @@ export function readWorkspaceRoute(role: WorkspaceRole, query: URLSearchParams):
   return {
     view, feature: feature?.destination === view ? feature.id : undefined,
     record: ["orders", "shipping-decisions", "shipments", "incident-queue", "recovery-plans"].includes(view) ? query.get("record")?.slice(0, 128) : undefined,
-    filter: query.get("filter")?.slice(0, 40),
+    ...Object.fromEntries(queueFilterKeys.flatMap((key) => { const value = query.get(key)?.trim().slice(0, key === "q" ? 100 : 60); return value ? [[key, value]] : []; })),
   };
 }
 
 export type WorkspaceNavigation = {
-  route: WorkspaceRoute; navigate: (route: WorkspaceRoute) => void;
+  /** `replace` updates the URL in place (no new Back step, no focus move) — used while typing in a filter. */
+  route: WorkspaceRoute; navigate: (route: WorkspaceRoute, options?: { replace?: boolean }) => void;
   example?: { feature: string; request: number };
 };

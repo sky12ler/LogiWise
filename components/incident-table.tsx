@@ -4,6 +4,8 @@ import { Fragment, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, ChevronRight } from "lucide-react";
 import type { BootstrapData } from "./logiwise-app";
 import { Badge, Button } from "./ui";
+import { rootCauseLabels } from "@/lib/recovery-options";
+import { causeOf } from "./operations-overview";
 
 type Incident = BootstrapData["incidents"][number];
 type SortKey = "rank" | "id" | "priority" | "sla" | "updated";
@@ -32,6 +34,12 @@ export function stageOf(incident: Incident): [string, Tone] {
   if (executionStatus === "MONITORING") return ["Monitoring", "blue"];
   if (executionStatus === "EXECUTING") return ["Executing", "blue"];
   return progress.accepted ? ["Awaiting approval", "orange"] : ["Awaiting accept", "orange"];
+}
+
+/** Root cause detected from the report text — the same rule as the queue filter and the Overview panel. */
+function CauseText({ incident, className = "" }: { incident: Incident; className?: string }) {
+  const cause = causeOf(incident);
+  return <span title="Detected from report text" className={`${cause === "unknown" ? "text-slate-400" : ""} ${className}`}>{cause === "unknown" ? "Not identified" : rootCauseLabels[cause]}</span>;
 }
 
 function slaOf(incident: Incident): [string, string] {
@@ -115,9 +123,9 @@ export function IncidentTable({ incidents, ranks, busy, pick }: {
 
   return <div>
     <div className="hidden max-h-[70vh] overflow-auto md:block">
-      <table className="w-full min-w-[1020px] table-fixed border-separate border-spacing-0 text-sm">
+      <table className="w-full min-w-[1020px] table-fixed 2xl:min-w-[1150px] border-separate border-spacing-0 text-sm">
         <thead><tr>
-          {header("#", "rank", "w-[60px]")}{header("Incident", "id", "w-[124px]")}{header("Category", undefined, "w-[140px]")}{header("Priority", "priority", "w-[100px]")}
+          {header("#", "rank", "w-[60px]")}{header("Incident", "id", "w-[124px]")}{header("Category", undefined, "w-[140px]")}{header("Root cause", undefined, "hidden w-[130px] 2xl:table-cell")}{header("Priority", "priority", "w-[100px]")}
           {header("SLA", "sla", "w-[80px]")}{header("Feasibility", undefined, "w-[120px]")}{header("Stage", undefined, "w-[110px]")}{header("Next action / strategy")}
           {header("Owner", undefined, "w-[90px]")}{header("Updated", "updated", "w-[84px]")}
         </tr></thead>
@@ -143,7 +151,9 @@ export function IncidentTable({ incidents, ranks, busy, pick }: {
               </td>
               <td className="border-b px-2.5 py-3"><p className="break-words font-bold text-slate-900">{incident.incidentNumber}</p><p className="text-xs text-slate-600">{shipmentsOf(incident)}</p></td>
               <td className="border-b px-2.5 py-3"><p className="font-semibold">{incident.category}</p>
+                <CauseText incident={incident} className="block text-xs 2xl:hidden" />
                 {secondary.length > 0 && <div className="mt-1 flex flex-wrap gap-1">{secondary.map((item) => <span key={item} className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-700">+ {item}</span>)}</div>}</td>
+              <td className="hidden border-b px-2.5 py-3 2xl:table-cell"><CauseText incident={incident} /></td>
               <td className="border-b px-2.5 py-3"><PriorityCell incident={incident} /></td>
               <td className="border-b px-2.5 py-3"><p className="font-semibold tabular-nums">{slaValue}</p><p className={`text-xs ${slaState === "At risk" ? "font-semibold text-red-700" : "text-slate-600"}`}>{slaState}</p></td>
               <td className="border-b px-2.5 py-3"><Badge tone={feasibleTone}>{feasible}</Badge></td>
@@ -152,7 +162,7 @@ export function IncidentTable({ incidents, ranks, busy, pick }: {
               <td className="break-words border-b px-2.5 py-3">{incident.assignedStaff || <span className="text-slate-400">—</span>}</td>
               <td className="whitespace-nowrap border-b px-2.5 py-3 text-slate-600" title={new Date(incident.updatedAt).toLocaleString("en-MY", { timeZone: "Asia/Kuala_Lumpur" })}>{relativeTime(incident.updatedAt)}</td>
             </tr>
-            {expanded && <tr className="bg-slate-50"><td colSpan={10} className="border-b px-4 py-3"><Factors incident={incident} /></td></tr>}
+            {expanded && <tr className="bg-slate-50"><td colSpan={11} className="border-b px-4 py-3"><Factors incident={incident} /></td></tr>}
           </Fragment>;
         })}</tbody>
       </table>
@@ -164,7 +174,7 @@ export function IncidentTable({ incidents, ranks, busy, pick }: {
       const [feasible, feasibleTone] = feasibility[incident.analysis.feasibilityState] ?? [words(incident.analysis.feasibilityState), "slate"];
       return <li key={incident.id}>
         <button type="button" disabled={busy} className="w-full space-y-1.5 p-3 text-left hover:bg-brand-50/60" onClick={() => pick(incident.id)}>
-          <span className="flex items-start justify-between gap-2"><span><b>{ranks.get(incident.id)} · {incident.incidentNumber}</b><span className="block text-xs text-slate-600">{incident.category} · {shipmentsOf(incident)}</span></span><PriorityCell incident={incident} /></span>
+          <span className="flex items-start justify-between gap-2"><span><b>{ranks.get(incident.id)} · {incident.incidentNumber}</b><span className="block text-xs text-slate-600">{incident.category} · <CauseText incident={incident} /> · {shipmentsOf(incident)}</span></span><PriorityCell incident={incident} /></span>
           <span className="flex flex-wrap gap-1"><Badge tone={feasibleTone}>{feasible}</Badge><Badge tone={stageTone}>{stage}</Badge><Badge tone={slaState === "At risk" ? "red" : "slate"}>{slaValue} · {slaState}</Badge></span>
           <span className="block line-clamp-2 text-sm">{nextOf(incident)}</span>
           <span className="block text-xs text-slate-500">{incident.assignedStaff || "Unassigned"} · {relativeTime(incident.updatedAt)}</span>
