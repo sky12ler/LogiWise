@@ -27,7 +27,7 @@ export function businessPriority(input: {
   const expiry = pendingDecisionAt && now.getTime() - pendingDecisionAt.getTime() > 24 * 3_600_000;
   const overTolerance = proposedCostIncrease !== null && terms?.maximumShippingIncrease != null && proposedCostIncrease > terms.maximumShippingIncrease;
   const highValue = terms?.highValueOrderThreshold != null && financial.revenue !== null && financial.revenue >= terms.highValueOrderThreshold;
-  const completed = lifecycle.status === "Delivered" || lifecycle.status === "Returned to sender";
+  const completed = lifecycle.status === "Delivered" || lifecycle.status === "Returned to sender" || lifecycle.status === "Returned to you";
   const readinessIssues = completed ? [] : shippingIssues;
   const readinessReview = completed ? undefined : operationalReview;
   const reasons = [

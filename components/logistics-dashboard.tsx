@@ -21,6 +21,8 @@ import { RecoveryDetails, useRecoveryDetails } from "./detailed-recovery";
 import { DriverAvailabilityDemo } from "./recovery-lifecycle";
 import { IncidentTable } from "./incident-table";
 import { AuditReport } from "./audit-report";
+import { AuditTable } from "./audit-table";
+import { logisticsAuditEntries } from "@/lib/audit-trail";
 import { CustomerCommunicationPanel } from "./customer-communication";
 import { useAssistantRecord } from "./assistant-workspace";
 
@@ -184,8 +186,6 @@ export function LogisticsDashboard({ data, refresh, navigation }: {
   const pending = data.incidents.filter((incident) => matchesCaseFilter(incident, "PENDING")).length;
   const urgent = rankIncidents(data.incidents.filter((item) => item.status !== "RESOLVED")).slice(0, 3);
   const queueChips = [["ALL", "All"], ["HIGH", "High"], ["MEDIUM", "Medium"], ["LOW", "Low"], ["REQUIRES_REVIEW", "Requires Review"], ["PENDING", "Pending Action"]] as const;
-  const activity = data.incidents.flatMap(({ id, incidentNumber, actions }) => actions.map((entry, index) => ({ ...entry, index, id, incidentNumber })))
-    .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
   return <div className="mx-auto max-w-[1500px] space-y-5">
     <header className="space-y-1">
       <p className="text-sm font-semibold text-slate-600">SwiftTrack Logistics · Demo Mode</p>
@@ -286,13 +286,8 @@ export function LogisticsDashboard({ data, refresh, navigation }: {
     {route.view === "audit" && <AuditReport refresh={refresh} openCase={openCase} />}
     {route.view === "fleet" && <FleetResources incidents={data.incidents} />}
     {route.view === "activity" && <>
-      <section className="card space-y-3 p-4" aria-label="Case activity">
-        <h3 className="text-lg font-black">Case activity and recovery outcomes</h3>
-        {activity.length ? <ul className="divide-y">{activity.slice(0, 60).map((entry) => <li key={`${entry.id}-${entry.index}`} className="py-3 text-sm">
-          <button type="button" className="font-bold underline" onClick={() => pick(entry.id)}>{entry.incidentNumber}</button> · {label(entry.actionType)}{entry.createdAt && ` · ${formatDate(entry.createdAt)}`}
-          <p className="break-words text-slate-600">{entry.details.replace(/^v\d+:[^\n]+\n/, "")}</p>
-        </li>)}</ul> : <Empty>Saved approvals, recovery actions and communications appear here.</Empty>}
-      </section>
+      <AuditTable refLabel="Incident" rows={logisticsAuditEntries(data.incidents).map((entry) => ({ ...entry, open: () => pick(entry.refId) }))}
+        emptyText="Saved approvals, recovery actions and communications appear here." />
       <details className="card p-4"><summary className="cursor-pointer font-bold">Audit history</summary>
         <ul className="mt-2 divide-y">{data.audits.map((entry) => <li key={entry.id} className="py-2 text-sm">{label(entry.action)} · {label(entry.outcome)} · {formatDate(entry.createdAt)}</li>)}</ul>
       </details>
@@ -348,7 +343,7 @@ function IncidentDetails({ incident, busy, action, stage, advance, review: retur
   const attachmentNeeded = review.length > 0 || /damaged|missing parcel/i.test(incident.category);
   return <div className="space-y-4" aria-busy={busy}>
     <div className="flex flex-wrap gap-2"><Button variant="ghost" onClick={back}>Back to List</Button>{stage === 3 && <Button variant="secondary" onClick={returnToReview}>Review decision</Button>}</div>
-    <HeaderContext targetId="incident-title"><span className="truncate text-sm font-black">{incident.incidentNumber}<span className="hidden sm:inline"> · {incident.category}</span></span><Priority value={priorityOf(incident)} /></HeaderContext>
+    <HeaderContext targetId="incident-title"><span className="truncate text-sm font-black">{incident.incidentNumber}<span className="hidden sm:inline"> · {incident.category}</span></span><span className="shrink-0 whitespace-nowrap"><Priority value={priorityOf(incident)} /></span></HeaderContext>
     <header className="flex flex-wrap items-start justify-between gap-2">
       <div><h3 id="incident-title" tabIndex={-1} className="decision-anchor text-xl font-black sm:text-2xl">{incident.incidentNumber} · {incident.category}</h3>
         <p className="text-sm text-slate-600">{label(incident.status)} · {shipmentCount == null || shipmentCount === 0 ? "Affected shipment count unverified" : `${shipmentCount} affected shipment${shipmentCount === 1 ? "" : "s"}`}</p></div>

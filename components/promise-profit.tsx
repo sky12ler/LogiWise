@@ -151,7 +151,6 @@ export function DecisionBrief({ order, busy, compare, comparing, savedQuote, can
   const [showOptions, setShowOptions] = useState(featureId === "courier-comparison" || featureId === "promise-profit");
   const optionsOpen = showOptions || compareSignal > 0;
   const closeOptions = () => { setShowOptions(false); onCompareHandled?.(); };
-  const pending = order.decisions.find((decision) => decision.state === "PENDING_APPROVAL");
   const previouslyApproved = order.financialReview ? order.decisions.find(({ evidence }) => evidence.reviewedAt)?.evidence : undefined;
   const { lifecycle } = order.analysis;
   const recommendedCode = order.analysis.best?.code;
@@ -167,7 +166,9 @@ export function DecisionBrief({ order, busy, compare, comparing, savedQuote, can
   return <section id="decision-brief" className="my-5 space-y-3">
     {canSelect && optionsOpen && <Overlay labelId="courier-options-title" title={<>Courier options {visibleOptions.length > 0 && <span className="ml-1 text-sm font-semibold text-slate-500">({visibleOptions.length})</span>}</>} close={closeOptions}>
       {comparing || !visibleOptions.length ? <p role="status" className="text-sm text-slate-600">{comparing ? "Getting the latest prices…" : "No prices yet."} {!comparing && <Button variant="secondary" disabled={busy} onClick={() => void compare()}>Get prices</Button>}</p>
-      : <div id="courier-options" tabIndex={-1} className="space-y-3"><p className="text-sm text-slate-600">Pick a courier to review it before booking. Couriers marked Excluded break a delivery promise or another rule.</p><CourierComparison mode="order" rows={visibleOptions.map((option) => {
+      : <div id="courier-options" tabIndex={-1} className="space-y-3"><p className="text-sm text-slate-600">Pick a courier to review it before booking. Couriers marked Excluded break a delivery promise or another rule.</p>
+        <p className="text-sm text-slate-600">The recommendation is only advice: <b>you decide</b>. If you pick a courier that fails a check, we&apos;ll show the risk and ask why.</p>
+        {visibleOptions.length > 0 && !visibleOptions.some(({ suitability }) => suitability === "VERIFIED") && <p role="note" className="rounded-xl bg-orange-50 p-3 text-sm font-semibold text-orange-900">No courier passes every check. You can still choose one and accept the risk, or close this and agree a new delivery date with the customer.</p>}<CourierComparison mode="order" rows={visibleOptions.map((option) => {
         const alternative = option.business.financial;
         const change = alternative.contribution !== null && financial.contribution !== null && order.courier ? alternative.contribution - financial.contribution : null;
         const marginChange = alternative.margin !== null && financial.margin !== null && order.courier ? alternative.margin - financial.margin : null;
@@ -177,7 +178,9 @@ export function DecisionBrief({ order, busy, compare, comparing, savedQuote, can
             contribution: <>{moneyMYR(alternative.contribution)}{change !== null && <span className="block text-sm">{signed(change)} vs current</span>}</>,
             label: option.code === currentCode ? "Current service" : option.code === recommendedCode ? "Recommended" : undefined,
           },
-          action: onChoose && !pending && option.suitability === "VERIFIED" ? <Button variant="secondary" disabled={busy} onClick={() => { closeOptions(); onChoose(quote.code); }}>Choose</Button> : undefined,
+          action: !onChoose ? undefined : option.choosable
+            ? <Button variant={option.suitability === "VERIFIED" ? "secondary" : "ghost"} className="min-h-9 px-3 py-1" disabled={busy} onClick={() => { closeOptions(); onChoose(quote.code); }}>{option.suitability === "VERIFIED" ? "Choose" : "Choose anyway"}</Button>
+            : <span className="text-xs text-slate-600">Can&apos;t be chosen: this courier can&apos;t carry this parcel</span>,
           details: <EvidenceFields fields={[
             ...quoteEvidence(quote),
             ["Promise", option.business.promise.evidence],

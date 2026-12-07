@@ -10,6 +10,8 @@ export const decisionEvidence = z.object({
   nextContribution: z.number().int().nullable(),
   promise: z.string(),
   reviewedAt: z.iso.datetime().optional(),
+  /** Set when the seller knowingly picked a courier the checks flagged (late or over budget). */
+  override: z.object({ reason: z.string(), risks: z.array(z.string()) }).optional(),
 });
 
 export function evidenceKey(order: OrderFacts & { business: unknown; held: boolean; origin?: string | null; servicePreference?: string | null; sourceEvidence?: unknown }) {
