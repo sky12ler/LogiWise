@@ -81,7 +81,7 @@ export function FeasibilityPanel({ plan }: { plan: DetailedRecovery }) {
     </div>
     {feasibility.reason && <p className="mt-1">{feasibility.reason}</p>}
     {feasibility.scenarioClock && <p className="mt-1 text-xs text-slate-600">Evaluated at the scenario clock {formatDate(feasibility.clock)} ({time(feasibility.clock)} MYT).</p>}
-    {feasibility.checklist.length > 0 ? <ul className="mt-2 divide-y rounded-lg bg-white">
+    {feasibility.checklist.length > 0 ? <ul className="mt-2 divide-y rounded-lg bg-surface">
       {feasibility.checklist.map((item) => <li key={item.key} className="flex gap-2 p-2">
         <StatusIcon status={item.status} />
         <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><b>{item.label}</b><Badge tone={statusTone[item.status]}>{statusLabel[item.status]}</Badge>{item.status !== "ELIGIBLE" && item.blocking && <Badge tone="red">Blocks execution</Badge>}</div>

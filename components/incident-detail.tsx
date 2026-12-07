@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, CheckCircle2, ChevronDown, CircleHelp, CircleX, RefreshCw, UserRoundCheck } from "lucide-react";
+import { ArrowLeft, CheckCircle2, ChevronDown, CircleHelp, CircleX, MessageSquareText, RefreshCw, UserRoundCheck } from "lucide-react";
 import type { BootstrapData } from "./logiwise-app";
 import type { DetailedRecovery } from "@/lib/detailed-recovery";
 import { actionRegistry, type ActionKey } from "@/lib/action-registry";
@@ -20,6 +20,7 @@ import { ResourcePanels, useRecoveryDetails } from "./detailed-recovery";
 import { CandidateComparison, ClassificationGrid, DriverAvailabilityDemo, FeasibilityPanel, PriorityBreakdown } from "./recovery-lifecycle";
 import { ExecutionSteps } from "./resolution-plan";
 import { CustomerCommunicationPanel } from "./customer-communication";
+import { Overlay } from "./promise-profit";
 import { AiCaseAnalysis, AiCategorySuggestion } from "./ai-insight";
 import { classifierTrigger } from "@/lib/agents/classifier-trigger";
 
@@ -68,6 +69,7 @@ export function IncidentDetail({ incident, busy, action, attach, refresh, back, 
   const fallback = activeOption ?? options.recommendedId ?? options.options.find(({ id }) => !rejected.has(id))?.id ?? options.options[0]?.id ?? null;
   const selectedId = chosen && options.options.some(({ id }) => id === chosen) ? chosen : fallback;
   const [editingFacts, setEditingFacts] = useState(false);
+  const [drafting, setDrafting] = useState(false);
 
   const shipmentCount = detail?.identification.shipmentIds.length;
   const stage = resolved || incident.status === "ESCALATED" || progress.approved ? 3 : 2;
@@ -86,8 +88,23 @@ export function IncidentDetail({ incident, busy, action, attach, refresh, back, 
           <h3 id="incident-title" tabIndex={-1} className="decision-anchor break-words text-xl font-black sm:text-2xl">{incident.incidentNumber} · {incident.category}</h3>
           <p className="text-sm text-slate-600">{rootCause ? `${rootCause.label}${rootCause.confirmed ? "" : " (unconfirmed)"}` : options.rootCause.label}{detail?.classification.condition ? ` · ${detail.classification.condition.label}` : ""}</p>
         </div>
-        <Badge tone={demo ? "orange" : "blue"}>{demo ? "Demo data · mock adapters" : "Live record"}</Badge>
+        <div className="flex flex-col items-end gap-2">
+          {/* Customer response draft: opens over the page, the same way as the seller's customer draft. */}
+          <Button data-tour="logistics-communication" variant="secondary" onClick={() => setDrafting(true)}>
+            <MessageSquareText aria-hidden="true" className="h-4 w-4 shrink-0" />Customer draft{incident.communications[0]?.message && <span className="ml-1 text-xs font-semibold text-slate-500">· saved</span>}
+          </Button>
+          <Badge tone={demo ? "orange" : "blue"}>{demo ? "Demo data · mock adapters" : "Live record"}</Badge>
+        </div>
       </div>
+      {drafting && <Overlay labelId="incident-draft-title" title={`Customer communication · ${incident.incidentNumber}`} close={() => setDrafting(false)}>
+        <CustomerCommunicationPanel workspace="LOGISTICS" id={incident.id} busy={busy} readonly={resolved}
+          initialDetails={incident.communications[0]?.communication} initialMessage={incident.communications[0]?.message || ""}
+          subject={`Delivery update for ${incident.incidentNumber}`} onChanged={refresh}
+          generate={async () => {
+            const saved = (await action("GENERATE_DRAFT", "Generate from documented case evidence and the current recovery decision"))?.communications[0];
+            return saved ? { details: saved.communication, message: saved.message } : undefined;
+          }} />
+      </Overlay>}
       <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-3 lg:grid-cols-6">
         {[
           ["Priority", <Badge key="p" tone={priorityTone(incident.analysis.priority)}>{label(incident.analysis.priority)}</Badge>],
@@ -142,15 +159,6 @@ export function IncidentDetail({ incident, busy, action, attach, refresh, back, 
 
     {/* 4. Resource & recovery feasibility for the selected option */}
     <Feasibility detail={detail} option={options.options.find(({ id }) => id === selectedId)} isActive={selectedId === activeOption} refresh={() => { recovery.retry(); return refresh(); }} />
-
-    {/* 5. Customer response draft */}
-    <CustomerCommunicationPanel workspace="LOGISTICS" id={incident.id} busy={busy} readonly={resolved}
-      initialDetails={incident.communications[0]?.communication} initialMessage={incident.communications[0]?.message || ""}
-      subject={`Delivery update for ${incident.incidentNumber}`} onChanged={refresh}
-      generate={async () => {
-        const saved = (await action("GENERATE_DRAFT", "Generate from documented case evidence and the current recovery decision"))?.communications[0];
-        return saved ? { details: saved.communication, message: saved.message } : undefined;
-      }} />
 
     {/* 6. Evidence and sources */}
     <details className="rounded-xl border p-3">
@@ -209,7 +217,7 @@ function Assessment({ incident, detail, busy, resolved, attach, editFacts, actio
       {confidence.missing.length > 0 && <div><p className="font-semibold text-orange-900">Missing or unverified</p><ul className="list-disc pl-5 text-orange-900">{confidence.missing.map((item) => <li key={item}>{item}</li>)}</ul></div>}
     </div>}
     {!confidence && review.length > 0 && <ul className="mt-2 list-disc pl-5 text-orange-900">{review.map((item) => <li key={item}>{item}</li>)}</ul>}
-    {detail && <details className="mt-2"><summary className="cursor-pointer font-semibold">Priority score breakdown</summary><div className="mt-2 bg-white"><PriorityBreakdown plan={detail} /></div></details>}
+    {detail && <details className="mt-2"><summary className="cursor-pointer font-semibold">Priority score breakdown</summary><div className="mt-2 bg-surface"><PriorityBreakdown plan={detail} /></div></details>}
     {!resolved && <div className="mt-2 flex flex-wrap items-end gap-2">
       {review.length > 0 && <Button variant="secondary" onClick={editFacts}>Correct case facts</Button>}
       {attachmentNeeded && <label className="upload-control">Attach evidence<input type="file" accept=".pdf,.png,.jpg,.jpeg" className="sr-only" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; if (file) attach(file); event.target.value = ""; }} /></label>}
@@ -289,7 +297,7 @@ function OptionCard({ option, expanded, select, incident, detail, busy, action, 
     return action("REQUEST_INFORMATION", note.trim() || "Requested the missing incident information from the reporter.", true);
   };
 
-  return <article id={`option-${option.id}`} tabIndex={-1} className={`decision-anchor rounded-xl border bg-white text-sm ${expanded ? "border-brand-500 shadow-sm" : "border-slate-200"}`}>
+  return <article id={`option-${option.id}`} tabIndex={-1} className={`decision-anchor rounded-xl border bg-surface text-sm ${expanded ? "border-brand-500 shadow-sm" : "border-slate-200"}`}>
     <button type="button" aria-expanded={expanded} aria-controls={`option-${option.id}-detail`} onClick={select} className="flex w-full items-start gap-3 p-3 text-left">
       <span aria-hidden="true" className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border-2 ${expanded ? "border-brand-500" : "border-slate-300"}`}>{expanded && <span className="h-2.5 w-2.5 rounded-full bg-brand-500" />}</span>
       <span className="min-w-0 flex-1">

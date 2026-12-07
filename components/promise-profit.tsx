@@ -62,7 +62,7 @@ type DecisionOrder = {
   communication: unknown; updatedAt: string;
   financialReview: boolean; decisions: SellerDecision[]; customerDraft: string | null; analysis: OrderAnalysis;
 };
-function Overlay({ title, labelId, close, children }: { title: ReactNode; labelId: string; close: () => void; children: ReactNode }) {
+export function Overlay({ title, labelId, close, children }: { title: ReactNode; labelId: string; close: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;

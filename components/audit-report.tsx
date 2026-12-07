@@ -84,7 +84,7 @@ function Details({ entry }: { entry: AuditEntry }) {
       </section>
       <section>
         <h4 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-600">Plan versions</h4>
-        <ul className="space-y-2">{entry.versions.map((version) => <li key={version.version} className="rounded-lg border bg-white p-2">
+        <ul className="space-y-2">{entry.versions.map((version) => <li key={version.version} className="rounded-lg border bg-surface p-2">
           <p className="font-semibold">v{version.version} · {statusText[version.status] ?? version.status} <span className="font-normal text-slate-600">· {version.strategy}</span></p>
           <p className="text-xs text-slate-600">{[version.acceptedAt && `Accepted ${formatTime(version.acceptedAt)}`, version.approvedAt && `Approved ${formatTime(version.approvedAt)} by ${version.approvedBy}`, version.closedAt && `Closed ${formatTime(version.closedAt)}`].filter(Boolean).join(" · ")}</p>
           {version.selection.length > 0 && <p className="text-xs text-slate-600">{version.selection.join(" · ")}</p>}
@@ -111,7 +111,7 @@ function Details({ entry }: { entry: AuditEntry }) {
 function ClosureReport({ entry, close }: { entry: AuditEntry; close: () => void }) {
   const done = entry.steps.filter((step) => step.done);
   return <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4" onClick={close}>
-    <div role="dialog" aria-modal="true" aria-labelledby="closure-title" className="print-report max-h-[90vh] w-full max-w-3xl space-y-4 overflow-auto rounded-2xl bg-white p-6 shadow-xl" onClick={(event) => event.stopPropagation()}
+    <div role="dialog" aria-modal="true" aria-labelledby="closure-title" className="print-report max-h-[90vh] w-full max-w-3xl space-y-4 overflow-auto rounded-2xl bg-surface p-6 shadow-xl" onClick={(event) => event.stopPropagation()}
       onKeyDown={(event) => { if (event.key === "Escape") close(); }}>
       <div className="flex items-start justify-between gap-3">
         <div>
@@ -298,7 +298,7 @@ export function AuditReport({ refresh, openCase }: { refresh: () => Promise<unkn
     </section>
 
     {dialog && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4" onClick={() => !busy && setDialog(undefined)}>
-      <form role="dialog" aria-modal="true" aria-labelledby="audit-dialog-title" className="w-full max-w-lg space-y-3 rounded-2xl bg-white p-5 shadow-xl"
+      <form role="dialog" aria-modal="true" aria-labelledby="audit-dialog-title" className="w-full max-w-lg space-y-3 rounded-2xl bg-surface p-5 shadow-xl"
         onClick={(event) => event.stopPropagation()} onKeyDown={(event) => { if (event.key === "Escape" && !busy) setDialog(undefined); }}
         onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         <h3 id="audit-dialog-title" className="text-lg font-black">{dialog.kind === "close" ? `Close ${dialog.entry.incidentNumber}?` : `Reopen ${dialog.entry.incidentNumber}?`}</h3>

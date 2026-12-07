@@ -76,7 +76,7 @@ function Factors({ incident }: { incident: Incident }) {
   const { priorityReason, priorityFactors } = incident.analysis;
   return <div className="space-y-2 text-sm">
     <p><b>Why this priority:</b> {priorityReason}</p>
-    <ul className="grid gap-1 sm:grid-cols-2 xl:grid-cols-4">{priorityFactors.map((factor) => <li key={factor.key} className="rounded-lg bg-white p-2">
+    <ul className="grid gap-1 sm:grid-cols-2 xl:grid-cols-4">{priorityFactors.map((factor) => <li key={factor.key} className="rounded-lg bg-surface p-2">
       <p className="font-semibold">{factor.factor}</p>
       <p className="tabular-nums text-slate-600">Risk {factor.risk}/3 × {factor.weight}% = {factor.contribution.toFixed(1)}</p>
       <p className="text-xs text-slate-600">{factor.detail}</p>

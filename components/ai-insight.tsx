@@ -67,7 +67,7 @@ export function AiCategorySuggestion({ incidentId, current, busy, apply }: { inc
     setState(reply.data.status === "OK" ? { loading: false, result: reply.data } : { loading: false, fallback: reply.data.message || "No AI suggestion is needed for this case." });
   };
   const suggestion = state.result?.suggestion;
-  return <div className="mt-2 rounded-lg border border-purple-200 bg-white p-2">
+  return <div className="mt-2 rounded-lg border border-purple-200 bg-surface p-2">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <p className="font-semibold text-purple-900">The rules could not confirm this category. <Badge tone="purple">AI suggestion</Badge></p>
       <Button variant="secondary" className="min-h-9 px-3 py-1" disabled={state.loading} loading={state.loading} onClick={run}>
