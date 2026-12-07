@@ -91,7 +91,7 @@ describe("vehicle breakdown (LOG-01 fleet)", () => {
     expect(set.recommendedId).toBe("C");
     const transfer = byId(set, "C");
     expect(transfer.status).toBe("FEASIBLE");
-    expect(transfer.resources).toEqual(expect.arrayContaining(["Driver DRV-012 (Demo Aisyah)", "Route RT-07"]));
+    expect(transfer.resources).toEqual(expect.arrayContaining(["Driver DRV-012 (Aisyah)", "Route RT-07"]));
     expect(transfer.steps.map(({ id }) => id)).toContain("REROUTE");
   });
 
