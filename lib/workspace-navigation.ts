@@ -1,10 +1,12 @@
-import { Activity, ArrowLeftRight, BadgeDollarSign, Box, ClipboardCheck, ClipboardList, Home, MapPin, PackageSearch, Route, ShieldCheck, Timer, Truck, Warehouse, Wrench } from "lucide-react";
+import { Activity, ArrowLeftRight, BadgeDollarSign, Box, Boxes, CalendarClock, ClipboardCheck, ClipboardList, Home, MapPin, MessageSquare, PackageOpen, PackageSearch, Route, ShieldCheck, Siren, Store, Truck, Undo2, UserCog, Warehouse } from "lucide-react";
+import { methodCategories, type MethodGroup, type RecoveryMethodId } from "./recovery-methods";
 
 export type WorkspaceRole = "SME" | "LOGISTICS";
 export type WorkspaceView = "overview" | "orders" | "shipping-decisions" | "shipments" | "activity" | "incident-queue" | "recovery-plans" | "audit" | "fleet";
 /** Queue filters live in the URL so Overview links, chips, dropdowns, Refresh and Back always agree. */
 export type QueueFilters = { filter?: string; stage?: string; category?: string; cause?: string; q?: string };
-export type WorkspaceRoute = QueueFilters & { view: WorkspaceView; feature?: string; record?: string };
+/** `fleetCase` is the case whose load the Fleet & Resources page checks (URL `case`). */
+export type WorkspaceRoute = QueueFilters & { view: WorkspaceView; feature?: string; record?: string; fleetCase?: string };
 export const queueFilterKeys = ["filter", "stage", "category", "cause", "q"] as const;
 /** Picks only the queue filters from a route, for carrying them across navigation. */
 export const queueFiltersOf = (route: WorkspaceRoute): QueueFilters => Object.fromEntries(queueFilterKeys.flatMap((key) => route[key] ? [[key, route[key]]] : []));
@@ -21,19 +23,20 @@ export const destinations: Record<WorkspaceRole, Destination[]> = {
     { id: "overview", label: "Overview", icon: Home },
     { id: "incident-queue", label: "Incident Queue", icon: ClipboardList },
     { id: "recovery-plans", label: "Recovery Plans", icon: Route },
-    { id: "audit", label: "Audit Report", icon: ClipboardCheck },
     { id: "fleet", label: "Fleet & Resources", icon: Truck },
+    { id: "audit", label: "Audit Report", icon: ClipboardCheck },
     { id: "activity", label: "Activity & History", icon: Activity },
   ],
 };
 
-type FeatureGroup = "Delivery" | "Driver & Fleet" | "Parcel" | "Hub & Capacity" | "Escalation" | "Cost vs Profit" | "Delivery Problems";
+type FeatureGroup = MethodGroup | "Cost vs Profit" | "Delivery Problems";
 type SellerSource = "BUSINESS_DEMO" | "TRADEOFF_DEMO" | "SOURCE_DEMO" | "LIFECYCLE_DEMO";
 type IncidentSource = "PLAYBOOK_DEMO" | "OPS_DEMO";
 type Fixture = { reference: string } & ({ source: SellerSource } | { source: IncidentSource });
 type FeatureInput = {
   id: string; label: string; description: string; outcome: string; icon: typeof Home;
-  target: string; fixture: Fixture;
+  /** A demo case to open with Try Example; omitted when no demo exists, and the button is hidden. */
+  target: string; fixture?: Fixture;
   orderScope?: "booked"; categories?: readonly string[]; group?: FeatureGroup;
 };
 export type WorkspaceFeature = FeatureInput & {
@@ -54,20 +57,26 @@ export const features: WorkspaceFeature[] = [
   feature("SME", { group: "Cost vs Profit", id: "shipping-verification", label: "Shipping Verification", icon: ShieldCheck, description: "Resolve missing or conflicting order, parcel, quotation and booking evidence.", outcome: "Find the mismatch between recorded and quoted parcel weight.", target: "shipping-verification", fixture: { source: "SOURCE_DEMO", reference: "HM-SRC-WEIGHT" } }),
   feature("SME", { group: "Cost vs Profit", id: "contribution", label: "Per-Order Profitability", icon: BadgeDollarSign, description: "See revenue, direct costs, shipping, contribution and margin for an order.", outcome: "A verified contribution below the seller’s threshold.", target: "seller-profitability", fixture: { source: "SOURCE_DEMO", reference: "HM-SRC-LOSS" } }),
   feature("SME", { group: "Delivery Problems", id: "tracking-exceptions", label: "Delivery Exception Resolution", icon: MapPin, description: "Resolve a delivery exception: approve the courier action, track the response, update the customer and verify the outcome.", outcome: "A booked order with a recorded synthetic delivery delay.", target: "seller-operations", orderScope: "booked", fixture: { source: "LIFECYCLE_DEMO", reference: "HM-V6-TRACKING" } }),
-  feature("LOGISTICS", { id: "delivery-delay", label: "Delivery Delay", icon: Timer, group: "Delivery", categories: ["Delay"], description: "Assess a confirmed delay against the delivery commitment.", outcome: "See the source event, route constraints and revised ETA options.", target: "logistics-plan", fixture: { source: "PLAYBOOK_DEMO", reference: "ST-SAMPLE-DELAY" } }),
-  feature("LOGISTICS", { id: "vehicle-breakdown", label: "Vehicle Breakdown", icon: Wrench, group: "Driver & Fleet", categories: ["Vehicle breakdown"], description: "Plan recovery for an unavailable vehicle and its assigned shipments.", outcome: "LOG-01: transfer 80 kg at HUB-P1 to DRV-012 / VH-12 on RT-07, see why DRV-018, DRV-023 and RT-08 are rejected, then accept and approve.", target: "logistics-plan", fixture: { source: "PLAYBOOK_DEMO", reference: "LOG-01" } }),
-  feature("LOGISTICS", { id: "driver-reassignment", label: "Driver Reassignment", icon: Truck, group: "Driver & Fleet", categories: ["Vehicle breakdown", "Driver unavailable", "Capacity shortage"], description: "Check available drivers, capacity, duty time and transfer location.", outcome: "See an eligible driver and the reasons other candidates were excluded.", target: "logistics-driver", fixture: { source: "PLAYBOOK_DEMO", reference: "ST-SAMPLE-DRIVER" } }),
-  feature("LOGISTICS", { id: "rerouting", label: "Rerouting", icon: Route, group: "Driver & Fleet", categories: ["Delay", "Vehicle breakdown", "Driver unavailable", "Wrong address", "Wrong delivery"], description: "Compare the current route and feasible alternatives.", outcome: "See verified stops, distance, time and delivery impact.", target: "logistics-route", fixture: { source: "PLAYBOOK_DEMO", reference: "ST-SAMPLE-DELAY" } }),
-  feature("LOGISTICS", { id: "missing-parcel", label: "Missing Parcel", icon: PackageSearch, group: "Parcel", categories: ["Missing parcel"], description: "Use scan and handover evidence to plan a parcel investigation.", outcome: "Identify the last known hub, tracing owner and escalation threshold.", target: "logistics-plan", fixture: { source: "PLAYBOOK_DEMO", reference: "ST-SAMPLE-TRACE" } }),
-  feature("LOGISTICS", { id: "damaged-parcel", label: "Damaged Parcel", icon: Box, group: "Parcel", categories: ["Damaged item", "Damaged parcel"], description: "Gather evidence and plan inspection, claims review and customer updates.", outcome: "Find the evidence and claims steps supported by a crushed-carton report.", target: "logistics-plan", fixture: { source: "PLAYBOOK_DEMO", reference: "ST-SAMPLE-DAMAGE" } }),
-  feature("LOGISTICS", { id: "failed-delivery", label: "Failed Delivery", icon: MapPin, group: "Delivery", categories: ["Failed delivery"], description: "Verify the attempted delivery and evaluate the next supported action.", outcome: "Review a documented failed attempt and eligible redelivery or pickup.", target: "logistics-plan", fixture: { source: "PLAYBOOK_DEMO", reference: "ST-INC-RED-09" } }),
-  feature("LOGISTICS", { id: "wrong-address", label: "Wrong Address / Wrong Delivery", icon: MapPin, group: "Delivery", categories: ["Wrong address", "Wrong delivery"], description: "Check the reported location and correct the handover plan where supported.", outcome: "Review verified correction and delivery evidence.", target: "logistics-plan", fixture: { source: "PLAYBOOK_DEMO", reference: "ST-INC-ADR-51" } }),
-  feature("LOGISTICS", { id: "return-refusal", label: "Return / Refusal", icon: ArrowLeftRight, group: "Parcel", categories: ["Delivery refused", "Returned parcel"], description: "Review why the delivery was refused and whether return is authorised.", outcome: "See the documented merchant return path and dependencies.", target: "logistics-plan", fixture: { source: "PLAYBOOK_DEMO", reference: "ST-SAMPLE-RETURN" } }),
-  feature("LOGISTICS", { id: "hub-congestion", label: "Hub Congestion", icon: Warehouse, group: "Hub & Capacity", categories: ["Hub congestion"], description: "Compare sorting backlog and available processing capacity.", outcome: "Review the Subang reserve lane and its verified priority slots.", target: "logistics-hub", fixture: { source: "OPS_DEMO", reference: "ST-OPS-HUB-01" } }),
-  feature("LOGISTICS", { id: "capacity-shortage", label: "Capacity Shortage", icon: Truck, group: "Hub & Capacity", categories: ["Capacity shortage", "Vehicle breakdown"], description: "Find resource capacity for the affected parcels and flag uncovered load.", outcome: "Review an actual synthetic load and replacement allocation.", target: "logistics-driver", fixture: { source: "OPS_DEMO", reference: "ST-OPS-CAP-01" } }),
-  feature("LOGISTICS", { id: "sla-escalation", label: "SLA Escalation", icon: Timer, group: "Escalation", categories: ["SLA escalation"], description: "Check the service commitment and documented escalation policy.", outcome: "Find the service owner and the applicable escalation rule.", target: "logistics-plan", fixture: { source: "OPS_DEMO", reference: "ST-OPS-SLA-01" } }),
-  feature("LOGISTICS", { id: "no-feasible-recovery", label: "No Feasible Recovery", icon: ShieldCheck, group: "Escalation", categories: ["Capacity shortage", "Vehicle breakdown", "Driver unavailable", "Delay"], description: "Understand why an operational recovery is blocked.", outcome: "See why the available vehicles cannot carry a 170 kg load.", target: "logistics-feasibility", fixture: { source: "PLAYBOOK_DEMO", reference: "ST-SAMPLE-CAPACITY" } }),
+  // Logistics: one card per recovery METHOD. Each card covers the matching options of every incident category (lib/recovery-methods.ts).
+  method("driver-reassignment", { label: "Driver / vehicle reassignment", icon: UserCog, group: "Fleet & route", description: "Move the work to another driver or vehicle that fits the load, duty time and zone.", outcome: "Compare eligible drivers and vehicles against the load before approving.", target: "logistics-driver", fixture: { source: "PLAYBOOK_DEMO", reference: "ST-SAMPLE-DRIVER" } }),
+  method("load-transfer", { label: "Load transfer & split", icon: Boxes, group: "Fleet & route", description: "Transfer a whole load to a replacement vehicle, or split it across vehicles when none can carry it all.", outcome: "See which shipments each vehicle can cover and what stays uncovered.", target: "logistics-driver", fixture: { source: "PLAYBOOK_DEMO", reference: "LOG-01" } }),
+  method("rerouting", { label: "Rerouting", icon: Route, group: "Fleet & route", description: "Send the shipments by a verified alternative route or change the stop order.", outcome: "Compare route time, distance and limits against the current route.", target: "logistics-route", fixture: { source: "PLAYBOOK_DEMO", reference: "ST-SAMPLE-DELAY" } }),
+  method("reschedule-redelivery", { label: "Reschedule & redelivery", icon: CalendarClock, group: "Fleet & route", description: "Book a new dispatch or delivery attempt, or retrieve and deliver a misdelivered parcel correctly.", outcome: "See the documented redelivery or rescheduling path for the case.", target: "logistics-plan", fixture: { source: "PLAYBOOK_DEMO", reference: "ST-INC-RED-09" } }),
+  method("hub-processing", { label: "Hub processing", icon: Warehouse, group: "Fleet & route", description: "Clear a hub backlog with priority sorting, extra resources or another hub.", outcome: "Review the backlog and the verified priority processing capacity.", target: "logistics-hub", fixture: { source: "OPS_DEMO", reference: "ST-OPS-HUB-01" } }),
+  method("address-correction", { label: "Address correction & intercept", icon: MapPin, group: "Delivery & address", description: "Confirm and correct the delivery address, or intercept the parcel before delivery.", outcome: "Check the address against the order source before changing it.", target: "logistics-plan", fixture: { source: "PLAYBOOK_DEMO", reference: "ST-INC-ADR-51" } }),
+  method("hold-collection", { label: "Hold & collection point", icon: Store, group: "Delivery & address", description: "Hold the parcel at a hub or redirect it to an approved collection point.", outcome: "See the hold or collection option and what must be confirmed first.", target: "logistics-plan", fixture: { source: "PLAYBOOK_DEMO", reference: "ST-INC-ADR-51" } }),
+  method("return-to-sender", { label: "Return to sender", icon: Undo2, group: "Delivery & address", description: "Return the parcel to the merchant or coordinate a replacement.", outcome: "See whether a return is authorised by the merchant instructions.", target: "logistics-plan", fixture: { source: "PLAYBOOK_DEMO", reference: "ST-SAMPLE-RETURN" } }),
+  method("trace-investigate", { label: "Trace & investigate", icon: PackageSearch, group: "Parcel issues", description: "Trace the parcel from its last scan and verify handover or proof of delivery.", outcome: "Follow the trace from the last confirmed scan.", target: "logistics-plan", fixture: { source: "PLAYBOOK_DEMO", reference: "ST-SAMPLE-TRACE" } }),
+  method("inspect-repack", { label: "Inspect & repack", icon: PackageOpen, group: "Parcel issues", description: "Inspect a damaged parcel, hold it for inspection, or repack it and continue.", outcome: "Review the damage evidence before deciding to repack or hold.", target: "logistics-plan", fixture: { source: "PLAYBOOK_DEMO", reference: "ST-SAMPLE-DAMAGE" } }),
+  method("claims", { label: "Claims & compensation", icon: BadgeDollarSign, group: "Parcel issues", description: "Open a claims review for loss, damage or a wrong delivery.", outcome: "Claims are referred for review; compensation is never decided automatically.", target: "logistics-plan", fixture: { source: "PLAYBOOK_DEMO", reference: "ST-SAMPLE-DAMAGE" } }),
+  method("escalation", { label: "Escalation", icon: Siren, group: "Escalation & review", description: "Escalate to the responsible owner when no verified recovery is possible or the SLA is at risk.", outcome: "Find the escalation owner and the applicable policy.", target: "logistics-plan", fixture: { source: "OPS_DEMO", reference: "ST-OPS-SLA-01" } }),
+  method("customer-update", { label: "Customer status update", icon: MessageSquare, group: "Escalation & review", description: "Give the customer a verified status update and close a routine enquiry.", outcome: "Only verified tracking facts are shared with the customer.", target: "logistics-plan" }),
+  method("manual-review", { label: "Manual review", icon: ClipboardCheck, group: "Escalation & review", description: "Request missing evidence, assign a reviewer or reclassify an unclear case.", outcome: "Find what evidence is missing before any recovery is chosen.", target: "logistics-plan", fixture: { source: "PLAYBOOK_DEMO", reference: "ST-SAMPLE-REVIEW" } }),
 ];
+
+function method(id: RecoveryMethodId, input: Omit<FeatureInput, "id" | "categories">): WorkspaceFeature {
+  return feature("LOGISTICS", { ...input, id, categories: methodCategories(id) });
+}
 
 export function getFeature(role: WorkspaceRole, id?: string) {
   return features.find((entry) => entry.role === role && entry.id === id);
@@ -83,6 +92,7 @@ export function workspaceHref(role: WorkspaceRole, route: WorkspaceRoute) {
   if (route.feature) query.set("feature", route.feature);
   if (route.record) query.set("record", route.record);
   for (const key of queueFilterKeys) if (route[key]) query.set(key, route[key]!);
+  if (route.fleetCase) query.set("case", route.fleetCase);
   return `?${query}`;
 }
 
@@ -92,6 +102,7 @@ export function readWorkspaceRoute(role: WorkspaceRole, query: URLSearchParams):
   return {
     view, feature: feature?.destination === view ? feature.id : undefined,
     record: ["orders", "shipping-decisions", "shipments", "incident-queue", "recovery-plans"].includes(view) ? query.get("record")?.slice(0, 128) : undefined,
+    fleetCase: view === "fleet" ? query.get("case")?.slice(0, 128) || undefined : undefined,
     ...Object.fromEntries(queueFilterKeys.flatMap((key) => { const value = query.get(key)?.trim().slice(0, key === "q" ? 100 : 60); return value ? [[key, value]] : []; })),
   };
 }

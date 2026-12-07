@@ -11,7 +11,7 @@ export type GuideStep = {
   missing?: string;
 };
 
-export const guideExample = { SME: "promise-profit", LOGISTICS: "vehicle-breakdown" } as const;
+export const guideExample = { SME: "promise-profit", LOGISTICS: "load-transfer" } as const;
 
 export const guideSteps: Record<GuideRole, GuideStep[]> = {
   SME: [
@@ -24,8 +24,8 @@ export const guideSteps: Record<GuideRole, GuideStep[]> = {
   ],
   LOGISTICS: [
     { title: "Your operations dashboard", target: "logistics-overview", view: "overview", text: "See open incidents, high priorities, SLA risk and pending actions. Review urgent cases first." },
-    { title: "Browse recovery scenarios", target: "nav-recovery-plans", view: "overview", text: "Recovery Plans groups supported scenarios. Choose a saved matching incident or open a single synthetic example." },
-    { title: "Try Vehicle Breakdown", target: "example-vehicle-breakdown", related: "logistics-plan", sample: true, text: "Try Example opens the synthetic breakdown and its linked evidence. You can retry the example or the operational evidence if it fails to load." },
+    { title: "Browse recovery methods", target: "nav-recovery-plans", view: "overview", text: "Recovery Plans groups the recovery options by method, such as driver reassignment, rerouting or rescheduling. Each card shows which incident types use it; open a matching case or a synthetic example." },
+    { title: "Try Load transfer & split", target: "example-load-transfer", related: "logistics-plan", sample: true, text: "Try Example opens a synthetic vehicle breakdown whose load must be transferred, with its linked evidence. You can retry the example or the operational evidence if it fails to load." },
     { title: "Understand the recovery strategy", target: "logistics-plan", related: "logistics-assessment", sample: true, text: "Each recovery option for this category and root cause is checked individually. Select one to expand its actions, feasibility, approval requirements and the Approve, Reject, Replan and Hold / Escalate controls." },
     { title: "Review specific resources", target: "logistics-resources", related: "logistics-feasibility", sample: true, text: "Review the feasibility checklist (Eligible, Ineligible or Requires Verification), the driver and route comparison and why other candidates were rejected. Eligibility depends on current evidence." },
     { title: "Approve and monitor", target: "logistics-actions", related: "logistics-communication", sample: true, text: "Approve Selected Plan inside the chosen option; the server re-checks feasibility and approval never starts work. Reject records a reason and keeps the incident open; Replan creates a new plan version and keeps executed steps. Each execution step is revalidated and blocked if the approved resource is no longer eligible." },
@@ -36,7 +36,7 @@ type Topic = [title: string, description: string, feature?: string];
 export const helpTopics: { category: string; topics: Topic[] }[] = [
   { category: "Getting Started", topics: [
     ["Choose your role", "Choose SME for orders, delivery commitments and contribution. Choose Logistics for incident priority, fleet evidence and recovery. Use Switch Role to return to role selection."],
-    ["Explore Features and Recovery Scenarios", "Open Shipping Decisions or Recovery Plans from the menu. Use Existing Order or Use Existing Incident lets you select a matching record. Try Example creates or reuses one matching synthetic record."],
+    ["Explore Features and Recovery Methods", "Open Shipping Decisions or Recovery Plans from the menu. Use Existing Order or View cases lets you select a matching record. Try Example creates or reuses one matching synthetic record."],
     ["Understand demo mode", "Demo sources use synthetic records. An approved mock operation may record a result in LogiWise. A live operation requires a configured authorised provider and provider confirmation."],
   ] },
   { category: "SME", topics: [
@@ -58,7 +58,7 @@ export const helpTopics: { category: string; topics: Topic[] }[] = [
     ["No records or no matches", "Clear search and filters first. If no records exist, import an existing record or use Try Example. An error alert separately indicates a failed request."],
     ["Service unavailable or demo data loading error", "Use the retry control on the failed request. If retry keeps failing, check the deployment logs and configured database connection."],
     ["Missing quote evidence", "Open Shipping Verification, correct the recorded inputs or add a current quotation. Booked orders retain the saved service and supported follow-up options.", "shipping-verification"],
-    ["No eligible driver or feasible route", "Review failed capacity, duty, availability, freshness and route constraints. Escalate uncovered shipments when no full recovery is supported.", "no-feasible-recovery"],
+    ["No eligible driver or feasible route", "Review failed capacity, duty, availability, freshness and route constraints. Escalate uncovered shipments when no full recovery is supported.", "escalation"],
     ["Approval disabled", "Confirm booking or execution state, verify the required evidence, and check for an unfinished dependency."],
     ["Bedrock unavailable", "Use the saved Decision Brief or Recovery Plan. The assistant labels its provider and can show deterministic demo guidance when configured."],
   ] },

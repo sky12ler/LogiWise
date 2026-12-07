@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
+import { needsDetail, stepOutcomes } from "@/lib/step-outcomes";
 import { buildResolutionPlan, manualReviewSteps, resolutionProgress, type RecoveryCapability } from "@/lib/resolution-plan";
 import { Badge, Button } from "./ui";
 import type { IncidentAnalysis } from "@/lib/incident-analysis";
@@ -36,12 +37,14 @@ export type FleetView = {
 export function ExecutionSteps({ incident, busy, onAction, detailed }: {
   incident: PlanIncident;
   busy: boolean;
-  onAction: (action: string, value: string, requireApproval?: boolean) => Promise<unknown>;
+  onAction: (action: string, value: string, requireApproval?: boolean, confirmed?: boolean) => Promise<unknown>;
   detailed?: DetailedRecovery;
 }) {
   const plan = incident.analysis?.plan ?? buildResolutionPlan(incident);
   const { approved, completed, next } = resolutionProgress(plan, incident.actions);
   const [stepNotes, setStepNotes] = useState<Record<string, string>>({});
+  /** The answer that is waiting for a typed detail ("Other…" or an answer ending in "…"), per step. */
+  const [detailFor, setDetailFor] = useState<Record<string, string>>({});
   const [fleetAttempt, setFleetAttempt] = useState(0);
   const [fleetQuery, setFleetQuery] = useState<{ revision: string; fleet?: FleetView; error?: string }>();
   const draft = incident.communications[0];
@@ -69,18 +72,21 @@ export function ExecutionSteps({ incident, busy, onAction, detailed }: {
   const started = plan.steps.some(({ id, phase }) => phase === "execute" && completed.has(id));
 
   if (!approved && !plan.checks.length && !reverify) return null;
+  const rows = plan.steps.map((step) => {
+    const done = completed.has(step.id);
+    const safeManual = plan.checks.length > 0 && manualReviewSteps.has(step.id) || reverify && step.phase === "verify";
+    const available = !step.capability || fleet?.capabilities.includes(step.capability);
+    const enabled = !closed && !!available && (safeManual || approved && (!done || step.mode === "source") && (step.optional ? !step.after || completed.has(step.after) : next?.id === step.id));
+    return { step, done, enabled };
+  });
   return <div className="space-y-2">
     {hasFleetSteps && !fleet && <div role={currentFleet?.error ? "alert" : "status"} className="decision-warning">
       <p>{currentFleet?.error || "Checking current fleet and provider capability…"}</p>
       {currentFleet?.error && <Button className="mt-2" variant="secondary" onClick={() => setFleetAttempt((attempt) => attempt + 1)}>Retry fleet evidence</Button>}
     </div>}
     {unavailable && !closed && detailed?.feasibility.state !== "REVALIDATION_REQUIRED" && <div className="rounded-xl bg-orange-50 p-3 text-sm"><p className="font-semibold">No supported option for {next?.label.toLowerCase()}.</p><Button className="mt-2" variant="secondary" disabled={busy || incident.status === "ESCALATED"} onClick={() => onAction("ESCALATE", "No compatible option in the verified demo dataset. Dispatcher review requested.", true)}>Escalate to dispatcher</Button></div>}
-    <ol className="space-y-2">{plan.steps.map((step) => {
-      const done = completed.has(step.id);
-      const safeManual = plan.checks.length > 0 && manualReviewSteps.has(step.id) || reverify && step.phase === "verify";
-      const available = !step.capability || fleet?.capabilities.includes(step.capability);
-      const enabled = !closed && !!available && (safeManual || approved && (!done || step.mode === "source") && (step.optional ? !step.after || completed.has(step.after) : next?.id === step.id));
-      if (!enabled && !done) return null;
+    <StepTimeline rows={rows} incident={incident} />
+    <ol className="space-y-2">{rows.filter(({ enabled }) => enabled).map(({ step, done, enabled }) => {
       const approvedTarget = ["REASSIGN_DRIVER", "ALLOCATE_CAPACITY"].includes(step.id) ? selection?.driverId ?? undefined
         : step.id === "REROUTE" ? selection?.routeId ?? undefined : step.id === "SPLIT_LOAD" ? detailed?.candidates.partial[0]?.driverId : undefined;
       const fixedTarget = approvedTarget ? approvedTarget : step.id === "PRIORITISE_HUB_QUEUE" ? detailed?.recommended.hubQueue?.destinationQueue
@@ -96,6 +102,8 @@ export function ExecutionSteps({ incident, busy, onAction, detailed }: {
       const recorded = done ? incident.actions.find(({ actionType }) => actionType === step.id) : undefined;
       const failed = !done && incident.actions.find(({ actionType }) => actionType === `${step.id}_FAILED`);
       const firstWork = !started && step.phase === "execute";
+      // Plain manual steps get one-click answers; steps with a target, a source, a draft or a demo adapter keep their own control.
+      const answers = !step.mode && !fixedTarget && !["REASSIGN_DRIVER", "REROUTE", "UPDATE_ETA"].includes(step.id) ? stepOutcomes(step) : undefined;
       return <li key={step.id} className="rounded-xl border border-slate-200 bg-surface p-3">
         <div className="flex flex-wrap items-center gap-2 text-sm font-semibold">
           {done && <CheckCircle2 aria-label="Recorded" className="h-4 w-4 text-emerald-700" />}
@@ -118,7 +126,15 @@ export function ExecutionSteps({ incident, busy, onAction, detailed }: {
               {step.id === "REASSIGN_DRIVER" ? fleet?.drivers.filter(({ eligible }) => eligible).map((driver) => <option key={driver.id} value={driver.id}>{driver.name} · {driver.remainingKg} kg free</option>) : fleet?.routes.map((route) => <option key={route.id} value={route.id}>{route.name} · {route.etaHours} hours</option>)}
             </select>
           </> : fixedTarget ? <p className="text-sm">{approvedTarget ? "Approved target" : "Authorised target"}: <b>{fixedTarget}</b>. The server re-checks this exact target before execution and blocks it if it is no longer eligible.</p>
-            : step.id === "UPDATE_ETA" || step.mode === "source" ? <p className="text-sm">{step.mode === "source" ? "Read the synthetic source and record its result." : "Calculate a demo ETA from the saved route durations."}</p> : <>
+            : step.id === "UPDATE_ETA" || step.mode === "source" ? <p className="text-sm">{step.mode === "source" ? "Read the synthetic source and record its result." : "Calculate a demo ETA from the saved route durations."}</p>
+            : answers ? <AnswerPicker step={step} answers={answers} busy={busy} pending={detailFor[step.id]} first={firstWork}
+              choose={(answer) => setDetailFor((current) => ({ ...current, [step.id]: answer }))}
+              cancel={() => setDetailFor(({ [step.id]: discarded, ...rest }) => { void discarded; return rest; })}
+              record={async (result) => {
+                if (!window.confirm(`Record "${result}" for ${step.label.toLowerCase()} on ${incident.incidentNumber}?`)) return;
+                await onAction(step.id, result, true, true);
+                setDetailFor(({ [step.id]: discarded, ...rest }) => { void discarded; return rest; });
+              }} /> : <>
             <label className="label" htmlFor={`step-${step.id}`}>{step.mode === "draft" ? "Customer draft" : "Finding or decision"}</label>
             <textarea id={`step-${step.id}`} className="field min-h-20" maxLength={4000} value={value} placeholder="Record the verified details and evidence source." onChange={(event) => setStepNotes((notes) => ({ ...notes, [step.id]: event.target.value }))} />
             {step.mode === "draft" && <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -126,11 +142,71 @@ export function ExecutionSteps({ incident, busy, onAction, detailed }: {
               <Button variant="secondary" disabled={busy || !value.trim()} onClick={() => onAction("DRAFT_MESSAGE", value)}>Save draft</Button>
             </div>}
           </>}
-          <Button className="mt-2" variant={firstWork ? "primary" : "secondary"} disabled={busy || !demoValue.trim() || !applicableTarget} onClick={() => onAction(step.id, demoValue, true)}>
+          {!answers && <Button className="mt-2" variant={firstWork ? "primary" : "secondary"} disabled={busy || !demoValue.trim() || !applicableTarget} onClick={() => onAction(step.id, demoValue, true)}>
             {firstWork ? "Start work · " : ""}{step.mode === "draft" ? "Approve draft" : step.mode === "demo" ? "Run via demo adapter" : "Record step"}
-          </Button>
+          </Button>}
         </div>}
       </li>;
     })}</ol>
+  </div>;
+}
+
+type StepRow = { step: ReturnType<typeof buildResolutionPlan>["steps"][number]; done: boolean; enabled: boolean };
+const phaseLabels: Record<string, string> = { verify: "Check", execute: "Act", communicate: "Tell", monitor: "Close" };
+const stripVersion = (details: string) => details.replace(/^v\d+:[^\n]+\n/, "");
+
+/** Every step of the plan at a glance: what is done (with its recorded result), what is open now, and what comes next. */
+function StepTimeline({ rows, incident }: { rows: StepRow[]; incident: PlanIncident }) {
+  const required = rows.filter(({ step }) => !step.optional);
+  const doneCount = required.filter(({ done }) => done).length;
+  return <section aria-label="Execution steps" className="rounded-xl border border-slate-200 p-3">
+    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+      <p className="text-sm font-black">{doneCount} of {required.length} steps done</p>
+      <div className="h-2 w-40 max-w-full rounded-full bg-slate-200" role="progressbar" aria-valuemin={0} aria-valuemax={required.length} aria-valuenow={doneCount} aria-label="Execution progress">
+        <div className="h-2 rounded-full bg-emerald-600" style={{ width: `${required.length ? (doneCount / required.length) * 100 : 0}%` }} />
+      </div>
+    </div>
+    <ol className="space-y-0">{rows.map(({ step, done, enabled }, index) => {
+      const recorded = done ? incident.actions.find(({ actionType }) => actionType === step.id) : undefined;
+      const state = done ? "done" : enabled ? "now" : "next";
+      return <li key={step.id} className="relative flex gap-3 pb-3 last:pb-0" aria-current={state === "now" ? "step" : undefined}>
+        {index < rows.length - 1 && <span aria-hidden="true" className={`absolute left-[11px] top-6 h-[calc(100%-1.25rem)] w-0.5 ${done ? "bg-emerald-600" : "bg-slate-200"}`} />}
+        <span aria-hidden="true" className={`z-10 grid h-6 w-6 shrink-0 place-items-center rounded-full text-xs font-black ${state === "done" ? "bg-emerald-600 text-white" : state === "now" ? "bg-brand-500 text-white ring-4 ring-orange-100" : "border-2 border-slate-300 bg-surface text-slate-500"}`}>
+          {state === "done" ? "✓" : index + 1}
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className={`text-sm ${state === "now" ? "font-black" : "font-semibold"} ${state === "next" ? "text-slate-500" : ""}`}>
+            {step.label}
+            <span className="ml-2 text-xs font-semibold text-slate-500">{phaseLabels[step.phase] ?? step.phase}{step.optional ? " · optional" : ""}{step.mode === "demo" ? " · demo system" : ""}</span>
+            {state === "now" && <span className="ml-2 rounded bg-orange-100 px-1.5 py-0.5 text-xs font-bold text-orange-800">Now</span>}
+          </p>
+          {recorded && <p className="line-clamp-2 break-words text-sm text-slate-600" title={stripVersion(recorded.details)}>{stripVersion(recorded.details)}</p>}
+        </div>
+      </li>;
+    })}</ol>
+  </section>;
+}
+
+/** One-click answers for a manual step. "Other…" and answers ending in "…" ask for a short detail first. */
+function AnswerPicker({ step, answers, busy, pending, first, choose, cancel, record }: {
+  step: StepRow["step"]; answers: string[]; busy: boolean; pending?: string; first: boolean;
+  choose: (answer: string) => void; cancel: () => void; record: (result: string) => Promise<void>;
+}) {
+  const [detail, setDetail] = useState("");
+  const other = pending === "Other…";
+  return <div className="space-y-2">
+    <p className="text-sm font-semibold">{first ? "Start work · " : ""}Choose what you found:</p>
+    <div className="flex flex-wrap gap-2" role="group" aria-label={`Answers for ${step.label}`}>
+      {[...answers, "Other…"].map((answer) => <Button key={answer} variant={pending === answer ? "primary" : "secondary"} disabled={busy}
+        onClick={() => { setDetail(""); if (answer === "Other…" || needsDetail(answer)) choose(answer); else void record(answer); }}>{answer}</Button>)}
+    </div>
+    {pending && <div className="space-y-2 rounded-xl bg-slate-50 p-3">
+      <label className="label" htmlFor={`detail-${step.id}`}>{other ? "Describe what you found" : `${pending.replace(/…$/, "")}: add the detail`}</label>
+      <textarea id={`detail-${step.id}`} className="field min-h-16" maxLength={3800} value={detail} onChange={(event) => setDetail(event.target.value)} autoFocus />
+      <div className="flex flex-wrap gap-2">
+        <Button disabled={busy || !detail.trim()} onClick={() => void record(other ? detail.trim() : `${pending.replace(/…$/, "")}: ${detail.trim()}`)}>Record step</Button>
+        <Button variant="ghost" onClick={cancel}>Cancel</Button>
+      </div>
+    </div>}
   </div>;
 }

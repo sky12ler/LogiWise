@@ -2,9 +2,8 @@
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { featureRoute, features, getFeature, type WorkspaceFeature, type WorkspaceNavigation, type WorkspaceRole } from "@/lib/workspace-navigation";
+import { methodGroups } from "@/lib/recovery-methods";
 import { Badge, Button, Empty, focusSection } from "./ui";
-
-export const resourceGroups = ["Delivery", "Driver & Fleet", "Parcel", "Hub & Capacity", "Escalation"];
 
 export function useFeatureExample(role: WorkspaceRole, navigation: WorkspaceNavigation, resolve: (feature: WorkspaceFeature, signal: AbortSignal) => Promise<string>) {
   const inFlight = useRef<AbortController | null>(null);
@@ -50,8 +49,8 @@ type RecordChoice = { id: string; reference: string; summary: string };
 type ExampleControls = ReturnType<typeof useFeatureExample>;
 
 export function FeatureTabs({ role, route, navigate, booked }: { role: WorkspaceRole; booked?: boolean } & WorkspaceNavigation) {
-  return <div className="flex flex-wrap gap-2" aria-label={role === "SME" ? "Shipping decision features" : "Recovery scenarios"}>
-    <Button variant={route.feature ? "secondary" : "primary"} aria-pressed={!route.feature} onClick={() => navigate({ view: route.view })}>All {role === "SME" ? "features" : "scenarios"}</Button>
+  return <div className="flex flex-wrap gap-2" aria-label={role === "SME" ? "Shipping decision features" : "Recovery methods"}>
+    <Button variant={route.feature ? "secondary" : "primary"} aria-pressed={!route.feature} onClick={() => navigate({ view: route.view })}>All {role === "SME" ? "features" : "recovery methods"}</Button>
     {role === "SME" && features.filter((item) => item.role === role).map((item) => <Button key={item.id}
       data-tour={item.tourTarget} variant={route.feature === item.id ? "primary" : "secondary"} aria-pressed={route.feature === item.id}
       onClick={() => {
@@ -62,8 +61,10 @@ export function FeatureTabs({ role, route, navigate, booked }: { role: Workspace
   </div>;
 }
 
-export function FeatureExplorer({ role, navigation, examples, choices }: {
+export function FeatureExplorer({ role, navigation, examples, choices, stats }: {
   role: WorkspaceRole; navigation: WorkspaceNavigation; examples: ExampleControls; choices: (feature: WorkspaceFeature) => RecordChoice[];
+  /** Logistics: open cases that can use the method, and cases whose chosen plan already uses it. */
+  stats?: (feature: WorkspaceFeature) => { canUse: number; chose: number };
 }) {
   const [group, setGroup] = useState("");
   const [picking, setPicking] = useState("");
@@ -78,14 +79,15 @@ export function FeatureExplorer({ role, navigation, examples, choices }: {
   };
   return <div className="space-y-4">
     <FeatureTabs role={role} {...navigation} />
-    {role === "LOGISTICS" && !selected && <div className="flex flex-wrap gap-2" aria-label="Filter recovery scenarios">
+    {role === "LOGISTICS" && !selected && <div className="flex flex-wrap gap-2" aria-label="Filter recovery methods">
       <Button variant={!group ? "primary" : "secondary"} aria-pressed={!group} onClick={() => setGroup("")}>All</Button>
-      {resourceGroups.map((item) => <Button key={item} variant={group === item ? "primary" : "secondary"} aria-pressed={group === item} onClick={() => setGroup(item)}>{item}</Button>)}
+      {methodGroups.map((item) => <Button key={item} variant={group === item ? "primary" : "secondary"} aria-pressed={group === item} onClick={() => setGroup(item)}>{item}</Button>)}
     </div>}
     <div className={selected ? "" : "grid gap-3 sm:grid-cols-2 xl:grid-cols-3"}>
       {visible.map((feature) => {
         const Icon = feature.icon;
         const progress = examples.progress?.feature === feature.id ? examples.progress : undefined;
+        const count = stats?.(feature);
         return <section key={feature.id} className="card flex min-w-0 flex-col gap-3 p-4" aria-label={feature.label}>
           <div className="flex items-start gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-blue-50 text-navy-950"><Icon size={19} aria-hidden="true" /></span>
             <div className="min-w-0"><h3 className="font-black">{selected ? feature.label : <button type="button" className="text-left underline-offset-4 hover:underline" onClick={() => navigation.navigate(featureRoute(feature))}>{feature.label}</button>}</h3>
@@ -94,11 +96,16 @@ export function FeatureExplorer({ role, navigation, examples, choices }: {
           </div>
           <p className="text-sm text-slate-700">{feature.description}</p>
           <p className="text-sm text-slate-600">{feature.outcome}</p>
+          {role === "LOGISTICS" && feature.categories && <div className="space-y-1">
+            <p className="text-xs font-bold uppercase tracking-wide text-slate-600">Used for</p>
+            <ul className="flex flex-wrap gap-1" aria-label={`Incident types that use ${feature.label}`}>{feature.categories.map((item) => <li key={item} className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-700">{item}</li>)}</ul>
+          </div>}
+          {count && <p className="text-sm"><b className="tabular-nums">{count.canUse}</b> open case{count.canUse === 1 ? "" : "s"} can use this · <b className="tabular-nums">{count.chose}</b> already chose it</p>}
           <div className="mt-auto flex flex-wrap gap-2">
-            <Button data-tour={`example-${feature.id}`} disabled={Boolean(examples.progress && !examples.progress.error)} onClick={() => examples.launch(feature)}>
+            {feature.fixture && <Button data-tour={`example-${feature.id}`} disabled={Boolean(examples.progress && !examples.progress.error)} onClick={() => examples.launch(feature)}>
               {progress && !progress.error ? "Opening example…" : progress?.error ? "Retry Example" : "Try Example"}
-            </Button>
-            <Button variant="secondary" onClick={() => choose(feature)}>Use Existing {noun}</Button>
+            </Button>}
+            <Button variant="secondary" onClick={() => choose(feature)}>{count ? `View cases (${count.canUse})` : `Use Existing ${noun}`}</Button>
           </div>
           {progress?.error && <p role="alert" className="text-sm font-semibold text-red-800">{progress.error}</p>}
           {progress && !progress.error && <p role="status" className="text-sm text-slate-600">Finding the saved example and loading its analysis.</p>}
@@ -106,13 +113,13 @@ export function FeatureExplorer({ role, navigation, examples, choices }: {
       })}
     </div>
     {selected && picking === selected.id && <section id="feature-record-picker" tabIndex={-1} className="decision-anchor card p-4">
-      <h3 className="font-black">Choose a matching {noun.toLowerCase()}</h3>
+      <h3 className="font-black">{stats ? `Open cases that can use ${selected.label}` : `Choose a matching ${noun.toLowerCase()}`}</h3>
       {available.length ? <ul className="mt-2 divide-y">{available.map((record) => <li key={record.id}>
         <button type="button" className="decision-row" onClick={() => {
           navigation.navigate(featureRoute(selected, record.id));
           focusSection(selected.target);
         }}><strong>{record.reference}</strong><span className="block text-sm text-slate-600">{record.summary}</span></button>
-      </li>)}</ul> : <Empty>No saved {noun.toLowerCase()} matches this feature. Try the synthetic example or import a relevant record.</Empty>}
+      </li>)}</ul> : <Empty>No saved {noun.toLowerCase()} matches this {stats ? "recovery method" : "feature"}. Try the synthetic example or import a relevant record.</Empty>}
     </section>}
   </div>;
 }

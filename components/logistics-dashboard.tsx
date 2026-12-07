@@ -21,6 +21,7 @@ import { useAssistantRecord } from "./assistant-workspace";
 import { rootCauseLabels, type RootCauseKey } from "@/lib/recovery-options";
 import { causeOf, CaseTrend, DelayCauses, matchesStage, NeedsAttention, overviewFilterMatch, PriorityMix, RecoveryPipeline, stageOptions } from "./operations-overview";
 import { categoryDefinition } from "@/lib/incident-taxonomy";
+import { caseCanUse, caseChose, type RecoveryMethodId } from "@/lib/recovery-methods";
 
 type Incident = BootstrapData["incidents"][number];
 type ImportReport = { imported: number; duplicate: number; invalid: number; incidents: { id: string }[]; rows: { row: number; status: string; note: string; incidentNumber?: string; priority?: string }[] };
@@ -110,6 +111,7 @@ export function LogisticsDashboard({ data, refresh, navigation }: {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload), signal,
   });
   const examples = useFeatureExample("LOGISTICS", navigation, async ({ fixture }, signal) => {
+    if (!fixture) throw new Error("This recovery method has no demo example.");
     const findCase = (workspace?: BootstrapData) => workspace?.incidents.find(({ incidentNumber, analysis }) =>
       incidentNumber === fixture.reference && analysis.source === "Synthetic demo");
     let incident = findCase(data);
@@ -184,6 +186,9 @@ export function LogisticsDashboard({ data, refresh, navigation }: {
   const urgent = rankIncidents(data.incidents.filter((item) => item.status !== "RESOLVED")).slice(0, 3);
   // From the Overview, open the queue with exactly these filters (everything else reset).
   const toQueue = (filters: QueueFilters) => navigate({ view: "incident-queue", ...filters });
+  /** Open cases, in priority order, whose incident type and root cause offer this recovery method. */
+  const openCasesFor = (method: RecoveryMethodId) => rankIncidents(data.incidents.filter((record) => record.status !== "RESOLVED"
+    && caseCanUse(method, record, categoryDefinition(record.category)?.key)));
   return <div className="mx-auto max-w-[1500px] space-y-5">
     <header className="space-y-1">
       <p className="text-sm font-semibold text-slate-600">SwiftTrack Logistics · Demo Mode</p>
@@ -210,7 +215,7 @@ export function LogisticsDashboard({ data, refresh, navigation }: {
     <div className="grid gap-4 lg:grid-cols-2">
       <section className="card flex flex-col gap-2 p-4"><h3 className="font-black">Priority incidents</h3>
         {urgent.length ? <ul className="divide-y">{urgent.map((item) => <li key={item.id}><button type="button" className="decision-row" onClick={() => pick(item.id)}><strong>{item.incidentNumber}</strong> · <Priority value={priorityOf(item)} /><span className="block text-sm">{item.analysis.plan.title}</span></button></li>)}</ul>
-        : <p className="text-sm text-slate-600">Import cases or open an example in Recovery Plans.</p>}
+        : <p className="text-sm text-slate-600">Import cases or try an example from Recovery Plans.</p>}
         <div className="mt-auto flex flex-wrap gap-2 border-t pt-3">
           <Button onClick={() => toQueue({ filter: "HIGH" })}>Review Priority Incidents</Button>
           <Button variant="ghost" onClick={() => { setManual(true); navigate({ view: "incident-queue" }); focusSection("single-incident"); }}>Import or add an incident</Button>
@@ -257,10 +262,14 @@ export function LogisticsDashboard({ data, refresh, navigation }: {
       <FeatureTabs role="LOGISTICS" {...navigation} />
       {feature && <p className="text-sm font-semibold text-slate-600">{feature.label}</p>}
     </> : <FeatureExplorer role="LOGISTICS" navigation={navigation} examples={examples}
-      choices={(item) => data.incidents.filter((record) => item.categories?.includes(record.category)
-        && (item.id !== "rerouting" || record.analysis.plan.steps.some(({ id }) => id === "REROUTE" || id === "ANALYSE_ROUTE"))).map((record) => ({
-          id: record.id, reference: record.incidentNumber, summary: `${record.category} · ${label(record.analysis.priority)} · ${label(record.status)}`,
-        }))} />)}
+      choices={(item) => openCasesFor(item.id as RecoveryMethodId).map((record) => ({
+        id: record.id, reference: record.incidentNumber,
+        summary: `${record.category} · ${label(record.analysis.priority)} · ${label(record.status)}${caseChose(item.id as RecoveryMethodId, record, categoryDefinition(record.category)?.key) ? " · plan uses this method" : ""}`,
+      }))}
+      stats={(item) => {
+        const method = item.id as RecoveryMethodId;
+        return { canUse: openCasesFor(method).length, chose: data.incidents.filter((record) => caseChose(method, record, categoryDefinition(record.category)?.key)).length };
+      }} />)}
     {route.view === "incident-queue" && !selected && <section id="incident-queue" tabIndex={-1} aria-labelledby="incident-queue-title" className="card min-w-0 decision-anchor">
       <div className="space-y-3 border-b p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -294,7 +303,8 @@ export function LogisticsDashboard({ data, refresh, navigation }: {
         error={error} notice={notice} back={() => navigate({ view: route.view, feature: route.feature, ...queueFiltersOf(route) })} />
     </section>}
     {route.view === "audit" && <AuditReport refresh={refresh} openCase={openCase} />}
-    {route.view === "fleet" && <FleetResources incidents={data.incidents} />}
+    {route.view === "fleet" && <FleetResources incidents={data.incidents} caseId={route.fleetCase || ""}
+      chooseCase={(id) => navigate({ view: "fleet", fleetCase: id || undefined }, { replace: true })} openCase={pick} />}
     {route.view === "activity" && <>
       <AuditTable refLabel="Incident" rows={logisticsAuditEntries(data.incidents).map((entry) => ({ ...entry, open: () => pick(entry.refId) }))}
         emptyText="Saved approvals, recovery actions and communications appear here." />

@@ -149,6 +149,7 @@ export function ShippingOperations({ navigation }: { navigation: WorkspaceNaviga
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source, rows, preview, example }), signal,
     });
   const examples = useFeatureExample("SME", navigation, async ({ fixture }, signal) => {
+    if (!fixture) throw new Error("This feature has no demo example.");
     const matching = (list: Order[]) => list.find(({ orderNumber, source }) => orderNumber === fixture.reference && source === fixture.source);
     let sample = matching(orders);
     if (!sample) {
