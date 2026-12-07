@@ -6,7 +6,6 @@ import type { DetailedRecovery } from "@/lib/detailed-recovery";
 import { formatDate } from "@/lib/utils";
 import { Badge, Button } from "./ui";
 
-type Action = (action: string, value: string, requireApproval?: boolean) => Promise<unknown>;
 
 const time = (value: string | null | undefined) => value ? new Date(value).toLocaleTimeString("en-MY", { timeZone: "Asia/Kuala_Lumpur", hour: "2-digit", minute: "2-digit", hour12: false }) : "—";
 const words = (value: string) => value.replaceAll("_", " ").toLowerCase().replace(/^\w/, (letter) => letter.toUpperCase());
@@ -95,11 +94,11 @@ export function FeasibilityPanel({ plan }: { plan: DetailedRecovery }) {
 }
 
 /** Driver and route comparison, including the rejected alternatives and why. */
-export function CandidateComparison({ plan }: { plan: DetailedRecovery }) {
+export function CandidateComparison({ plan, show }: { plan: DetailedRecovery; show?: { drivers: boolean; routes: boolean } }) {
   const { candidates, feasibility } = plan;
   const selected = feasibility.selection;
-  const showDrivers = candidates.drivers.length > 0 && plan.execution.some(({ id }) => ["REASSIGN_DRIVER", "ALLOCATE_CAPACITY", "PREPARE_TRANSFER", "SPLIT_LOAD"].includes(id));
-  const showRoutes = candidates.routes.length > 0 && plan.execution.some(({ id }) => id === "REROUTE");
+  const showDrivers = candidates.drivers.length > 0 && (show ? show.drivers : plan.execution.some(({ id }) => ["REASSIGN_DRIVER", "ALLOCATE_CAPACITY", "PREPARE_TRANSFER", "SPLIT_LOAD"].includes(id)));
+  const showRoutes = candidates.routes.length > 0 && (show ? show.routes : plan.execution.some(({ id }) => id === "REROUTE"));
   if (!showDrivers && !showRoutes) return null;
   const shipments = candidates.shipments.map(({ trackingId }) => trackingId);
   return <section aria-label="Candidate comparison" className="space-y-3 rounded-xl border p-3">
@@ -132,61 +131,6 @@ export function CandidateComparison({ plan }: { plan: DetailedRecovery }) {
     {feasibility.rejected.length > 0 && <div><p className="font-semibold">Why not the others</p><ul className="list-disc pl-5">{feasibility.rejected.map((entry) => <li key={`${entry.kind}-${entry.id}`}><b>{entry.label}</b> ({statusLabel[entry.status]}): {entry.reason}</li>)}</ul></div>}
     {feasibility.alternatives.length > 0 && <div><p className="font-semibold">Eligible alternatives</p><ul className="list-disc pl-5">{feasibility.alternatives.map((entry) => <li key={`${entry.kind}-${entry.id}`}>{entry.detail}</li>)}</ul></div>}
     {candidates.partial.length > 0 && <p><b>Partial option:</b> {candidates.partial[0].driverId} / {candidates.partial[0].vehicleId} covers {candidates.partial[0].covered.join(", ")}; uncovered {candidates.partial[0].uncovered.join(", ")}.</p>}
-  </section>;
-}
-
-const timeline = ["Review", "Accept", "Approve", "Execute", "Monitor", "Resolve / escalate"];
-
-/** Accept → Approve → execute. Reject applies to the plan; Replan keeps executed results. Buttons follow the server's feasibility state. */
-export function PlanLifecycle({ plan, busy, onAction, closed }: { plan: DetailedRecovery; busy: boolean; onAction: Action; closed: boolean }) {
-  const { lifecycle, feasibility } = plan;
-  const { buttons } = lifecycle;
-  const [note, setNote] = useState("");
-  const [driverId, setDriverId] = useState("");
-  const [routeId, setRouteId] = useState("");
-  const [reason, setReason] = useState("");
-  const uses = (ids: string[]) => plan.execution.some(({ id }) => ids.includes(id));
-  const eligibleDrivers = uses(["REASSIGN_DRIVER", "ALLOCATE_CAPACITY", "PREPARE_TRANSFER"]) ? plan.candidates.drivers.filter(({ status }) => status === "ELIGIBLE") : [];
-  const eligibleRoutes = uses(["REROUTE"]) ? plan.candidates.routes.filter(({ status }) => status === "ELIGIBLE") : [];
-  const stage = closed ? 5 : lifecycle.executionStatus === "MONITORING" ? 4 : lifecycle.executionStatus === "ESCALATED" ? 5 : lifecycle.approved ? 3 : lifecycle.accepted ? 2 : 1;
-  const accept = () => {
-    const override = { ...(driverId && driverId !== feasibility.selection.driverId ? { driverId } : {}), ...(routeId && routeId !== feasibility.selection.routeId ? { routeId } : {}) };
-    const text = note.trim() || "Reviewed the evidence and accepted the proposed plan.";
-    return onAction("ACCEPT_PLAN", Object.keys(override).length ? JSON.stringify({ note: text, ...override }) : text, true);
-  };
-  return <section aria-label="Plan decision" className="space-y-3 rounded-xl border p-3">
-    <ol className="flex flex-wrap gap-1 text-xs" aria-label="Plan lifecycle">{timeline.map((label, index) => <li key={label}>
-      <span className={`inline-block rounded-full px-2 py-1 font-semibold ${index < stage ? "bg-emerald-100 text-emerald-800" : index === stage ? "bg-blue-100 text-blue-800" : "bg-slate-100 text-slate-500"}`}>{index + 1}. {label}</span>
-    </li>)}</ol>
-    <p><b>Plan:</b> {plan.classification.strategy}{lifecycle.active ? ` · v${lifecycle.active.version} ${words(lifecycle.active.status)}` : ""} · <Badge tone={stateTone[feasibility.state] ?? "slate"}>{feasibility.label}</Badge></p>
-    {!closed && <>
-      {!lifecycle.active && (eligibleDrivers.length > 1 || eligibleRoutes.length > 1) && <div className="grid gap-2 sm:grid-cols-2">
-        {eligibleDrivers.length > 1 && <label><span className="label">Driver (eligible only)</span><select className="field" value={driverId || feasibility.selection.driverId || ""} onChange={(event) => setDriverId(event.target.value)}>
-          {eligibleDrivers.map((driver) => <option key={driver.id} value={driver.id}>{driver.id} · {driver.vehicleId} · {driver.remainingKg} kg free</option>)}</select></label>}
-        {eligibleRoutes.length > 1 && <label><span className="label">Route (eligible only)</span><select className="field" value={routeId || feasibility.selection.routeId || ""} onChange={(event) => setRouteId(event.target.value)}>
-          {eligibleRoutes.map((route) => <option key={route.id} value={route.id}>{route.id} · {route.spec?.minutes ?? "?"} min</option>)}</select></label>}
-      </div>}
-      <label><span className="label">Decision note</span><textarea className="field" maxLength={4000} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Optional for Accept and Approve" /></label>
-      <div className="flex flex-wrap gap-2">
-        <Button disabled={busy || !buttons.accept.enabled} title={buttons.accept.reason || undefined} onClick={accept}>Accept plan</Button>
-        <Button disabled={busy || !buttons.approve.enabled} title={buttons.approve.reason || undefined} onClick={() => onAction("APPROVE_PLAN", note.trim() || "Approved after the server re-checked the fleet and evidence.", true)}>Approve plan</Button>
-      </div>
-      {[buttons.accept, buttons.approve].map(({ enabled, reason: why }, index) => !enabled && why && <p key={index} className="text-xs text-slate-600">{index ? "Approve" : "Accept"}: {why}</p>)}
-      <label><span className="label">Reason to reject or replan</span><input className="field" maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Required" /></label>
-      <div className="flex flex-wrap gap-2">
-        <Button variant="secondary" disabled={busy || !buttons.reject.enabled || !reason.trim()} title={buttons.reject.reason || undefined} onClick={() => onAction("REJECT_PLAN", reason.trim(), true)}>Reject plan</Button>
-        <Button variant="secondary" disabled={busy || !buttons.replan.enabled || !reason.trim()} title={buttons.replan.reason || undefined} onClick={() => onAction("REPLAN", reason.trim(), true)}>Replan</Button>
-      </div>
-      <p className="text-xs text-slate-600">Reject closes this plan only; the incident stays open. Replan builds a new proposal from current evidence and keeps executed results{lifecycle.completed.length ? ` (${lifecycle.completed.join(", ")})` : ""}.</p>
-    </>}
-    {lifecycle.versions.length > 0 && <details><summary className="cursor-pointer font-semibold">Plan versions ({lifecycle.versions.length})</summary>
-      <ul className="mt-1 divide-y">{lifecycle.versions.map((version) => {
-        const chosen = version.selection as { driverId?: string | null; routeId?: string | null } | null;
-        return <li key={version.id} className="py-1"><b>v{version.version}</b> · {words(version.status)} · {version.strategy}{chosen?.driverId || chosen?.routeId ? ` · ${[chosen.driverId, chosen.routeId].filter(Boolean).join(" + ")}` : ""}
-          {version.decisionReason && <p className="text-slate-600">{version.decisionReason}</p>}
-          <p className="text-xs text-slate-500">{[version.acceptedAt && `Accepted ${formatDate(version.acceptedAt)}`, version.approvedAt && `Approved ${formatDate(version.approvedAt)}`, version.closedAt && `Closed ${formatDate(version.closedAt)}`].filter(Boolean).join(" · ")}</p></li>;
-      })}</ul>
-    </details>}
   </section>;
 }
 

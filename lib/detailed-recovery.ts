@@ -1,5 +1,7 @@
 import { actionBlockers, actionRegistry } from "./action-registry";
 import { incidentAnalysis } from "./incident-analysis";
+import type { CategoryKey } from "./incident-taxonomy";
+import { optionForCondition } from "./recovery-options";
 import { lifecycleButtons, stateLabels } from "./plan-lifecycle";
 import type { IncidentEvaluation } from "./recovery-evaluation";
 import { sourceEvidence } from "./recovery-evidence";
@@ -117,6 +119,15 @@ export function detailedRecovery(incident: DetailedIncident, evaluation: Inciden
       draft: incident.communications?.[0] ?? null },
     monitoring: { trigger: plan.monitoring || resources.monitor, escalation: "Escalate if verification fails, no supported option remains, or the documented commitment is at risk.",
       closure: plan.closure || resources.closure, latestOutcome: incident.resolutionNotes || latest?.details || null },
+    /** Category- and condition-specific recovery options, each checked individually against verified evidence. */
+    recovery: {
+      ...evaluation.options,
+      /** The option the current plan follows: an operator choice ("opt:X") or the matching action-matrix row. */
+      planOptionId: optionForCondition(plan.categoryKey as CategoryKey, plan.condition?.id),
+      operatorChosen: Boolean(plan.optionId),
+      next: progress.next ? { id: progress.next.id, label: progress.next.label, phase: progress.next.phase } : null,
+    },
+    assessment: evaluation.assessment,
   };
 }
 

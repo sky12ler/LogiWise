@@ -150,7 +150,7 @@ assert.equal((await api("/api/orders")).find(({ id }) => id === booking.order.id
 assert.equal((await api("/api/orders", "POST", { source: "BUSINESS_DEMO" }, 201)).imported, 4);
 const businessOrders = (await api("/api/orders")).filter(({ orderNumber }) => orderNumber.startsWith("HM-PROMISE"));
 const [existingCourier, noCourier, missingCosts, changes] = businessOrders.sort((a, b) => a.orderNumber.localeCompare(b.orderNumber));
-assert.equal(existingCourier.businessAssessment.promise.status, "CONFLICT");
+assert.equal(existingCourier.businessAssessment.promise.status, "AT_RISK");
 assert.equal(existingCourier.businessAssessment.financial.contribution, 2500);
 assert(existingCourier.businessAssessment.fasterReducesContribution);
 const tradeOff = await action(existingCourier.id, "COMPARE", undefined, 200, false);
@@ -626,3 +626,19 @@ const afterCompose = (await api("/api/bootstrap?role=logistics")).incidents.find
 assert.equal(afterCompose.communications[0].deliveryState, "NOT_SENT");
 assert(afterCompose.actions.some(({ actionType }) => actionType === "OPEN_COMMUNICATION"));
 console.log("V5 passed: source reconciliation, priority, refund-adjusted contribution, tracking conflicts, verified compose links and communication history.");
+
+// Recovery options: a road-closure delay offers route options only, and the server refuses an option that is not Feasible.
+const closureNumber = `OPT-RC-${run}`;
+await api("/api/incidents", "POST", { incidentNumber: closureNumber, category: "Delay", shipmentStatus: "In transit", customerImpact: "Customer waiting",
+  slaHours: "6", description: "Road closure on the delivery route has stopped the van." }, 201);
+const closure = (await api("/api/bootstrap?role=logistics")).incidents.find(({ incidentNumber }) => incidentNumber === closureNumber);
+const closureOptions = (await detailed(closure.id)).recovery;
+assert.equal(closureOptions.rootCause.key, "road-closure");
+assert.deepEqual(closureOptions.options.map(({ id }) => id), ["A", "D", "E"]);
+assert.deepEqual(closureOptions.hidden.map(({ id }) => id), ["B", "C"]);
+assert.equal(closureOptions.recommendedId, null);
+assert.equal(closureOptions.options.find(({ id }) => id === "D").status, "INELIGIBLE");
+await recovery(closure.id, "ACCEPT_PLAN", JSON.stringify({ note: "Try the reroute.", optionId: "A" }), 409);
+await recovery(closure.id, "REJECT_PLAN", JSON.stringify({ reason: "", optionId: "A" }), 400);
+assert.equal((await api("/api/bootstrap?role=logistics")).incidents.find(({ id }) => id === closure.id).status, "OPEN");
+console.log("Recovery options passed: root-cause branching, hidden options, server-side option gating.");
