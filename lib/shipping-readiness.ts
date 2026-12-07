@@ -42,9 +42,9 @@ export type ShippingIssue = { code: string; severity: "REVIEW" | "BLOCKING"; evi
 
 const dayMs = 86_400_000;
 const services = [
-  { code: "PARCEL_STANDARD", courier: "Demo Parcel", service: "Standard", base: 8, surcharge: 2, minDays: 2, maxDays: 4, maxWeight: 15, maxSide: 60, dimensionsRequired: true, regions: ["Peninsular"], categories: ["General goods", "Fragile goods"] },
-  { code: "PARCEL_EXPRESS", courier: "Demo Parcel", service: "Express", base: 16, surcharge: 2, minDays: 1, maxDays: 1, maxWeight: 10, maxSide: 50, dimensionsRequired: true, regions: ["Peninsular"], categories: ["General goods", "Fragile goods"] },
-  { code: "BORNEO_STANDARD", courier: "Demo Borneo", service: "Domestic", base: 21, surcharge: 3, minDays: 2, maxDays: 3, maxWeight: 25, maxSide: 80, dimensionsRequired: true, regions: ["Peninsular", "East Malaysia"], categories: ["General goods", "Fragile goods"] },
+  { code: "PARCEL_STANDARD", courier: "Meteor Parcel", service: "Standard", base: 8, surcharge: 2, minDays: 2, maxDays: 4, maxWeight: 15, maxSide: 60, dimensionsRequired: true, regions: ["Peninsular"], categories: ["General goods", "Fragile goods"] },
+  { code: "PARCEL_EXPRESS", courier: "Meteor Parcel", service: "Express", base: 16, surcharge: 2, minDays: 1, maxDays: 1, maxWeight: 10, maxSide: 50, dimensionsRequired: true, regions: ["Peninsular"], categories: ["General goods", "Fragile goods"] },
+  { code: "BORNEO_STANDARD", courier: "Isle Link", service: "Domestic", base: 21, surcharge: 3, minDays: 2, maxDays: 3, maxWeight: 25, maxSide: 80, dimensionsRequired: true, regions: ["Peninsular", "East Malaysia"], categories: ["General goods", "Fragile goods"] },
 ] satisfies Omit<ShippingQuote, "total" | "source" | "reference" | "retrievedAt" | "expiresAt">[];
 
 export const demoServices = services.map(({ code, courier, service }) => ({ code, courier, service }));

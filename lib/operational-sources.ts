@@ -34,9 +34,9 @@ export const log01 = {
     { id: "VH-23", registration: "DEMO P23", capacityKg: 110, available: true },
   ],
   drivers: [
-    { id: "DRV-012", name: "Demo Aisyah", zone: "Penang", vehicleId: "VH-12", available: true },
-    { id: "DRV-018", name: "Demo Kumar", zone: "Penang", vehicleId: "VH-18", available: true },
-    { id: "DRV-023", name: "Demo Wei Ling", zone: "Penang", vehicleId: "VH-23", available: true },
+    { id: "DRV-012", name: "Aisyah", zone: "Penang", vehicleId: "VH-12", available: true },
+    { id: "DRV-018", name: "Kumar", zone: "Penang", vehicleId: "VH-18", available: true },
+    { id: "DRV-023", name: "Wei Ling", zone: "Penang", vehicleId: "VH-23", available: true },
   ],
   routes: [
     { id: "RT-05", name: "Butterworth → Bayan Lepas → George Town", zone: "Penang", etaHours: 2, available: true },
@@ -111,20 +111,20 @@ export function playbookResources(category: string, trackingId: string) {
       : /damaged item|damaged parcel/i.test(category) ? "damage" : /failed/i.test(category) ? "failed"
         : /address|wrong delivery|route/i.test(category) ? "address" : /return|refused/i.test(category) ? "returned" : "review";
   const investigation = trackingId === "ST-MISS-311" ? {
-    hub: hubs["ST-HUB-SUB-01"], expectedNext: "Destination facility intake", investigator: "Demo Aina Rahman · ST-OPS-01",
+    hub: hubs["ST-HUB-SUB-01"], expectedNext: "Destination facility intake", investigator: "Aina Rahman · ST-OPS-01",
     task: "Check the origin-transfer manifest and physically search the outbound cage for this tracking ID.",
   } : trackingId === "ST-MY-884086" ? {
     hub: { id: "ST-HUB-PCH-01", name: "Puchong depot", team: "SwiftTrack Puchong inbound" }, expectedNext: "Origin transfer scan",
-    investigator: "Demo Farah Hassan · ST-OPS-03", task: "Check the unloading register and reconcile the collection scan with the cage handover.",
+    investigator: "Farah Hassan · ST-OPS-03", task: "Check the unloading register and reconcile the collection scan with the cage handover.",
   } : null;
   const hubQueue = trackingId === "ST-OPS-HUB-01" ? {
     hub: hubs["ST-HUB-SUB-01"], backlog: 84, priorityCount: 12, availableSlots: 16, queueId: "ST-SUB-BACKLOG-A",
-    destinationQueue: "ST-SUB-PRIORITY-04", supervisor: "Demo Daniel Lim · ST-OPS-02",
+    destinationQueue: "ST-SUB-PRIORITY-04", supervisor: "Daniel Lim · ST-OPS-02",
     policy: "ST-WMS-P1: up to 16 documented priority parcels may move to the staffed reserve lane at the same hub.",
   } : null;
   const service = trackingId === "ST-OPS-SLA-01" ? {
     policyId: "ST-SLA-P1", rule: "Escalate when a documented priority commitment has four hours or less remaining.",
-    owner: "Demo Farah Hassan · ST-OPS-03", response: "Next dispatcher review before the documented commitment.",
+    owner: "Farah Hassan · ST-OPS-03", response: "Next dispatcher review before the documented commitment.",
   } : null;
   return { key, ...support[key], investigation, hubQueue, service };
 }

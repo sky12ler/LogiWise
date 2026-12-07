@@ -30,7 +30,7 @@ describe("SME conditions", () => {
 
   it("keeps a rejected recommendation in Needs Attention", () => {
     const order: QueueOrder = {
-      courier: "Demo Parcel", bookingState: "COURIER_SELECTED", financialReview: false, decisions: [],
+      courier: "Meteor Parcel", bookingState: "COURIER_SELECTED", financialReview: false, decisions: [],
       actions: [log("SELLER_DECISION", sellerDecisionDetail("REJECT", 7, "Too expensive"), 1)],
       analysis: {
         check: { issues: [{ code: "DEADLINE_CONFLICT" }] }, problems: [], best: null, options: [],

@@ -317,11 +317,6 @@ export function ShippingOperations({ navigation }: { navigation: WorkspaceNaviga
       }))} />)}
     {route.view === "orders" && !order && <section className="card min-w-0 space-y-3 p-3 sm:p-4" aria-labelledby="seller-queue">
       <h3 id="seller-queue" data-tour="seller-queue" tabIndex={-1} className="decision-anchor text-xl font-black">Business Priority Queue</h3>
-      <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">{([["ALL", "Orders"], ["ATTENTION", "Need attention"], ["HIGH", "High priority"], ["REQUIRES_REVIEW", "Missing information"]] as const).map(([chip, title]) =>
-        <button type="button" key={chip} aria-pressed={priorityChip === chip} onClick={() => setPriorityChip(chip)}
-          className={`rounded-xl p-3 text-left ${priorityChip === chip ? "bg-brand-50 ring-2 ring-brand-500" : "bg-slate-50 hover:bg-slate-100"}`}>
-          <strong className="block text-2xl">{loading ? "—" : inPhase.filter((entry) => matchesChip(entry, chip)).length}</strong><span className="text-sm text-slate-600">{title}</span>
-        </button>)}</div>
       <div className="grid grid-cols-3 gap-1 rounded-2xl bg-slate-100 p-1" role="tablist" aria-label="Shipping stage">
         {([["", "", "All stages"], ...phaseKeys.map(([key, filterKey]) => [key, filterKey, phaseLabels[key]])] as [string, string, string][]).map(([key, filterKey, title]) => {
           const active = (phase ?? "") === key && (key !== "" || !extraFilter);
@@ -331,7 +326,7 @@ export function ShippingOperations({ navigation }: { navigation: WorkspaceNaviga
         })}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <FilterChips label="Filter by priority" value={priorityChip} options={([["ATTENTION", "Needs Attention"], ["ALL", "All"], ["HIGH", "High"], ["MEDIUM", "Medium"], ["REQUIRES_REVIEW", "Missing info"], ["LOW", "Low"]] as const)
+        <FilterChips label="Filter by priority" value={priorityChip} options={([["ATTENTION", "Needs attention"], ["ALL", "All"], ["HIGH", "High"], ["MEDIUM", "Medium"], ["LOW", "Low"], ["REQUIRES_REVIEW", "Missing info"]] as const)
           .map(([chip, title]) => [chip, title, inPhase.filter((entry) => matchesChip(entry, chip)).length])} choose={setPriorityChip} />
         <label className="relative ml-auto min-w-64 flex-1 sm:max-w-sm"><Search className="absolute left-3 top-3 h-4 w-4 text-slate-500" aria-hidden="true" />
           <input className="field pl-9" type="search" aria-label="Search orders" placeholder="Search order, customer, courier, tracking or issue" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
