@@ -7,9 +7,10 @@ const phone = z.string().trim().transform((value) => value.replace(/[\s()-]/g, "
 export const savedCommunication = z.object({
   email: email.nullable(), phone: phone.nullable(), subject: z.string().trim().min(1).max(140),
   verifiedAt: z.iso.datetime().nullable(), approvedFingerprint: z.string().nullable(),
-  // The last Gmail send of an approved draft. It stops the same approval being sent twice.
-  gmailSend: z.object({ fingerprint: z.string(), state: z.enum(["PENDING", "API_ACCEPTED", "FAILED", "UNKNOWN"]),
-    sender: email, to: email, messageId: z.string().nullable(), at: z.iso.datetime() }).nullable().optional(),
+  // The last Gmail send. fingerprint identifies the exact email (receiver, subject, message) so an identical resend asks first;
+  // approval is the approved draft it came from. An unreadable value is dropped rather than discarding the whole draft.
+  gmailSend: z.object({ fingerprint: z.string(), approval: z.string().nullable().optional(), state: z.enum(["PENDING", "API_ACCEPTED", "FAILED", "UNKNOWN"]),
+    sender: email, to: email, messageId: z.string().nullable(), at: z.iso.datetime() }).nullable().optional().catch(null),
   lastOpened: z.object({ channel: channelId, at: z.iso.datetime() }).nullable(),
 });
 export type Communication = z.infer<typeof savedCommunication>;
@@ -20,15 +21,19 @@ export function communicationDetails(value: unknown, subject: string): Communica
   return parsed.success ? parsed.data : { email: null, phone: null, subject, verifiedAt: null, approvedFingerprint: null, lastOpened: null };
 }
 
+const blank = (value: unknown) => typeof value === "string" && !value.trim() ? null : value;
+/** Every draft button sends the whole draft, so one click saves, approves and (for send or WhatsApp) acts. */
+const draftFields = {
+  subject: z.string({ error: "Add a subject." }).trim().min(1, "Add a subject.").max(140, "Keep the subject under 140 characters."),
+  email: z.preprocess(blank, z.email("Enter a valid email address.").max(254).nullable()),
+  phone: z.preprocess(blank, phone.nullable()),
+  message: z.string({ error: "Write or generate a message first." }).trim().min(1, "Write or generate a message first.").max(4000, "Keep the message under 4,000 characters."),
+  verified: z.boolean(),
+};
 export const communicationAction = z.discriminatedUnion("operation", [
-  z.object({ operation: z.literal("SAVE"), subject: savedCommunication.shape.subject,
-    email: z.preprocess((value) => value === "" ? null : value, email.nullable()),
-    phone: z.preprocess((value) => value === "" ? null : value, phone.nullable()),
-    message: z.string().trim().min(1).max(4000), verified: z.boolean() }),
-  z.object({ operation: z.literal("APPROVE"), approved: z.literal(true) }),
-  z.object({ operation: z.literal("AUTHORISE_OPEN"), channel: channelId }),
-  z.object({ operation: z.literal("OPENED"), channel: channelId, fingerprint: z.string().length(64) }),
-  z.object({ operation: z.literal("SEND_GMAIL"), fingerprint: z.string().regex(/^[a-f0-9]{64}$/) }),
+  z.object({ operation: z.literal("SAVE_APPROVE"), ...draftFields }),
+  z.object({ operation: z.literal("SEND_GMAIL"), ...draftFields, resend: z.boolean().optional() }),
+  z.object({ operation: z.literal("OPEN_WHATSAPP"), ...draftFields }),
 ]);
 
 type ComposeInput = { subject: string; message: string; email: string | null; phone: string | null };
@@ -57,4 +62,20 @@ export type DeliveryState = "DRAFT" | "AWAITING_APPROVAL" | "APPROVED" | "OPENED
 
 export interface AuthorisedDeliveryAdapter {
   submit(approvedMessage: ComposeInput, idempotencyKey: string): Promise<{ state: "API_ACCEPTED" | "SENT" | "DELIVERED" | "FAILED"; providerReference?: string }>;
+}
+
+type LoggedAction = { action: string; outcome?: string | null; createdAt: string | Date };
+const at = (value: string | Date) => new Date(value).getTime();
+
+/**
+ * The SME "Tell the customer" step since the latest booking. It is done only when the seller clicked Done
+ * (CUSTOMER_TOLD); a send is reported but never finishes the step on its own.
+ */
+export function customerUpdateState<T extends LoggedAction>(actions: T[]) {
+  const booked = Math.max(0, ...actions.filter(({ action }) => action === "BOOK").map(({ createdAt }) => at(createdAt)));
+  const since = actions.filter(({ createdAt }) => at(createdAt) >= booked).sort((a, b) => at(b.createdAt) - at(a.createdAt));
+  return {
+    done: since.some(({ action }) => action === "CUSTOMER_TOLD"),
+    lastSent: since.find(({ action, outcome }) => action === "SEND_GMAIL" && outcome === "API_ACCEPTED" || action === "OPEN_COMMUNICATION"),
+  };
 }

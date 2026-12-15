@@ -41,7 +41,7 @@ const caseLabels: Record<string, string> = {
   STATUS: "Status changed", ESCALATE: "Case escalated", NOTES: "Notes saved", PRIORITY: "Priority set by reviewer",
   RECLASSIFY: "Case reclassified", EDIT_CASE: "Case facts edited", DRAFT_MESSAGE: "Customer message drafted",
   GENERATE_DRAFT: "Customer message generated", APPROVE_DRAFT: "Customer message approved",
-  SEND_GMAIL: "Sent via Gmail",
+  SEND_GMAIL: "Sent via Gmail", SAVE_COMMUNICATION: "Customer message saved and approved",
 };
 const decisions = new Set(["ACCEPT_PLAN", "APPROVE_PLAN", "REJECT_PLAN", "REPLAN"]);
 const words = (value: string) => value.toLowerCase().replaceAll("_", " ").replace(/^./, (char) => char.toUpperCase());

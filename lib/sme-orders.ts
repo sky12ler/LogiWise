@@ -11,7 +11,7 @@ import { mockCarrier, shippingCaseFixtures } from "./carrier-adapter";
 import { rateBenchmark } from "./rate-benchmark";
 import { orderSourceInput, readOrderSources, sourceIdentity, verifyOrderSources } from "./order-source-verification";
 import { businessPriority } from "./business-priority";
-import { communicationDetails } from "./customer-communication";
+import { communicationDetails, customerUpdateState } from "./customer-communication";
 
 const actor = "HappyMart Store demo seller";
 export const orderInclude = {
@@ -620,9 +620,14 @@ export async function applyOrderAction(id: string, input: z.infer<typeof orderAc
     if (action === "DRAFT_CUSTOMER") {
       const promise = beforeBusiness.promise;
       const tracking = shipmentLifecycle(order, promise, now);
+      // Same email layout as the logistics customer draft: greeting, short paragraphs, sign-off.
+      const letter = (...paragraphs: string[]) => ["Dear customer,", ...paragraphs, "Thank you for your patience.\nHappyMart Store"].join("\n\n");
       next.customerDraft = value === "CLARIFICATION"
-        ? `Hello ${order.recipient || "there"}, please confirm the delivery address, postcode and any access instructions for order ${order.orderNumber}. We’ll review the shipping arrangements once you confirm. Thank you.`
-        : `Hello ${order.recipient || "there"}, we’re reviewing the delivery arrangements for order ${order.orderNumber}.${promise.date ? ` The recorded delivery commitment is ${promise.date}.` : ""}${tracking.events[0] ? ` Latest status: ${tracking.events[0].description}` : ""}${promise.status === "CONFLICT" || promise.status === "AT_RISK" ? " The current courier estimate may miss that date." : ""} We’ll confirm the next update after checking the available options. Thank you for your patience.`;
+        ? letter(`We are following up on order ${order.orderNumber}. Please confirm the delivery address, postcode and any access instructions.`,
+          "We will review the shipping arrangements once you confirm.")
+        : letter(`We are following up on order ${order.orderNumber}.${promise.date ? ` The recorded delivery commitment is ${promise.date}.` : ""}${promise.status === "CONFLICT" || promise.status === "AT_RISK" ? " The current courier estimate may miss that date." : ""}`,
+          ...(tracking.events[0] ? [`Latest status: ${tracking.events[0].description}`] : []),
+          "We will confirm the next update after checking the available options.");
       detail = "Generated customer draft. It has not been sent.";
     }
     if (action === "SAVE_DRAFT") {
@@ -726,6 +731,14 @@ export async function applyOrderAction(id: string, input: z.infer<typeof orderAc
       if (!value) return fail("Describe what you checked or attached.");
       if (canChangeService(order.bookingState)) return fail("Add case notes once the parcel is booked.");
       detail = value;
+    }
+    if (action === "CUSTOMER_TOLD") {
+      if (canChangeService(order.bookingState)) return fail("Mark the customer update done once the parcel is booked.");
+      // One "Done" per booking: a second click does not add another entry.
+      const { done, lastSent: sent } = customerUpdateState(order.actions);
+      if (done) return { order: { ...order, analysis: orderAnalysis(order, now) }, options: undefined } as const;
+      detail = sent ? `Seller marked the customer update done (${sent.action === "SEND_GMAIL" ? "sent via Gmail" : "opened in WhatsApp"}).`
+        : `Seller marked the customer update done without a recorded send${value ? `: ${value}` : "."}`;
     }
     if (action === "CHECK_COURIER_REQUEST") {
       const request = order.courierRequests.find(({ reference }) => reference === value);

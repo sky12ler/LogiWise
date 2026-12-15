@@ -21,6 +21,13 @@ export function refreshGmailStatus() {
   return request;
 }
 
+const openRequests = new Set<() => void>();
+/** Opens the header sign-in pop-up, for example when Send email is clicked while signed out. */
+export function requestGmailSignIn() {
+  openRequests.forEach((open) => open());
+  return openRequests.size > 0;
+}
+
 export function markGmailSignedOut() {
   if (status) publish({ ...status, account: null, workspace: null, expiresAt: null });
 }
@@ -61,6 +68,11 @@ export function GmailSignIn() {
     // Reading the address after Google sends the user back is a one-off sync with the browser.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (Object.hasOwn(notices, result)) setNotice(result);
+  }, []);
+  useEffect(() => {
+    const open = () => setOpen(true);
+    openRequests.add(open);
+    return () => { openRequests.delete(open); };
   }, []);
   useEffect(() => {
     const element = dialog.current;

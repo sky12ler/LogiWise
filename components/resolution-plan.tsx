@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { CheckCircle2 } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { CheckCircle2, LoaderCircle, Mail, Sparkles } from "lucide-react";
+import { communicationDetails } from "@/lib/customer-communication";
+import { markGmailSignedOut, requestGmailSignIn, useGmailStatus } from "./gmail-sign-in";
 import { needsDetail, stepOutcomes } from "@/lib/step-outcomes";
 import { buildResolutionPlan, manualReviewSteps, resolutionProgress, type RecoveryCapability } from "@/lib/resolution-plan";
 import { Badge, Button } from "./ui";
@@ -116,7 +118,7 @@ export function ExecutionSteps({ incident, busy, onAction, detailed }: {
         </div>
         {recorded && <p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-600">{recorded.details.replace(/^v\d+:[^\n]+\n/, "")}</p>}
         {failed && <p className="mt-1 text-sm text-red-800">{failed.details}</p>}
-        {step.mode === "draft" && <p className="mt-1 text-sm text-slate-600">Gmail and WhatsApp compose open only from the Customer Response Draft · {draft?.approvalState === "APPROVED" ? "Approved draft" : "Pending draft"} · unsent</p>}
+        {step.mode === "draft" && <p className="mt-1 text-sm text-slate-600">Send email here, or use the Customer Response Draft for WhatsApp · {draft?.approvalState === "APPROVED" ? "Approved draft" : "Pending draft"}</p>}
         {enabled && <div className="mt-3">
           {(step.id === "REASSIGN_DRIVER" || step.id === "REROUTE") && !approvedTarget ? <>
             <p className="mb-2 text-sm"><b>Affected demo shipments:</b> {fleet?.shipments.map(({ trackingId }) => trackingId).join(", ")} · {fleet?.requiredKg} kg</p>
@@ -137,17 +139,96 @@ export function ExecutionSteps({ incident, busy, onAction, detailed }: {
               }} /> : <>
             <label className="label" htmlFor={`step-${step.id}`}>{step.mode === "draft" ? "Customer draft" : "Finding or decision"}</label>
             <textarea id={`step-${step.id}`} className="field min-h-20" maxLength={4000} value={value} placeholder="Record the verified details and evidence source." onChange={(event) => setStepNotes((notes) => ({ ...notes, [step.id]: event.target.value }))} />
-            {step.mode === "draft" && <div className="mt-2 flex flex-wrap items-center gap-2">
-              <Button variant="secondary" disabled={busy} onClick={() => { setStepNotes(({ [step.id]: discarded, ...rest }) => { void discarded; return rest; }); return onAction("GENERATE_DRAFT", "Generate from case evidence"); }}>Generate reply</Button>
-              <Button variant="secondary" disabled={busy || !value.trim()} onClick={() => onAction("DRAFT_MESSAGE", value)}>Save draft</Button>
-            </div>}
+            {step.mode === "draft" && <DraftStepActions incident={incident} stepId={step.id} message={value} busy={busy} onAction={onAction}
+              reset={() => setStepNotes(({ [step.id]: discarded, ...rest }) => { void discarded; return rest; })} />}
           </>}
-          {!answers && <Button className="mt-2" variant={firstWork ? "primary" : "secondary"} disabled={busy || !demoValue.trim() || !applicableTarget} onClick={() => onAction(step.id, demoValue, true)}>
-            {firstWork ? "Start work · " : ""}{step.mode === "draft" ? "Approve draft" : step.mode === "demo" ? "Run via demo adapter" : "Record step"}
+          {!answers && step.mode !== "draft" && <Button className="mt-2" variant={firstWork ? "primary" : "secondary"} disabled={busy || !demoValue.trim() || !applicableTarget} onClick={() => onAction(step.id, demoValue, true)}>
+            {firstWork ? "Start work · " : ""}{step.mode === "demo" ? "Run via demo adapter" : "Record step"}
           </Button>}
         </div>}
       </li>;
     })}</ol>
+  </div>;
+}
+
+type Running = "generate" | "approve" | "send";
+
+/**
+ * The customer-update step: Generate reply, Save & approve, and Send email, the same three actions as the Customer
+ * Response Draft. Never greyed out: a second click while one runs is ignored. Send email sends from the signed-in Gmail
+ * to the demo receiver, then records the step as approved.
+ */
+function DraftStepActions({ incident, stepId, message, busy, onAction, reset }: {
+  incident: PlanIncident; stepId: string; message: string; busy: boolean; reset: () => void;
+  onAction: (action: string, value: string, requireApproval?: boolean, confirmed?: boolean) => Promise<unknown>;
+}) {
+  const [running, setRunning] = useState<Running | null>(null);
+  const [status, setStatus] = useState<{ error?: string; message?: string }>({});
+  const gmail = useGmailStatus();
+  const draft = incident.communications[0];
+  const details = communicationDetails(draft?.communication, `Delivery update for ${incident.incidentNumber}`);
+  const start = (kind: Running, task: () => Promise<void>) => {
+    if (running) return;
+    if (busy) { setStatus({ error: "LogiWise is finishing another action. Try again in a moment." }); return; }
+    setStatus({}); setRunning(kind);
+    void task().catch((error: unknown) => setStatus({ error: error instanceof Error ? error.message : "The request failed. Try again." }))
+      .finally(() => setRunning(null));
+  };
+  const empty = () => { if (message.trim()) return false; setStatus({ error: "Write or generate a message first." }); return true; };
+  const generate = () => start("generate", async () => { reset(); await onAction("GENERATE_DRAFT", "Generate from case evidence"); });
+  const saveApprove = () => { if (!empty()) start("approve", async () => { await onAction(stepId, message, true, true); }); };
+  const post = async (resend?: boolean) => {
+    const response = await fetch("/api/communications", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ operation: "SEND_GMAIL", workspace: "LOGISTICS", id: incident.id, subject: details.subject, email: details.email || "",
+        phone: details.phone || "", message, verified: Boolean(details.verifiedAt), ...(resend ? { resend: true } : {}) }) });
+    return { ok: response.ok, status: response.status, body: await response.json().catch(() => null) as Record<string, unknown> | null };
+  };
+  const send = () => {
+    if (empty()) return;
+    if (!gmail?.available) { setStatus({ error: "Gmail sending is not set up on this server. Use Save & approve instead." }); return; }
+    if (!gmail.account) {
+      // Keep the text through the Google sign-in page, without completing the step yet.
+      start("send", async () => {
+        await onAction("DRAFT_MESSAGE", message);
+        requestGmailSignIn();
+        setStatus({ message: "Draft saved. Sign in with Gmail, then click Send email again." });
+      });
+      return;
+    }
+    const to = gmail.demoRecipient;
+    if (!to) { setStatus({ error: "No demo receiver is set on this server." }); return; }
+    if (!window.confirm(`Send “${details.subject}” from ${gmail.account} to ${to}?`)) return;
+    start("send", async () => {
+      let reply = await post();
+      if (reply.status === 409 && reply.body?.code === "ALREADY_SENT") {
+        const when = typeof reply.body.sentAt === "string" ? ` at ${new Date(reply.body.sentAt).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}` : "";
+        const question = reply.body.confirmed ? `This exact email was already sent to ${reply.body.to}${when}. Send it again?`
+          : `Gmail did not confirm an earlier send of this exact email${when}. Check Gmail Sent first. Send it again anyway?`;
+        if (!window.confirm(question)) { setStatus({ message: "Not sent again." }); return; }
+        reply = await post(true);
+      }
+      if (reply.status === 401) { markGmailSignedOut(); requestGmailSignIn(); }
+      if (!reply.ok) throw new Error(String(reply.body?.error || "The email was not sent. Try again."));
+      setStatus({ message: `Sent to ${reply.body?.to ?? to}. Recording the step…` });
+      // Record the step after the send so it stays approved with the sent text.
+      const recorded = await onAction(stepId, message, true, true);
+      setStatus(recorded ? { message: `Sent to ${reply.body?.to ?? to} and approved. If it is not in the inbox, check the spam folder.` }
+        : { error: `Sent to ${reply.body?.to ?? to}, but the step was not recorded. Click Save & approve to record it.` });
+    });
+  };
+  const label = (kind: Running, active: string, idle: ReactNode) => running === kind
+    ? <><LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />{active}</> : idle;
+  return <div className="mt-2 space-y-2" aria-busy={Boolean(running)}>
+    <div className="flex flex-wrap items-center gap-2">
+      <Button variant="secondary" onClick={generate}>{label("generate", "Generating…", <><Sparkles aria-hidden="true" size={17} /> Generate reply</>)}</Button>
+      <Button variant="secondary" onClick={saveApprove}>{label("approve", "Saving…", <><CheckCircle2 aria-hidden="true" size={17} /> Save &amp; approve</>)}</Button>
+      <Button onClick={send}>{label("send", "Sending…", <><Mail aria-hidden="true" size={18} /> Send email</>)}</Button>
+    </div>
+    <p className="text-xs text-slate-600">{gmail?.available
+      ? gmail.account ? <>Send email saves, approves and sends from <strong>{gmail.account}</strong> to <strong>{gmail.demoRecipient}</strong>.</> : "Send email asks you to sign in with Gmail first."
+      : "Gmail sending is not set up on this server. Save & approve still works."}</p>
+    {status.error && <p role="alert" className="text-sm text-red-800">{status.error}</p>}
+    {status.message && <p role="status" className="text-sm">{status.message}</p>}
   </div>;
 }
 

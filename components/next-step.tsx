@@ -9,6 +9,7 @@ import type { QueueRow } from "@/lib/seller-queue";
 import { askCourier, shippingCaseFor, shippingCases, type ShippingCaseId } from "@/lib/shipping-cases";
 import { latestSellerDecision, smeConditions, sellerDecisionDetail, type SellerChoice } from "@/lib/sme-conditions";
 import { formatDate } from "@/lib/utils";
+import { customerUpdateState } from "@/lib/customer-communication";
 import { EvidenceFields } from "./shipping-output";
 import { smeAuditEntries, type AuditEntry } from "@/lib/audit-trail";
 import { OrderTimeline, StepRecord } from "./order-timeline";
@@ -289,6 +290,9 @@ export function NextStep({ order, row, busy, act, openEditor, openCompare, chose
   const bookedAt = order.actions.filter(({ action }) => action === "BOOK").map(({ createdAt }) => createdAt).sort().at(-1) ?? "";
   const logFor = (match: (entry: AuditEntry) => boolean) => entries.filter((entry) => entry.at >= bookedAt && match(entry)).reverse();
   const actionIs = (...names: string[]) => (entry: AuditEntry) => names.includes(entry.action ?? "");
+  // The step finishes only when the seller clicks Done in the customer draft. Sending is shown but does not finish it.
+  const { done: told, lastSent } = customerUpdateState(order.actions);
+  const sentAt = lastSent && new Date(lastSent.createdAt).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
   const noteStarts = (prefix: string) => (entry: AuditEntry) => entry.action === "NOTE_EVIDENCE" && entry.what.startsWith(prefix);
   const askButtons = kinds.filter((kind) => !sent.some((entry) => entry.kind === kind));
   const courierStep: FlowStep = { title: caseId === "SME-D07" ? "Ask the courier to investigate" : caseId === "SME-D06" ? "Ask for an inspection or claim" : issue?.kind ? askCourier[issue.kind] : "Check with the courier",
@@ -319,7 +323,13 @@ export function NextStep({ order, row, busy, act, openEditor, openCompare, chose
       <p className="text-xs text-slate-500">Demo: only the file names are saved to the case record.</p></div> }]
     : [];
   const steps: FlowStep[] = incident ? [...extraSteps, courierStep,
-    { title: caseId === "SME-D07" ? "Prepare a message for the customer" : "Tell the customer", done: Boolean(order.customerDraft), log: logFor(actionIs("DRAFT_CUSTOMER", "SAVE_DRAFT")), body: <div>{customerUpdate}</div> },
+    { title: caseId === "SME-D07" ? "Prepare a message for the customer" : "Tell the customer", done: told,
+      log: logFor((entry) => ["DRAFT_CUSTOMER", "SAVE_DRAFT", "APPROVE_COMMUNICATION", "OPEN_COMMUNICATION", "SEND_GMAIL", "CUSTOMER_TOLD"].includes(entry.action ?? "")),
+      body: <div className="space-y-2">
+        <p className="text-slate-600">{lastSent ? <>{lastSent.action === "SEND_GMAIL" ? "Email sent" : "Opened in WhatsApp"} on {sentAt}. Open the draft and click <b>Done</b> when the customer has been told.</>
+          : order.customerDraft ? "Draft not sent yet. Open it, send it, then click Done in the draft." : "Write the customer a short update, send it, then click Done in the draft."}</p>
+        <div className="flex flex-wrap gap-2">{customerUpdate}</div>
+      </div> },
     { title: caseId === "SME-D07" ? "Record the verified result" : "Confirm it's solved", done: delivered, log: logFor((entry) => (entry.action ?? "").startsWith("SCAN_")), body: <div className="space-y-2">
       <p>{latest ? `Latest update: ${latest.description}` : "No tracking update yet."}</p>
       {answered ? <p className="text-slate-700">The courier replied. Refresh tracking to get the result.</p> : <p className="text-slate-600">Refresh after the courier replies.</p>}

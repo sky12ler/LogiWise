@@ -46,6 +46,9 @@ const smeEvents: Record<string, [string, string]> = {
   CLEAR_REVIEW: ["Review cleared", "The review was finished and the order can continue."],
   DRAFT_CUSTOMER: ["Customer update drafted", "The customer needs to know about a change or problem."],
   SAVE_DRAFT: ["Customer update edited", "The seller changed the customer message."],
+  APPROVE_COMMUNICATION: ["Customer message saved and approved", "The seller approved the customer message before it was sent or shared."],
+  OPEN_COMMUNICATION: ["Opened in WhatsApp", "The seller opened the approved message in WhatsApp. Sending is not confirmed."],
+  CUSTOMER_TOLD: ["Customer update marked done", "The seller confirmed the customer was told about this problem."],
   SEND_GMAIL: ["Sent via Gmail", "A signed-in Gmail user sent the approved customer draft to the demo receiver."],
 };
 

@@ -3,12 +3,13 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ClipboardCheck, MessageSquareText, ShieldAlert, X } from "lucide-react";
 import { adjustmentFields, commitmentTypes, moneyFields, moneyMYR, promiseNeedsReview, readBusiness, type BusinessAssessment } from "@/lib/order-business";
-import { quoteSchema, type ShippingQuote } from "@/lib/shipping-readiness";
+import { canChangeService, quoteSchema, type ShippingQuote } from "@/lib/shipping-readiness";
+import { customerUpdateState } from "@/lib/customer-communication";
 import { z } from "zod";
 import type { OrderAnalysis, OrderQuoteOption } from "@/lib/sme-orders";
 import { CourierComparison, EvidenceFields } from "./shipping-output";
 import { ContextHelp } from "./context-help";
-import { CustomerCommunicationPanel } from "./customer-communication";
+import { CustomerCommunicationPanel, type FinishStep } from "./customer-communication";
 import { Badge, Button } from "./ui";
 
 export type QuoteOption = OrderQuoteOption;
@@ -59,7 +60,7 @@ export function BusinessFields({ value }: { value?: unknown }) {
 
 type DecisionOrder = {
   id: string; orderNumber: string; courier: string | null; bookingState: string; business: unknown; businessAssessment: BusinessAssessment;
-  communication: unknown; updatedAt: string;
+  communication: unknown; updatedAt: string; actions?: { action: string; outcome?: string | null; createdAt: string }[];
   financialReview: boolean; decisions: SellerDecision[]; customerDraft: string | null; analysis: OrderAnalysis;
 };
 export function Overlay({ title, labelId, close, children }: { title: ReactNode; labelId: string; close: () => void; children: ReactNode }) {
@@ -89,13 +90,25 @@ export function CustomerDraftDialog({ order, busy, act, onCommunicationChange, c
   const { business: { promise }, priority, lifecycle } = order.analysis;
   const needsCommunication = Boolean(order.customerDraft || priority.attention || lifecycle.issues.length || promiseNeedsReview(promise));
   if (!choosing && !needsCommunication) return null;
+  // Booked orders have a "Tell the customer" step: the panel's Done button finishes it.
+  const update = customerUpdateState(order.actions ?? []);
+  const finish: FinishStep | undefined = canChangeService(order.bookingState) ? undefined : {
+    done: update.done, sent: Boolean(update.lastSent), close: () => setOpen(false),
+    run: async (sent) => {
+      if (!await act("CUSTOMER_TOLD", sent ? undefined : "no email or WhatsApp recorded")) return false;
+      setOpen(false);
+      // Bring the next step into view once the page shows it as current.
+      window.setTimeout(() => document.querySelector("#seller-operations [aria-current='step']")?.scrollIntoView({ behavior: "smooth", block: "center" }), 300);
+      return true;
+    },
+  };
   return <>
     <Button data-tour={tour ? "seller-communication" : undefined} variant="secondary" onClick={() => setOpen(true)}>
       <MessageSquareText aria-hidden="true" className="h-4 w-4 shrink-0" />{label}{order.customerDraft && <span className="ml-1 text-xs font-semibold text-slate-500">· saved</span>}
     </Button>
     {open && <Overlay labelId="customer-draft-title" title={`Customer communication · ${order.orderNumber}`} close={() => setOpen(false)}>
       <div className="space-y-3"><CustomerCommunicationPanel workspace="SME" id={order.id} busy={busy} initialDetails={order.communication}
-        initialMessage={order.customerDraft || ""} subject={`Shipping update for ${order.orderNumber}`} onChanged={onCommunicationChange}
+        initialMessage={order.customerDraft || ""} subject={`Shipping update for ${order.orderNumber}`} onChanged={onCommunicationChange} finish={finish}
         generate={async (clarify) => {
           const saved = (await act("DRAFT_CUSTOMER", clarify ? "CLARIFICATION" : undefined))?.order;
           return saved?.customerDraft ? { details: saved.communication, message: saved.customerDraft } : undefined;
