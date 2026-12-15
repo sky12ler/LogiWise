@@ -46,6 +46,7 @@ const smeEvents: Record<string, [string, string]> = {
   CLEAR_REVIEW: ["Review cleared", "The review was finished and the order can continue."],
   DRAFT_CUSTOMER: ["Customer update drafted", "The customer needs to know about a change or problem."],
   SAVE_DRAFT: ["Customer update edited", "The seller changed the customer message."],
+  SEND_GMAIL: ["Sent via Gmail", "A signed-in Gmail user sent the approved customer draft to the demo receiver."],
 };
 
 const mockActions = new Set(["CONFIRM_BOOKING", "CHECK_COURIER_REQUEST", "REFRESH_TRACKING"]);
@@ -56,6 +57,8 @@ export function resultOf(outcome: string, action = ""): [string, AuditResultTone
   if (action === "SELLER_DECISION" || action.startsWith("APPROVE")) return ["Approved", "green"];
   if (outcome === "EXECUTION_PENDING") return ["Pending · waiting for courier", "orange"];
   if (outcome === "REQUIRES_REVIEW" || outcome === "BLOCKED_REVALIDATION") return ["Review required", "red"];
+  if (action === "SEND_GMAIL" && outcome === "API_ACCEPTED") return ["Sent via Gmail", "green"];
+  if (action === "SEND_GMAIL" && outcome === "UNKNOWN") return ["Check Gmail Sent", "orange"];
   if (outcome.includes("FAIL") || outcome === "REJECTED") return ["Failed", "red"];
   if (outcome === "SIMULATED_SUCCESS") return ["Done · Courier API (automatic)", "green"];
   if (outcome === "PENDING_APPROVAL" || outcome === "PENDING") return ["Awaiting approval", "orange"];
@@ -74,7 +77,7 @@ export function smeAuditEntries(orders: SmeOrderLike[]): AuditEntry[] {
       const [event, why] = smeEvents[entry.action] ?? [entry.action.toLowerCase().replaceAll("_", " "), "Seller action on this order."];
       const [result, tone] = resultOf(entry.outcome ?? "SUCCESS", entry.action);
       const mock = mockActions.has(entry.action) || entry.action === "BOOK" || entry.action === "REQUEST_COURIER";
-      const by = mockActions.has(entry.action) ? "Courier API (automatic · demo)" : entry.approved ? "Seller (authorised)" : entry.actor.includes("seller") ? "Seller" : entry.actor;
+      const by = entry.action === "SEND_GMAIL" ? entry.actor : mockActions.has(entry.action) ? "Courier API (automatic · demo)" : entry.approved ? "Seller (authorised)" : entry.actor.includes("seller") ? "Seller" : entry.actor;
       return { id: entry.id, workspaceType: "SME", at: entry.createdAt, ref: order.orderNumber, refId: order.id, action: entry.action,
         event: entry.action === "CONFIRM_BOOKING" && tone === "green" ? "Demo booking confirmed" : event, by, result, tone,
         what: entry.detail || event, why, evidence: entry.detail || "No extra detail recorded.", source: mock ? "Courier API · demo data" : "LogiWise record" };
@@ -98,9 +101,9 @@ export function logisticsAuditEntries(incidents: IncidentLike[]): AuditEntry[] {
   return incidents.flatMap((incident) => incident.actions.map((entry, index): AuditEntry => {
     const details = entry.details.replace(/^v\d+:[^\n]+\n/, "");
     const [result, tone] = resultOf(entry.approvalState === "APPROVED" ? "SUCCESS" : entry.approvalState ?? "SUCCESS", entry.actionType);
-    const event = entry.actionType.toLowerCase().replaceAll("_", " ");
+    const event = entry.actionType === "SEND_GMAIL" ? "Sent via Gmail" : entry.actionType.toLowerCase().replaceAll("_", " ");
     return { id: `${incident.id}-${index}`, workspaceType: "LOGISTICS", at: entry.createdAt ?? "", ref: incident.incidentNumber, refId: incident.id,
-      event: event.charAt(0).toUpperCase() + event.slice(1), by: entry.simulated ? "Mock operations adapter" : "Dispatcher",
+      event: event.charAt(0).toUpperCase() + event.slice(1), by: entry.actionType === "SEND_GMAIL" ? "Signed-in Gmail user" : entry.simulated ? "Mock operations adapter" : "Dispatcher",
       result: entry.simulated && tone === "green" ? "Done (mock)" : result, tone, what: details.split("\n")[0] || event,
       why: "Recorded while handling this incident (priority, resources, route or recovery).", evidence: details || "No extra detail recorded.",
       source: entry.simulated ? "Mock source" : "LogiWise record" };

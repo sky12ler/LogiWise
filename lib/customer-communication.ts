@@ -7,6 +7,9 @@ const phone = z.string().trim().transform((value) => value.replace(/[\s()-]/g, "
 export const savedCommunication = z.object({
   email: email.nullable(), phone: phone.nullable(), subject: z.string().trim().min(1).max(140),
   verifiedAt: z.iso.datetime().nullable(), approvedFingerprint: z.string().nullable(),
+  // The last Gmail send of an approved draft. It stops the same approval being sent twice.
+  gmailSend: z.object({ fingerprint: z.string(), state: z.enum(["PENDING", "API_ACCEPTED", "FAILED", "UNKNOWN"]),
+    sender: email, to: email, messageId: z.string().nullable(), at: z.iso.datetime() }).nullable().optional(),
   lastOpened: z.object({ channel: channelId, at: z.iso.datetime() }).nullable(),
 });
 export type Communication = z.infer<typeof savedCommunication>;
@@ -25,6 +28,7 @@ export const communicationAction = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("APPROVE"), approved: z.literal(true) }),
   z.object({ operation: z.literal("AUTHORISE_OPEN"), channel: channelId }),
   z.object({ operation: z.literal("OPENED"), channel: channelId, fingerprint: z.string().length(64) }),
+  z.object({ operation: z.literal("SEND_GMAIL"), fingerprint: z.string().regex(/^[a-f0-9]{64}$/) }),
 ]);
 
 type ComposeInput = { subject: string; message: string; email: string | null; phone: string | null };

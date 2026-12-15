@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Converse, ConverseResult } from "../lib/ai/bedrock";
-import { aiLimit, takeAiSlot } from "../lib/ai/rate-limit";
+import { aiLimit, clientKey, takeAiSlot } from "../lib/ai/rate-limit";
 import { caseAnalysis, mentionedBands, type CaseAnalysisInput } from "../lib/agents/case-analysis";
 import { classifierTrigger, incidentClassifier, type ClassifierInput } from "../lib/agents/incident-classifier";
 import { runAgent, toolSchema } from "../lib/agents/run-agent";
@@ -109,6 +109,13 @@ describe("tool schemas and rate limit", () => {
       expect(schema.type).toBe("object");
       expect(schema).not.toHaveProperty("$schema");
     }
+  });
+  it("identifies the visitor from the CloudFront header before X-Forwarded-For", () => {
+    const request = (headers: Record<string, string>) => new Request("http://localhost/", { headers });
+    expect(clientKey(request({ "cloudfront-viewer-address": "203.0.113.7:51544", "x-forwarded-for": "6.6.6.6" }))).toBe("203.0.113.7");
+    expect(clientKey(request({ "cloudfront-viewer-address": "[2001:db8::1]:443" }))).toBe("2001:db8::1");
+    expect(clientKey(request({ "x-forwarded-for": "198.51.100.2, 10.0.0.1" }))).toBe("198.51.100.2");
+    expect(clientKey(request({}))).toBe("local");
   });
   it("blocks a client after the per-minute limit", () => {
     const key = `test:${Math.random()}`;

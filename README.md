@@ -91,8 +91,18 @@ In a second terminal, run `node tests/workflows.mjs`. The suite writes synthetic
 
 - `DATABASE_URL` configures the SQLite file. The orange assistant button is available throughout the seller and operations workspaces. It uses deterministic rules and persisted, workspace-scoped evidence by default. Closing the panel or navigating within a workspace preserves the current chat. Switching roles starts a new conversation.
 - Synthetic quotations carry service limits, itemised charges, source references, and expiry. Local booking requests never contact a courier. External booking confirmations can be recorded from supplied references, with the seller action audited.
-- SwiftTrack’s mock fleet checks shipment scope, route zone, availability, and remaining payload. Gmail and WhatsApp drafts stay local and unsent.
+- SwiftTrack’s mock fleet checks shipment scope, route zone, availability, and remaining payload. Customer drafts stay local until an operator sends a message. The default demo opens external Gmail and WhatsApp composers.
 - Cognito, cloud storage and monitoring, and production courier, OMS, TMS, CRM and tracking integrations remain future work. The supplied cloud plan and pitch deck describe that roadmap. The two business workflows deliberately maintain separate operational records.
+
+### Optional Gmail sending through VeriCargo
+
+Signing in is optional. Without it, LogiWise works as before, including **Open in Gmail**. The **Sign in** button sits next to the light/dark toggle on the welcome page and in both workspaces. Its pop-up offers **Sign in as SME** and **Sign in as Logistics**: both sign in the same Google account, and only the note differs.
+
+- **Google:** LogiWise reuses the VeriCargo **Web application** OAuth client and its `https://mail.google.com/` scope, unchanged. Each app address needs its callback under **Authorized redirect URIs**: `http://localhost:3000/api/auth/callback/google` locally, `https://dwq7sfd64fy2i.cloudfront.net/api/auth/callback/google` on CloudFront.
+- **No database tables:** the sign-in is kept in an encrypted, HTTP-only browser cookie. It lasts 8 hours: Google's 1-hour access token is renewed silently with the offline renewal token. **Sign out** clears the cookie only. It does not revoke the Google grant, because that would also remove VeriCargo's Gmail access for the mailbox.
+- **Settings** (`.env.local` locally, server `.env` in production): `GOOGLE_GMAIL_CLIENT_ID`, `GOOGLE_GMAIL_CLIENT_SECRET`, `GOOGLE_GMAIL_APP_ORIGIN` (the exact app origin, `https://` except on localhost), `GOOGLE_GMAIL_ENCRYPTION_KEY` (generate with `node -p "require('node:crypto').randomBytes(32).toString('hex')"`), `GOOGLE_GMAIL_SME_SENDERS` / `GOOGLE_GMAIL_LOGISTICS_SENDERS` (allowed sender mailboxes), and `GOOGLE_GMAIL_DEMO_RECIPIENT`.
+- **Demo receiver:** every Gmail send goes to `GOOGLE_GMAIL_DEMO_RECIPIENT`, whatever address the draft holds. If it is empty, sending is off.
+- **Sending:** in **Customer Response Draft**, save the draft with a verified recipient and approve it, then click **Send email**. Editing the draft needs a new approval. The send status is stored with the approved draft, so the same approval is sent only once. Each send adds a "Sent via Gmail" line to the order or incident history. Gmail accepting a message does not confirm it reached the inbox.
 
 ### PartyRock output scenarios
 
