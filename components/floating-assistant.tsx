@@ -178,6 +178,7 @@ export function FloatingAssistant({ role, record }: {
           <button type="button" className="min-h-11 font-bold underline" onClick={() => void ask(failure.turn)}>Retry message</button>
         </div>}
       </div>
+      <p className="logiwise-chat-disclaimer shrink-0 border-t border-slate-200 bg-surface px-4 py-1.5 text-xs text-slate-600">Answers are written by AI and may be wrong. Check before acting.</p>
       <form className="logiwise-chat-form flex shrink-0 items-end gap-2 border-t border-slate-200 p-3" onSubmit={send}>
         <textarea ref={composer} className="min-h-11 min-w-0 flex-1 resize-none rounded-xl border border-slate-300 px-3 py-2 text-base"
           rows={2} maxLength={1000} value={draft} onChange={(event) => setDraft(event.target.value)} aria-label="Message LogiWise"

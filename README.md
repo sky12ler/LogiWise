@@ -29,20 +29,27 @@ V5 adds source reconciliation, seller business-priority ranking, refund-aware co
 
 V7 adds condition-based incident recovery, covering 18 categories, an action matrix, a ten-item feasibility checklist, and a recovery plan that is accepted, approved, revalidated before each step and can be replanned. It also adds weighted, evidence-based priority for logistics and SME queues. The [V7 delivery report](docs/v7-delivery.md) covers the LOG-01 walkthrough and the additive schema upgrade.
 
-## Run the demo on Vercel
+## Run the demo on AWS
 
-Order and incident APIs on Vercel use a hosted libSQL database. Create a new Turso database with the **libSQL** engine and generate a token with write access. In a private, ignored `.env.local` file at the repository root, put the database URL and token in `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`. Initialise the new database once from a local checkout running Node.js 22 or newer.
+The public demo runs at **https://dwq7sfd64fy2i.cloudfront.net**. It is one EC2 server behind CloudFront. The database is a SQLite file on the server, and AI features call Amazon Bedrock (Nova 2 Lite) through a Bedrock Guardrail.
 
-```powershell
-npm ci
-npm run db:setup:hosted
+```mermaid
+flowchart LR
+  user([User browser]) -->|HTTPS| cf[CloudFront]
+  cf -->|HTTP, port 3000 only from CloudFront| ec2["EC2 t4g.small<br/>Next.js app + SQLite (prisma/dev.db)"]
+  ec2 -->|Converse API| bedrock["Amazon Bedrock<br/>Nova 2 Lite + Guardrail"]
+  ec2 -->|backups every 6 hours| s3[(S3 bucket<br/>deploy packages and backups)]
+  ec2 -->|settings and secrets| ssm[SSM Parameter Store]
 ```
 
-The setup command applies the current Prisma schema to an empty database. Repeating it against the same schema is safe. A database initialised with the V6 schema is upgraded in place with additive statements only. If the target has unrelated tables or another LogiWise schema, the command stops so the changes can go through a reviewed migration.
+- CloudFront gives HTTPS and is the only way in: the security group accepts port 3000 from CloudFront's address list only, and there is no SSH.
+- The server reads its Gmail settings from SSM Parameter Store and uploads a database backup to S3 every 6 hours.
+- The server's AWS role allows only Nova 2 Lite, the LogiWise Guardrail, the S3 bucket and the `/logiwise/` settings.
+- The app is an unauthenticated prototype: use synthetic demo records only.
 
-Add the same two variables under **Project → Settings → Environment Variables** in Vercel for **Production**. Deploy this revision after the variables are saved. A connected deployment should return HTTP 200 for `/api/orders` and `/api/bootstrap?role=logistics`. A fresh seller queue accepts sample imports, and the app seeds the initial logistics demo data on first use.
+How to update, back up, restore and roll back the server: [REDEPLOY.md](REDEPLOY.md).
 
-Keep credentials out of Git and use synthetic demo records in this unauthenticated prototype. Existing local SQLite records stay in the local database. Logistics file attachments still use local storage and require a separate hosted storage integration. [Prisma libSQL setup](https://www.prisma.io/docs/orm/v6/overview/databases/turso) · [Vercel environment variables](https://vercel.com/docs/environment-variables/managing-environment-variables)
+The repository still supports a hosted libSQL (Turso) database through `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` and `npm run db:setup:hosted`, but the AWS demo does not use it.
 
 ## V6 workspace navigation
 
