@@ -17,11 +17,11 @@ export function clientKey(request: Request) {
 }
 
 /** Returns the seconds to wait when the limit is reached, otherwise 0 and records the call. */
-export function takeAiSlot(key: string, now = Date.now()) {
-  const recent = (windows.get(key) ?? []).filter((time) => now - time < aiLimit.windowMs);
-  if (recent.length >= aiLimit.requests) {
+export function takeAiSlot(key: string, now = Date.now(), limit: { requests: number; windowMs: number } = aiLimit) {
+  const recent = (windows.get(key) ?? []).filter((time) => now - time < limit.windowMs);
+  if (recent.length >= limit.requests) {
     windows.set(key, recent);
-    return Math.ceil((aiLimit.windowMs - (now - recent[0])) / 1000);
+    return Math.ceil((limit.windowMs - (now - recent[0])) / 1000);
   }
   recent.push(now);
   windows.set(key, recent);

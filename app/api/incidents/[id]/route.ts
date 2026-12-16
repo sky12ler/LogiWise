@@ -10,6 +10,8 @@ import { communicationDetails } from "@/lib/customer-communication";
 import { actionBlockers } from "@/lib/action-registry";
 import { evaluateIncident, persistEvaluation } from "@/lib/recovery-evaluation";
 import { acceptPlan, approvePlan, closeActivePlan, rejectPlan, replanPlan } from "@/lib/plan-lifecycle";
+import { slaMinutesRemaining, slaThresholdMinutes } from "@/lib/sla";
+import { parseApproval } from "@/lib/staff";
 
 const lifecycleActions = ["ACCEPT_PLAN", "APPROVE_PLAN", "REJECT_PLAN", "REPLAN"];
 const caseActions = ["ASSIGN", "STATUS", "ESCALATE", "RESOLVE", "NOTES", "RECLASSIFY", "PRIORITY", "DRAFT_MESSAGE", "EDIT_CASE", "REOPEN", "GENERATE_DRAFT", "APPROVE_DRAFT", ...lifecycleActions];
@@ -119,7 +121,16 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
         const parsedAccept = acceptSchema.safeParse((await parseJson(value)) ?? { note: value });
         if (!parsedAccept.success) return { status: 400, error: "Provide an acceptance note and, optionally, a recovery option and an eligible driver or route." } as const;
         outcome = await acceptPlan(tx, previous, await forOption(parsedAccept.data.optionId), parsedAccept.data.note, parsedAccept.data);
-      } else if (action === "APPROVE_PLAN") outcome = await approvePlan(tx, previous, evaluation, value);
+      } else if (action === "APPROVE_PLAN") {
+        // Approval names the person responsible; it is saved as the case owner and in the case history.
+        const approval = parseApproval(value);
+        if ("error" in approval) return { status: 400, error: approval.error } as const;
+        outcome = await approvePlan(tx, previous, evaluation, approval.note, approval.owner);
+        if (!("error" in outcome) && previous.assignedStaff !== approval.owner) {
+          await tx.incidentAssignment.updateMany({ where: { incidentId: id, active: true }, data: { active: false } });
+          await tx.incidentAssignment.create({ data: { incidentId: id, staffName: approval.owner } });
+        }
+      }
       else if (action === "REJECT_PLAN") {
         const json = await parseJson(value);
         const parsedReject = rejectSchema.safeParse(json && typeof json === "object" ? json : { reason: value });
@@ -165,8 +176,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
         actionDetail = `Mock WMS accepted ${queue.priorityCount} parcels from ${queue.queueId} into ${queue.destinationQueue} · receipt ${previous.incidentNumber}-WMS. Review the next processing count to verify completion.`;
       } else {
         const policy = resources.service;
-        const remaining = previous.slaHours === null ? Infinity : previous.createdAt.getTime() + previous.slaHours * 3_600_000 - Date.now();
-        if (!policy || value !== policy.policyId || remaining > 4 * 3_600_000) return failed("No matching verified escalation policy or applicable service threshold.");
+        const remaining = slaMinutesRemaining(previous, new Date()) ?? Infinity;
+        if (!policy || value !== policy.policyId || remaining > slaThresholdMinutes.urgent) return failed("No matching verified escalation policy or applicable service threshold.");
         actionDetail = `Mock OMS assigned service escalation to ${policy.owner} under ${policy.policyId} · receipt ${previous.incidentNumber}-SLA.`;
         data.assignedStaff = policy.owner;
         await tx.incidentAssignment.updateMany({ where: { incidentId: id, active: true }, data: { active: false } });

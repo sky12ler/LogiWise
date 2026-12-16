@@ -5,17 +5,17 @@ import { optionForCondition } from "./recovery-options";
 import { lifecycleButtons, stateLabels } from "./plan-lifecycle";
 import type { IncidentEvaluation } from "./recovery-evaluation";
 import { sourceEvidence } from "./recovery-evidence";
+import { slaDeadline } from "./sla";
 
 type DetailedIncident = Parameters<typeof incidentAnalysis>[0] & {
   assignedStaff?: string | null;
   affectedVehicleId?: string | null;
   resolutionNotes?: string | null;
-  createdAt?: Date;
   communications?: { message: string; approvalState: string; deliveryState: string }[];
 };
 
 export function detailedRecovery(incident: DetailedIncident, evaluation: IncidentEvaluation, now = new Date()) {
-  const analysis = incidentAnalysis({ ...incident, recoveryCondition: evaluation.plan.condition?.id ?? null, feasibilityState: evaluation.state.state });
+  const analysis = incidentAnalysis({ ...incident, recoveryCondition: evaluation.plan.condition?.id ?? null, feasibilityState: evaluation.state.state }, now);
   const { plan, progress, fleet, resources, providerOptions: options, state, checklist } = evaluation;
   const evidence = sourceEvidence(incident.trackingId);
   const { replacement, recommendedRoute, telemetry, shipments } = fleet;
@@ -26,7 +26,7 @@ export function detailedRecovery(incident: DetailedIncident, evaluation: Inciden
     ...(!evidence ? ["No matching tracking-source record was supplied."] : []),
   ])];
   const latest = incident.actions[0];
-  const deadline = resources.service && incident.createdAt && incident.slaHours != null ? new Date(incident.createdAt.getTime() + incident.slaHours * 3_600_000) : null;
+  const deadline = resources.service ? slaDeadline(incident) : null;
   const minutesRemaining = deadline ? Math.floor((deadline.getTime() - now.getTime()) / 60_000) : null;
   const noFeasible = state.state === "NO_FEASIBLE_OPTION";
   const selection = evaluation.selection;

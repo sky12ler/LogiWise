@@ -1,3 +1,4 @@
+import { formatDeadline, slaBucket, type SlaBucket } from "./sla";
 import type { IncidentInput } from "./types";
 
 // Logistics incident priority — weighted model (LOGIWISE priority spec).
@@ -39,6 +40,10 @@ export type PriorityContext = {
   mandatoryEscalation?: boolean;
   /** The SLA deadline has already passed. */
   slaBreached?: boolean;
+  /** Live minutes left until createdAt + slaHours (see lib/sla.ts). When supplied it replaces the stored SLA hours. */
+  slaMinutesRemaining?: number | null;
+  /** The live SLA deadline, quoted in the factor text. */
+  slaDeadline?: Date | null;
 };
 
 export const priorityWeights: Record<PriorityFactorKey, number> = { sla: 30, disruption: 25, shipments: 25, urgency: 20 };
@@ -78,7 +83,12 @@ export function assessPriority(input: IncidentInput, context: PriorityContext = 
   const impact = (input.customerImpact || "").toLowerCase();
   const status = input.shipmentStatus.toLowerCase();
   const evidence = `${reported} ${impact} ${status}`;
-  const slaMinutes = input.slaHours === undefined ? null : input.slaHours * 60;
+  const live = input.slaHours !== undefined && typeof context.slaMinutesRemaining === "number";
+  const slaMinutes = input.slaHours === undefined ? null : live ? context.slaMinutesRemaining! : input.slaHours * 60;
+  const by = live && context.slaDeadline ? ` (deadline ${formatDeadline(context.slaDeadline)})` : "";
+  // Live texts name the threshold, not the exact minutes, so stored reasons do not change every minute.
+  const hoursLeft = (fallback: string) => !live ? fallback
+    : slaMinutes! <= 240 ? `Under 4 SLA hours remain${by}.` : slaMinutes! <= 480 ? `Under 8 SLA hours remain${by}.` : `Under 24 SLA hours remain${by}.`;
   const slaRisk = slaMinutes === null ? "UNKNOWN" : slaMinutes <= 480 || context.slaBreached ? "AT_RISK" : "ON_TRACK";
   const incomplete = !input.description.trim() || (!input.trackingId.trim() && !input.sourceReference)
     || !input.shipmentStatus.trim() || /^(unknown|not provided)$/i.test(input.shipmentStatus.trim());
@@ -90,14 +100,14 @@ export function assessPriority(input: IncidentInput, context: PriorityContext = 
   // 1 · SLA / customer promise (30)
   let sla = 0;
   let slaDetail = "No SLA or customer deadline is documented.";
-  if (slaMinutes !== null && slaMinutes <= 240 || context.slaBreached) { sla = 3; slaDetail = context.slaBreached ? "The SLA deadline has passed." : `Only ${input.slaHours} SLA hours remain.`; }
+  if (slaMinutes !== null && slaMinutes <= 240 || context.slaBreached) { sla = 3; slaDetail = context.slaBreached ? `The SLA deadline has passed${by}.` : hoursLeft(`Only ${input.slaHours} SLA hours remain.`); }
   else if (context.breachPredicted && context.noFeasibleRecovery) { sla = 3; slaDetail = "A deadline breach is predicted and no feasible recovery exists."; }
-  else if (slaMinutes !== null && slaMinutes <= 480) { sla = 2; slaDetail = `${input.slaHours} SLA hours remain.`; }
+  else if (slaMinutes !== null && slaMinutes <= 480) { sla = 2; slaDetail = hoursLeft(`${input.slaHours} SLA hours remain.`); }
   else if (promiseDeadline.test(evidence)) { sla = 2; slaDetail = "The customer has a stated delivery deadline or appointment."; }
   else if (overdue.test(evidence)) { sla = 2; slaDetail = "The shipment is past its estimated delivery date."; }
   else if (context.breachPredicted) { sla = 2; slaDetail = "A deadline breach is predicted; a feasible recovery exists."; }
-  else if (slaMinutes !== null && slaMinutes <= 1440) { sla = 1; slaDetail = `${input.slaHours} SLA hours remain.`; }
-  else if (slaMinutes !== null) slaDetail = `${input.slaHours} SLA hours remain; the commitment is not yet at risk.`;
+  else if (slaMinutes !== null && slaMinutes <= 1440) { sla = 1; slaDetail = hoursLeft(`${input.slaHours} SLA hours remain.`); }
+  else if (slaMinutes !== null) slaDetail = live ? `More than 24 SLA hours remain${by}; the commitment is not yet at risk.` : `${input.slaHours} SLA hours remain; the commitment is not yet at risk.`;
 
   // 2 · Operational disruption / financial (25)
   let disruption = 0;
@@ -153,11 +163,13 @@ export function assessPriority(input: IncidentInput, context: PriorityContext = 
     : confirmedUrgent ? "Confirmed urgent risk: critical interruption with no timely feasible recovery." : null;
   const band = priorityBand(score);
   const confirmedHigh = Boolean(override) || band === "HIGH";
+  // The live SLA band this result was computed in, so a stored priority can be refreshed when the band changes.
+  const liveSlaBucket: SlaBucket | null = live ? slaBucket(slaMinutes) : null;
 
   if (incomplete && !confirmedHigh) {
     return { priority: "REQUIRES_REVIEW", priorityReason: "Verify the tracking reference, reported issue and current shipment status before routing this case.",
       slaRisk, nextAction: "Complete required incident information", requiresReview: true, factors, score, band, override: null as string | null,
-      evidenceIncomplete: true, confirmedHigh: false };
+      evidenceIncomplete: true, confirmedHigh: false, slaBucket: liveSlaBucket };
   }
 
   const priority = override ? "HIGH" : band;
@@ -169,15 +181,16 @@ export function assessPriority(input: IncidentInput, context: PriorityContext = 
   const nextAction = priority === "HIGH" ? (disruption === 3 && !resource || unsafe ? "Escalate and start tracing immediately" : "Confirm resources and protect the commitment")
     : priority === "MEDIUM" ? (disruption === 2 && !resource ? "Review evidence and assess the appropriate remedy" : "Obtain the next verified operating update")
       : "Verify status and monitor to completion";
-  return { priority, priorityReason, slaRisk, nextAction, requiresReview: false, factors, score, band, override, evidenceIncomplete: incomplete, confirmedHigh };
+  return { priority, priorityReason, slaRisk, nextAction, requiresReview: false, factors, score, band, override, evidenceIncomplete: incomplete, confirmedHigh, slaBucket: liveSlaBucket };
 }
 
 export type PriorityAssessment = ReturnType<typeof assessPriority>;
 
 /** The stored breakdown behind a backend-computed priority, so lists show the same score the backend decided on. */
-export type PriorityDetail = { score: number; band: string; override: string | null; evidenceIncomplete: boolean; factors: PriorityFactor[] };
+export type PriorityDetail = { score: number; band: string; override: string | null; evidenceIncomplete: boolean; factors: PriorityFactor[]; slaBucket?: SlaBucket | null };
 export const priorityDetailOf = (assessment: PriorityAssessment): PriorityDetail => ({
   score: assessment.score, band: assessment.band, override: assessment.override, evidenceIncomplete: assessment.evidenceIncomplete, factors: assessment.factors,
+  ...(assessment.slaBucket ? { slaBucket: assessment.slaBucket } : {}),
 });
 export function readPriorityDetail(value: unknown): PriorityDetail | null {
   if (!value || typeof value !== "object") return null;

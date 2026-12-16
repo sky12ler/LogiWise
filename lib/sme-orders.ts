@@ -288,10 +288,14 @@ export async function ordersWithAnalysis() {
   const now = new Date();
   return (await listOrders()).map((order) => ({ ...order, analysis: orderAnalysis(order, now) }));
 }
-export async function importOrders(source: "DEMO_API" | "BUSINESS_DEMO" | "RISK_DEMO" | "TRADEOFF_DEMO" | "LIFECYCLE_DEMO" | "SOURCE_DEMO" | "SAMPLE" | "CSV" | "MANUAL", input: unknown[], preview: boolean, example?: string) {
-  const org = await smeOrganisation();
+export type OrderSource = "DEMO_API" | "BUSINESS_DEMO" | "RISK_DEMO" | "TRADEOFF_DEMO" | "LIFECYCLE_DEMO" | "SOURCE_DEMO" | "SAMPLE" | "CSV" | "MANUAL";
+export const demoOrderSources = ["DEMO_API", "BUSINESS_DEMO", "RISK_DEMO", "TRADEOFF_DEMO", "LIFECYCLE_DEMO", "SOURCE_DEMO", "SAMPLE"] as const;
+export type DemoOrderSource = (typeof demoOrderSources)[number];
+
+/** The synthetic fixture rows for a demo source, with dates relative to now. CSV and manual sources have none. */
+export function demoOrderCandidates(source: OrderSource, example?: string): unknown[] | null {
   const trackingExample = source === "LIFECYCLE_DEMO" && example === "HM-V6-TRACKING";
-  const candidates = trackingExample ? [{
+  return trackingExample ? [{
     ...demoBusinessOrders()[3], orderNumber: example, bookingState: "BOOKED", commitmentType: "SELLER",
     commitmentSource: "Synthetic order confirmation", promisedBy: dayIn(2), bookingReference: "DEMO-V6-TRACKING-01",
     providerTrackingId: "LW-DEMO-V6-TRACKING-01",
@@ -306,143 +310,153 @@ export async function importOrders(source: "DEMO_API" | "BUSINESS_DEMO" | "RISK_
           // Already booked, so each During Shipping case shows up straight away.
           ...demoBusinessOrders()[3], commitmentType: "SELLER", promisedBy: dayIn(orderNumber === "HM-D03-DELAY" ? 2 : 5), orderNumber,
           bookingState: shippingCaseFixtures[orderNumber].pending ? "BOOKING_PENDING" : shippingCaseFixtures[orderNumber].events.length ? "DISPATCHED" : "BOOKED",
-        }))] : source === "SOURCE_DEMO" ? demoSourceOrders() : input;
+        }))] : source === "SOURCE_DEMO" ? demoSourceOrders() : null;
+}
+
+export async function importOrders(source: OrderSource, input: unknown[], preview: boolean, example?: string) {
+  const org = await smeOrganisation();
+  const candidates = demoOrderCandidates(source, example) ?? input;
   const rows = example ? candidates.filter((row) => row && typeof row === "object" && "orderNumber" in row && row.orderNumber === example) : candidates;
-  return db.$transaction(async (tx) => {
-    const saved = await tx.smeOrder.findMany({ where: { organisationId: org.id }, select: { id: true, orderNumber: true, sourceEvidence: true, financialReview: true } });
-    const known = new Map(saved.map((entry) => [entry.orderNumber, entry]));
-    const identities = new Map(saved.flatMap((entry) => {
-      const key = sourceIdentity(readOrderSources(entry.sourceEvidence));
-      return key ? [[key, entry] as const] : [];
-    }));
-    const results: { row: number; orderNumber?: string; status: string; note?: string }[] = [];
-    for (const [index, row] of rows.entries()) {
-      const result = orderInput.safeParse(row);
-      const businessResult = businessInput.safeParse(row);
-      const sourceResult = orderSourceInput.safeParse(row);
-      if (!result.success || !businessResult.success || !sourceResult.success) {
-        const issues = [...(result.error?.issues || []), ...(businessResult.error?.issues || []), ...(sourceResult.error?.issues || [])];
-        results.push({ row: index + 1, status: "INVALID", note: issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join(" · ") });
-        continue;
+  return db.$transaction((tx) => importOrderRows(tx, org.id, source, rows, preview, example), { timeout: 15_000 });
+}
+
+/** Validates and saves order rows inside the caller's transaction (also used by the demo reset). */
+export async function importOrderRows(tx: Prisma.TransactionClient, organisationId: string, source: OrderSource, rows: unknown[], preview: boolean, example?: string) {
+  const org = { id: organisationId };
+  const trackingExample = source === "LIFECYCLE_DEMO" && example === "HM-V6-TRACKING";
+  const saved = await tx.smeOrder.findMany({ where: { organisationId: org.id }, select: { id: true, orderNumber: true, sourceEvidence: true, financialReview: true } });
+  const known = new Map(saved.map((entry) => [entry.orderNumber, entry]));
+  const identities = new Map(saved.flatMap((entry) => {
+    const key = sourceIdentity(readOrderSources(entry.sourceEvidence));
+    return key ? [[key, entry] as const] : [];
+  }));
+  const results: { row: number; orderNumber?: string; status: string; note?: string }[] = [];
+  for (const [index, row] of rows.entries()) {
+    const result = orderInput.safeParse(row);
+    const businessResult = businessInput.safeParse(row);
+    const sourceResult = orderSourceInput.safeParse(row);
+    if (!result.success || !businessResult.success || !sourceResult.success) {
+      const issues = [...(result.error?.issues || []), ...(businessResult.error?.issues || []), ...(sourceResult.error?.issues || [])];
+      results.push({ row: index + 1, status: "INVALID", note: issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join(" · ") });
+      continue;
+    }
+    const { orderNumber, serviceCode, courier, ...fields } = result.data;
+    const sources = { ...sourceResult.data };
+    if (sourceIdentity(sources)) {
+      if (fields.destination && !sources.marketplaceDestination) sources.marketplaceDestination = fields.destination;
+      if (fields.postcode && !sources.marketplacePostcode) sources.marketplacePostcode = fields.postcode;
+      if (fields.weightKg && !sources.reportedWeightKg) sources.reportedWeightKg = fields.weightKg;
+      if (fields.lengthCm && fields.widthCm && fields.heightCm && !sources.reportedDimensionsCm) sources.reportedDimensionsCm = [fields.lengthCm, fields.widthCm, fields.heightCm];
+      if (businessResult.data.commitmentType === "MARKETPLACE" && businessResult.data.promisedBy && !sources.marketplacePromise) {
+        sources.marketplacePromise = businessResult.data.promisedBy;
       }
-      const { orderNumber, serviceCode, courier, ...fields } = result.data;
-      const sources = { ...sourceResult.data };
-      if (sourceIdentity(sources)) {
-        if (fields.destination && !sources.marketplaceDestination) sources.marketplaceDestination = fields.destination;
-        if (fields.postcode && !sources.marketplacePostcode) sources.marketplacePostcode = fields.postcode;
-        if (fields.weightKg && !sources.reportedWeightKg) sources.reportedWeightKg = fields.weightKg;
-        if (fields.lengthCm && fields.widthCm && fields.heightCm && !sources.reportedDimensionsCm) sources.reportedDimensionsCm = [fields.lengthCm, fields.widthCm, fields.heightCm];
-        if (businessResult.data.commitmentType === "MARKETPLACE" && businessResult.data.promisedBy && !sources.marketplacePromise) {
-          sources.marketplacePromise = businessResult.data.promisedBy;
-        }
-      }
-      const identity = sourceIdentity(sources);
-      const sameNumber = known.get(orderNumber);
-      const sameSource = identity ? identities.get(identity) : undefined;
-      const prior = sameNumber ?? sameSource;
-      if (prior) {
-        if (example) {
-          results.push({ row: index + 1, orderNumber: prior.orderNumber, status: "DUPLICATE" });
-          continue;
-        }
-        const priorSources = readOrderSources(prior.sourceEvidence);
-        const existingIdentity = sourceIdentity(priorSources);
-        if (sameNumber && identity && (existingIdentity && existingIdentity !== identity || sameSource && sameSource.id !== sameNumber.id)) {
-          results.push({ row: index + 1, orderNumber, status: "INVALID", note: "Order number and external source identity refer to different orders." });
-          continue;
-        }
-        if (prior.id && identity && existingIdentity === identity && sources.sourceUpdatedAt && Date.parse(sources.sourceUpdatedAt) <= Date.now()
-          && (!priorSources.sourceUpdatedAt || Date.parse(sources.sourceUpdatedAt) > Date.parse(priorSources.sourceUpdatedAt))) {
-          const snapshot = { ...priorSources, ...sources };
-          const changed = Object.entries(sources).some(([field, observation]) => !["sourceUpdatedAt", "omsUpdatedAt", "quotedAt", "bookingSourceAt", "trackingSourceAt"].includes(field)
-            && JSON.stringify(priorSources[field as keyof typeof priorSources]) !== JSON.stringify(observation));
-          if (!preview) {
-            const invalidated = changed ? await tx.smeDecision.updateMany({
-              where: { orderId: prior.id, state: { in: ["CONFIRMED", "PENDING_APPROVAL"] }, kind: { in: ["KEEP_SERVICE", "SELECT_SERVICE"] } },
-              data: { state: "REQUIRES_REVIEW", outcome: "Re-imported source facts require revalidation." },
-            }) : { count: 0 };
-            await tx.smeOrder.update({ where: { id: prior.id }, data: {
-              sourceEvidence: snapshot, retrievedAt: new Date(), ...(changed ? { readinessApprovedAt: null, financialReview: Boolean(prior.financialReview || invalidated.count) } : {}),
-              actions: { create: { action: "RECONCILE_SOURCE", actor, detail: `${sources.sourcePlatform} · ${sources.externalOrderId} · ${sources.sourceUpdatedAt}`, approved: false, outcome: changed ? "REQUIRES_REVIEW" : "SUCCESS" } },
-            } });
-            await tx.auditEvent.create({ data: {
-              action: "RECONCILE_SOURCE", demoRole: "SME", entityType: "SME_ORDER", entityId: prior.id,
-              outcome: changed ? "REQUIRES_REVIEW" : "SUCCESS",
-              newState: JSON.stringify({ source: sources.sourcePlatform, reference: sources.externalOrderId, observedAt: sources.sourceUpdatedAt, changed }),
-            } });
-          }
-          const updated = { ...prior, sourceEvidence: snapshot };
-          known.set(prior.orderNumber, updated);
-          identities.set(identity, updated);
-          results.push({ row: index + 1, orderNumber: prior.orderNumber, status: preview ? "READY_TO_UPDATE" : "UPDATED", note: changed ? "New source evidence requires review." : "Source timestamp refreshed." });
-          continue;
-        }
+    }
+    const identity = sourceIdentity(sources);
+    const sameNumber = known.get(orderNumber);
+    const sameSource = identity ? identities.get(identity) : undefined;
+    const prior = sameNumber ?? sameSource;
+    if (prior) {
+      if (example) {
         results.push({ row: index + 1, orderNumber: prior.orderNumber, status: "DUPLICATE" });
         continue;
       }
-      const entry = { id: "", orderNumber, sourceEvidence: sources, financialReview: false };
-      known.set(orderNumber, entry);
-      if (identity) identities.set(identity, entry);
-      const standard = demoQuotations(new Date(), source).find(({ code, courier: name }) => code === serviceCode && (!courier || courier === name));
-      const quote = source === "RISK_DEMO" && standard && orderNumber === "HM-RISK-EXPIRED"
-        ? { ...standard, retrievedAt: new Date(Date.now() - 172800000).toISOString(), expiresAt: new Date(Date.now() - 86400000).toISOString() }
-        : source === "RISK_DEMO" && standard && orderNumber === "HM-RISK-TOTAL" ? { ...standard, total: standard.total + 3 }
-          : standard;
-      const facts = { ...fields, orderNumber, serviceCode: serviceCode || null, courier: courier || quote?.courier || null, bookingState: quote && fields.bookingState === "NOT_BOOKED" ? "COURIER_SELECTED" : fields.bookingState };
-      const fixture = source === "LIFECYCLE_DEMO" && quote ? shippingCaseFixtures[orderNumber] : undefined;
-      const caseReference = fixture ? `DEMO-${orderNumber.slice(3)}-${randomUUID().slice(0, 6).toUpperCase()}` : null;
-      if (fixture && caseReference && !fixture.pending) Object.assign(facts, { bookingReference: caseReference, providerTrackingId: `LW-${caseReference}` });
-      const values = { ...businessResult.data };
-      if (values.productCost === null && sources.lineItems?.length && sources.lineItems.every(({ unitCostSen }) => unitCostSen != null)) {
-        values.productCost = sources.lineItems.reduce((sum, item) => sum + item.quantity * (item.unitCostSen ?? 0), 0);
+      const priorSources = readOrderSources(prior.sourceEvidence);
+      const existingIdentity = sourceIdentity(priorSources);
+      if (sameNumber && identity && (existingIdentity && existingIdentity !== identity || sameSource && sameSource.id !== sameNumber.id)) {
+        results.push({ row: index + 1, orderNumber, status: "INVALID", note: "Order number and external source identity refer to different orders." });
+        continue;
       }
-      const business = Object.entries(values).some(([key, val]) => !["currency", "priority", "revenueBasis", "shippingCostBasis"].includes(key) && val !== null) ? values : null;
-      const evidence = { ...facts, quote, business, source, sourceEvidence: sources, manuallyEscalated: false };
-      const check = verifyShipping(evidence, new Date());
-      if (!preview) {
-        const recordedAt = new Date();
-        const earlier = new Date(recordedAt.getTime() - 3_600_000);
-        const order = await tx.smeOrder.create({
-          data: {
-            ...facts, ...(quote ? { quote } : {}), ...(business ? { business } : {}), businessAssessment: summarizeBusiness(evidence, new Date()), organisationId: org.id, source,
-            sourceReference: sources.externalOrderId || orderNumber, ...(Object.keys(sources).length ? { sourceEvidence: sources } : {}), readiness: check.readiness,
-            exceptions: { create: check.issues },
-            // This imports a historical mock confirmation and scans. It does not send a booking request.
-            ...(trackingExample && quote && facts.bookingReference && facts.providerTrackingId ? {
-              requests: { create: { reference: facts.bookingReference, serviceCode: quote.code, trackingId: facts.providerTrackingId,
-                status: "DEMO_CONFIRMED", confirmedAt: earlier, amountSen: Math.round(quote.total * 100),
-                expectedDelivery: new Date(recordedAt.getTime() + 4 * 86_400_000), providerEvidence: { source: "Synthetic booking fixture" } } },
-              trackingEvents: { create: [
-                { eventKey: "v6-fixture-pickup", kind: "PICKED_UP", description: "Synthetic courier recorded pickup from Ipoh.", occurredAt: earlier, source: "Synthetic tracking fixture" },
-                { eventKey: "v6-fixture-delay", kind: "DELAY", description: "Synthetic trunk-route delay recorded. Request a verified ETA before updating the customer.", occurredAt: recordedAt, source: "Synthetic tracking fixture" },
-              ] },
-            } : {}),
-            ...(fixture && quote && caseReference ? (() => {
-              const ago = (hours: number) => new Date(recordedAt.getTime() - hours * 3_600_000);
-              const bookedAt = ago(Math.max(48, ...fixture.events.map(([, , hours]) => hours + 4), (fixture.pickupHoursAgo ?? 0) + 24));
-              return {
-                requests: { create: fixture.pending
-                  ? { reference: caseReference, serviceCode: quote.code, status: "DEMO_REQUESTED", amountSen: Math.round(quote.total * 100), createdAt: ago(3) }
-                  : { reference: caseReference, serviceCode: quote.code, trackingId: `LW-${caseReference}`, status: "DEMO_CONFIRMED", confirmedAt: bookedAt, createdAt: bookedAt,
-                    pickupBy: fixture.pickupHoursAgo ? ago(fixture.pickupHoursAgo) : new Date(bookedAt.getTime() + 24 * 3_600_000), amountSen: Math.round(quote.total * 100),
-                    expectedDelivery: new Date(recordedAt.getTime() + (orderNumber === "HM-D03-DELAY" ? 4 : 2) * 86_400_000), providerEvidence: { source: mockCarrier.source, fixture: orderNumber } } },
-                trackingEvents: { create: fixture.events.map(([kind, description, hours], index) => ({
-                  eventKey: `${caseReference}:${index + 1}`, kind, description, occurredAt: ago(hours),
-                  source: kind === "DISPUTED" ? "Customer report (recorded by seller)" : mockCarrier.source,
-                })) },
-              };
-            })() : {}),
-            actions: { create: { action: "IMPORT", actor, approved: false, outcome: "SUCCESS", detail: `${source} · ${check.readiness}` } },
-          },
-        });
-        await tx.auditEvent.create({
-          data: { action: "IMPORT_ORDER", demoRole: "SME", entityType: "SME_ORDER", entityId: order.id, outcome: "SUCCESS", newState: JSON.stringify({ source, ...check }) },
-        });
+      if (prior.id && identity && existingIdentity === identity && sources.sourceUpdatedAt && Date.parse(sources.sourceUpdatedAt) <= Date.now()
+        && (!priorSources.sourceUpdatedAt || Date.parse(sources.sourceUpdatedAt) > Date.parse(priorSources.sourceUpdatedAt))) {
+        const snapshot = { ...priorSources, ...sources };
+        const changed = Object.entries(sources).some(([field, observation]) => !["sourceUpdatedAt", "omsUpdatedAt", "quotedAt", "bookingSourceAt", "trackingSourceAt"].includes(field)
+          && JSON.stringify(priorSources[field as keyof typeof priorSources]) !== JSON.stringify(observation));
+        if (!preview) {
+          const invalidated = changed ? await tx.smeDecision.updateMany({
+            where: { orderId: prior.id, state: { in: ["CONFIRMED", "PENDING_APPROVAL"] }, kind: { in: ["KEEP_SERVICE", "SELECT_SERVICE"] } },
+            data: { state: "REQUIRES_REVIEW", outcome: "Re-imported source facts require revalidation." },
+          }) : { count: 0 };
+          await tx.smeOrder.update({ where: { id: prior.id }, data: {
+            sourceEvidence: snapshot, retrievedAt: new Date(), ...(changed ? { readinessApprovedAt: null, financialReview: Boolean(prior.financialReview || invalidated.count) } : {}),
+            actions: { create: { action: "RECONCILE_SOURCE", actor, detail: `${sources.sourcePlatform} · ${sources.externalOrderId} · ${sources.sourceUpdatedAt}`, approved: false, outcome: changed ? "REQUIRES_REVIEW" : "SUCCESS" } },
+          } });
+          await tx.auditEvent.create({ data: {
+            action: "RECONCILE_SOURCE", demoRole: "SME", entityType: "SME_ORDER", entityId: prior.id,
+            outcome: changed ? "REQUIRES_REVIEW" : "SUCCESS",
+            newState: JSON.stringify({ source: sources.sourcePlatform, reference: sources.externalOrderId, observedAt: sources.sourceUpdatedAt, changed }),
+          } });
+        }
+        const updated = { ...prior, sourceEvidence: snapshot };
+        known.set(prior.orderNumber, updated);
+        identities.set(identity, updated);
+        results.push({ row: index + 1, orderNumber: prior.orderNumber, status: preview ? "READY_TO_UPDATE" : "UPDATED", note: changed ? "New source evidence requires review." : "Source timestamp refreshed." });
+        continue;
       }
-      results.push({ row: index + 1, orderNumber, status: preview ? "READY_TO_IMPORT" : "IMPORTED", note: check.readiness });
+      results.push({ row: index + 1, orderNumber: prior.orderNumber, status: "DUPLICATE" });
+      continue;
     }
-    return { imported: results.filter(({ status }) => status === "IMPORTED").length, updated: results.filter(({ status }) => status === "UPDATED").length, rows: results };
-  }, { timeout: 15_000 });
+    const entry = { id: "", orderNumber, sourceEvidence: sources, financialReview: false };
+    known.set(orderNumber, entry);
+    if (identity) identities.set(identity, entry);
+    const standard = demoQuotations(new Date(), source).find(({ code, courier: name }) => code === serviceCode && (!courier || courier === name));
+    const quote = source === "RISK_DEMO" && standard && orderNumber === "HM-RISK-EXPIRED"
+      ? { ...standard, retrievedAt: new Date(Date.now() - 172800000).toISOString(), expiresAt: new Date(Date.now() - 86400000).toISOString() }
+      : source === "RISK_DEMO" && standard && orderNumber === "HM-RISK-TOTAL" ? { ...standard, total: standard.total + 3 }
+        : standard;
+    const facts = { ...fields, orderNumber, serviceCode: serviceCode || null, courier: courier || quote?.courier || null, bookingState: quote && fields.bookingState === "NOT_BOOKED" ? "COURIER_SELECTED" : fields.bookingState };
+    const fixture = source === "LIFECYCLE_DEMO" && quote ? shippingCaseFixtures[orderNumber] : undefined;
+    const caseReference = fixture ? `DEMO-${orderNumber.slice(3)}-${randomUUID().slice(0, 6).toUpperCase()}` : null;
+    if (fixture && caseReference && !fixture.pending) Object.assign(facts, { bookingReference: caseReference, providerTrackingId: `LW-${caseReference}` });
+    const values = { ...businessResult.data };
+    if (values.productCost === null && sources.lineItems?.length && sources.lineItems.every(({ unitCostSen }) => unitCostSen != null)) {
+      values.productCost = sources.lineItems.reduce((sum, item) => sum + item.quantity * (item.unitCostSen ?? 0), 0);
+    }
+    const business = Object.entries(values).some(([key, val]) => !["currency", "priority", "revenueBasis", "shippingCostBasis"].includes(key) && val !== null) ? values : null;
+    const evidence = { ...facts, quote, business, source, sourceEvidence: sources, manuallyEscalated: false };
+    const check = verifyShipping(evidence, new Date());
+    if (!preview) {
+      const recordedAt = new Date();
+      const earlier = new Date(recordedAt.getTime() - 3_600_000);
+      const order = await tx.smeOrder.create({
+        data: {
+          ...facts, ...(quote ? { quote } : {}), ...(business ? { business } : {}), businessAssessment: summarizeBusiness(evidence, new Date()), organisationId: org.id, source,
+          sourceReference: sources.externalOrderId || orderNumber, ...(Object.keys(sources).length ? { sourceEvidence: sources } : {}), readiness: check.readiness,
+          exceptions: { create: check.issues },
+          // This imports a historical mock confirmation and scans. It does not send a booking request.
+          ...(trackingExample && quote && facts.bookingReference && facts.providerTrackingId ? {
+            requests: { create: { reference: facts.bookingReference, serviceCode: quote.code, trackingId: facts.providerTrackingId,
+              status: "DEMO_CONFIRMED", confirmedAt: earlier, amountSen: Math.round(quote.total * 100),
+              expectedDelivery: new Date(recordedAt.getTime() + 4 * 86_400_000), providerEvidence: { source: "Synthetic booking fixture" } } },
+            trackingEvents: { create: [
+              { eventKey: "v6-fixture-pickup", kind: "PICKED_UP", description: "Synthetic courier recorded pickup from Ipoh.", occurredAt: earlier, source: "Synthetic tracking fixture" },
+              { eventKey: "v6-fixture-delay", kind: "DELAY", description: "Synthetic trunk-route delay recorded. Request a verified ETA before updating the customer.", occurredAt: recordedAt, source: "Synthetic tracking fixture" },
+            ] },
+          } : {}),
+          ...(fixture && quote && caseReference ? (() => {
+            const ago = (hours: number) => new Date(recordedAt.getTime() - hours * 3_600_000);
+            const bookedAt = ago(Math.max(48, ...fixture.events.map(([, , hours]) => hours + 4), (fixture.pickupHoursAgo ?? 0) + 24));
+            return {
+              requests: { create: fixture.pending
+                ? { reference: caseReference, serviceCode: quote.code, status: "DEMO_REQUESTED", amountSen: Math.round(quote.total * 100), createdAt: ago(3) }
+                : { reference: caseReference, serviceCode: quote.code, trackingId: `LW-${caseReference}`, status: "DEMO_CONFIRMED", confirmedAt: bookedAt, createdAt: bookedAt,
+                  pickupBy: fixture.pickupHoursAgo ? ago(fixture.pickupHoursAgo) : new Date(bookedAt.getTime() + 24 * 3_600_000), amountSen: Math.round(quote.total * 100),
+                  expectedDelivery: new Date(recordedAt.getTime() + (orderNumber === "HM-D03-DELAY" ? 4 : 2) * 86_400_000), providerEvidence: { source: mockCarrier.source, fixture: orderNumber } } },
+              trackingEvents: { create: fixture.events.map(([kind, description, hours], index) => ({
+                eventKey: `${caseReference}:${index + 1}`, kind, description, occurredAt: ago(hours),
+                source: kind === "DISPUTED" ? "Customer report (recorded by seller)" : mockCarrier.source,
+              })) },
+            };
+          })() : {}),
+          actions: { create: { action: "IMPORT", actor, approved: false, outcome: "SUCCESS", detail: `${source} · ${check.readiness}` } },
+        },
+      });
+      await tx.auditEvent.create({
+        data: { action: "IMPORT_ORDER", demoRole: "SME", entityType: "SME_ORDER", entityId: order.id, outcome: "SUCCESS", newState: JSON.stringify({ source, ...check }) },
+      });
+    }
+    results.push({ row: index + 1, orderNumber, status: preview ? "READY_TO_IMPORT" : "IMPORTED", note: check.readiness });
+  }
+  return { imported: results.filter(({ status }) => status === "IMPORTED").length, updated: results.filter(({ status }) => status === "UPDATED").length, rows: results };
 }
 
 export const orderActionSchema = z.object({

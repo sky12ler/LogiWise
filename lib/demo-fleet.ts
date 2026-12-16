@@ -3,6 +3,7 @@ import { db, ensureSeeded } from "./db";
 import { documentedCapabilities } from "./recovery-evidence";
 import { fleetOperationalSource, log01, routeSpecifications } from "./operational-sources";
 import { assessFleet, clockTime, type RecoveryMode } from "./feasibility";
+import { slaDeadline as deadlineOf } from "./sla";
 
 export const breakdownVehicle = "ST-VAN-07";
 const vehicles = [
@@ -55,6 +56,18 @@ export async function ensureDemoFleet() {
   return org.id;
 }
 
+/** Demo reset: put every synthetic vehicle, driver, route and shipment back to its fixture values (availability, assignment, route, no ETA). */
+export async function resetDemoFleet(tx: Prisma.TransactionClient, organisationId: string) {
+  for (const vehicle of vehicles) await tx.demoVehicle.upsert({ where: { id: vehicle.id }, update: { ...vehicle, organisationId }, create: { ...vehicle, organisationId } });
+  for (const driver of drivers) await tx.demoDriver.upsert({ where: { id: driver.id }, update: { ...driver, organisationId }, create: { ...driver, organisationId } });
+  for (const route of routes) await tx.demoRoute.upsert({ where: { id: route.id }, update: { ...route, organisationId }, create: { ...route, organisationId } });
+  for (const shipment of shipments) {
+    const values = { driverId: null, ...shipment, organisationId, estimatedArrival: null, active: true };
+    await tx.logisticsShipment.upsert({ where: { id: shipment.id }, update: values, create: values });
+  }
+  return { vehicles: vehicles.length, drivers: drivers.length, routes: routes.length, shipments: shipments.length };
+}
+
 /** Demo control: mark a synthetic driver available or unavailable to exercise revalidation. */
 export async function setDemoDriverAvailability(organisationId: string, driverId: string, available: boolean) {
   const driver = await db.demoDriver.findFirst({ where: { id: driverId, organisationId } });
@@ -88,7 +101,7 @@ export async function fleetContext(tx: Prisma.TransactionClient, incident: Fleet
   const { capabilities, source } = documentedCapabilities(incident);
   const telemetry = fleetOperationalSource(incident.trackingId, vehicleId || load[0]?.vehicleId, options.now ?? new Date());
   const now = telemetry?.clock ? new Date(telemetry.clock) : options.now ?? new Date();
-  const slaDeadline = incident.slaHours == null || !incident.createdAt ? null : new Date(incident.createdAt.getTime() + incident.slaHours * 3_600_000);
+  const slaDeadline = incident.createdAt ? deadlineOf({ createdAt: incident.createdAt, slaHours: incident.slaHours }) : null;
   const zoneFilter = zone ? { zone } : {};
   const [driverList, routeList, activeLoads] = await Promise.all([
     tx.demoDriver.findMany({ where: { organisationId: incident.organisationId, ...zoneFilter }, include: { vehicle: true } }),

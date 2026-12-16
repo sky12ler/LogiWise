@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Clock3, FileUp, Plus, RefreshCw } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Clock3, FileUp, Plus, RefreshCw, RotateCcw } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { parseCsv } from "@/lib/csv";
 import { destinations, getFeature, queueFiltersOf, type QueueFilters, type WorkspaceNavigation } from "@/lib/workspace-navigation";
@@ -18,6 +18,7 @@ import { AuditReport } from "./audit-report";
 import { AuditTable } from "./audit-table";
 import { logisticsAuditEntries } from "@/lib/audit-trail";
 import { useAssistantRecord } from "./assistant-workspace";
+import { useNow } from "./use-now";
 import { rootCauseLabels, type RootCauseKey } from "@/lib/recovery-options";
 import { causeOf, CaseTrend, DelayCauses, matchesStage, NeedsAttention, overviewFilterMatch, PriorityMix, RecoveryPipeline, stageOptions } from "./operations-overview";
 import { categoryDefinition } from "@/lib/incident-taxonomy";
@@ -25,6 +26,13 @@ import { caseCanUse, caseChose, type RecoveryMethodId } from "@/lib/recovery-met
 
 type Incident = BootstrapData["incidents"][number];
 type ImportReport = { imported: number; duplicate: number; invalid: number; incidents: { id: string }[]; rows: { row: number; status: string; note: string; incidentNumber?: string; priority?: string }[] };
+type DemoResetReport = { rebuilt: string[]; left: { number: string; reason: string }[]; userRecords: number };
+/** Shows the reset result in the existing report panel: what was rebuilt and what was left alone, with the reason. */
+const resetReport = ({ rebuilt, left }: DemoResetReport): ImportReport => ({
+  imported: rebuilt.length, duplicate: 0, invalid: 0, incidents: [],
+  rows: [...rebuilt.map((number) => ({ status: "REBUILT", note: number })), ...left.map(({ number, reason }) => ({ status: "LEFT_UNCHANGED", note: `${number}: ${reason}` }))]
+    .map((row, index) => ({ ...row, row: index + 1 })),
+});
 const categories = [...incidentCategories];
 const label = (value: string) => value.toLowerCase().replaceAll("_", " ").replace(/^./, (char) => char.toUpperCase());
 const priorityOf = (incident: Incident) => incident.analysis.priority;
@@ -75,7 +83,9 @@ export function LogisticsDashboard({ data, refresh, navigation }: {
     });
   }, [data.incidents]);
 
-  const queue = useMemo(() => rankIncidents(data.incidents.filter((incident) => !batch.length || batch.includes(incident.incidentNumber))), [data.incidents, batch]);
+  // SLA countdowns, the SLA-at-risk count and the queue order follow the live clock.
+  const now = useNow();
+  const queue = useMemo(() => rankIncidents(data.incidents.filter((incident) => !batch.length || batch.includes(incident.incidentNumber)), now), [data.incidents, batch, now]);
   const ranks = useMemo(() => new Map(queue.map((incident, index) => [incident.id, index + 1])), [queue]);
   // Dropdowns and search narrow the list first; the chip counts are taken from that list, so each count is what clicking the chip shows.
   const narrowed = useMemo(() => queue.filter((incident) => {
@@ -86,7 +96,7 @@ export function LogisticsDashboard({ data, refresh, navigation }: {
       && (cause === "ALL" || causeOf(incident) === cause)
       && (!hideResolved || stage === "RESOLVED" || incident.status !== "RESOLVED");
   }), [queue, search, stage, category, cause, hideResolved]);
-  const incidents = useMemo(() => narrowed.filter((incident) => matchesCaseFilter(incident, priority)), [narrowed, priority]);
+  const incidents = useMemo(() => narrowed.filter((incident) => matchesCaseFilter(incident, priority, now)), [narrowed, priority, now]);
   const selected = data.incidents.find((incident) => incident.id === route.record);
   useAssistantRecord(selected?.id, selected?.incidentNumber);
   const pick = (id: string) => {
@@ -182,13 +192,23 @@ export function LogisticsDashboard({ data, refresh, navigation }: {
     await refresh();
     setNotice("Evidence attached to the case.");
   });
-  const pending = data.incidents.filter((incident) => matchesCaseFilter(incident, "PENDING")).length;
-  const urgent = rankIncidents(data.incidents.filter((item) => item.status !== "RESOLVED")).slice(0, 3);
+  const pending = data.incidents.filter((incident) => matchesCaseFilter(incident, "PENDING", now)).length;
+  const urgent = rankIncidents(data.incidents.filter((item) => item.status !== "RESOLVED"), now).slice(0, 3);
+  const resetDemo = () => {
+    if (!window.confirm("Reset demo data?\n\nThis rebuilds the synthetic SwiftTrack demo incidents that are in the queue now (the 5 starter cases, samples, playbook, PartyRock reference and advanced recovery demos, including LOG-01) with fresh dates. Their plans, actions, owners, notes and customer drafts are removed. The demo fleet's drivers, vehicles, routes and shipments go back to their starting values.\n\nCases you typed in or imported from CSV or PDF are not changed. Audit history is kept. Reset can run once a minute.")) return;
+    void run(async () => {
+      const result = await json<DemoResetReport>("/api/demo/reset", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scope: "LOGISTICS" }) });
+      await refresh();
+      setBatch([]);
+      setReport(resetReport(result));
+      setNotice(`Demo data reset · ${result.rebuilt.length} rebuilt · ${result.left.length} left unchanged · ${result.userRecords} added or imported case${result.userRecords === 1 ? "" : "s"} not touched`);
+    });
+  };
   // From the Overview, open the queue with exactly these filters (everything else reset).
   const toQueue = (filters: QueueFilters) => navigate({ view: "incident-queue", ...filters });
   /** Open cases, in priority order, whose incident type and root cause offer this recovery method. */
   const openCasesFor = (method: RecoveryMethodId) => rankIncidents(data.incidents.filter((record) => record.status !== "RESOLVED"
-    && caseCanUse(method, record, categoryDefinition(record.category)?.key)));
+    && caseCanUse(method, record, categoryDefinition(record.category)?.key)), now);
   return <div className="mx-auto max-w-[1500px] space-y-5">
     <header className="space-y-1">
       <p className="text-sm font-semibold text-slate-600">SwiftTrack Logistics · Demo Mode</p>
@@ -199,7 +219,7 @@ export function LogisticsDashboard({ data, refresh, navigation }: {
       {[
         ["Open incidents", data.incidents.filter((i) => i.status !== "RESOLVED").length, AlertTriangle, "ALL"],
         ["High priority", data.incidents.filter((i) => priorityOf(i) === "HIGH" && i.status !== "RESOLVED").length, AlertTriangle, "HIGH"],
-        ["SLA at risk", data.incidents.filter((i) => i.slaRisk === "AT_RISK" && i.status !== "RESOLVED").length, Clock3, "SLA_RISK"],
+        ["SLA at risk", data.incidents.filter((i) => overviewFilterMatch(i, "SLA_RISK", now)).length, Clock3, "SLA_RISK"],
         ["Recovery actions pending", pending, CheckCircle2, "PENDING"],
       ].map(([title, value, Icon, filter]) => {
         const MetricIcon = Icon as typeof AlertTriangle;
@@ -239,7 +259,9 @@ export function LogisticsDashboard({ data, refresh, navigation }: {
           <Button disabled={busy} variant="secondary" onClick={() => submit({ source: "REFERENCE_DEMO" })}>Load PartyRock 10-case queue</Button>
           <Button disabled={busy} variant="secondary" onClick={() => submit({ source: "DAMAGE_DEMO" })}>Try reported damage</Button>
           <Button disabled={busy} variant="secondary" onClick={() => submit({ source: "OPS_DEMO" })}>Load advanced recovery demos</Button>
+          <Button disabled={busy} variant="secondary" onClick={resetDemo}><RotateCcw aria-hidden="true" className="h-4 w-4" /> Reset demo data</Button>
         </div>
+        <p className="mt-1 text-xs text-slate-600">Reset rebuilds only the synthetic demo cases and fleet. Cases you added or imported stay as they are.</p>
       </div>}
       {manual && <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); const payload = Object.fromEntries(new FormData(event.currentTarget)); void submit(payload); }}>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -284,7 +306,7 @@ export function LogisticsDashboard({ data, refresh, navigation }: {
             </div>}
           </div>
         </div>
-        <FilterChips label="Filter incidents" value={priority} options={queueChips.map(([key, title]) => [key, title, narrowed.filter((item) => matchesCaseFilter(item, key)).length])}
+        <FilterChips label="Filter incidents" value={priority} options={queueChips.map(([key, title]) => [key, title, narrowed.filter((item) => matchesCaseFilter(item, key, now)).length])}
           choose={(filter) => setFilters({ filter: filter === "ALL" ? undefined : filter })} />
         <div className="flex flex-wrap items-center gap-2">
           <input className="field w-auto min-w-72 max-w-full" aria-label="Search cases" value={search} onChange={(event) => setFilters({ q: event.target.value || undefined }, true)} placeholder="Search ID, tracking, category, owner" />
@@ -317,9 +339,9 @@ export function LogisticsDashboard({ data, refresh, navigation }: {
   </div>;
 }
 
-function matchesCaseFilter(incident: Incident, filter: string) {
+function matchesCaseFilter(incident: Incident, filter: string, now: Date) {
   if (filter === "ALL") return true;
-  const overview = overviewFilterMatch(incident, filter);
+  const overview = overviewFilterMatch(incident, filter, now);
   if (overview !== undefined) return overview;
   if (filter !== "PENDING") return priorityOf(incident) === filter;
   if (incident.status === "RESOLVED") return false;

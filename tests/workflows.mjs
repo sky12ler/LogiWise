@@ -21,9 +21,11 @@ const recovery = (id, name, value, status = 200, approved = true) =>
   api(`/api/incidents/${id}`, "PATCH", { action: name, value, approved }, status);
 // A plan is accepted (fleet re-checked, selection frozen as a plan version) and then approved.
 const audited = async (id) => (await api("/api/audit")).entries.find((entry) => entry.id === id);
-const approve = async (id, note) => {
+// Approval names the person responsible (one of the staff list); it is saved as the case owner.
+const approval = (note, owner = "Farah Hassan") => JSON.stringify({ note, owner });
+const approve = async (id, note, owner) => {
   await recovery(id, "ACCEPT_PLAN", note);
-  return recovery(id, "APPROVE_PLAN", note);
+  return recovery(id, "APPROVE_PLAN", approval(note, owner));
 };
 
 for (const role of ["sme", "logistics", "admin"]) {
@@ -124,7 +126,9 @@ const fleet = await api(`/api/fleet?case=${breakdown.id}`);
 assert.equal(fleet.shipments.length, 2);
 assert.equal(fleet.requiredKg, 32);
 await recovery(breakdown.id, "REASSIGN_DRIVER", "ST-DR-12", 409);
-await recovery(breakdown.id, "APPROVE_PLAN", "Approval needs an accepted plan.", 409);
+await recovery(breakdown.id, "APPROVE_PLAN", "Approval needs a person responsible.", 400);
+await recovery(breakdown.id, "APPROVE_PLAN", JSON.stringify({ note: "Unknown owner.", owner: "Someone Else" }), 400);
+await recovery(breakdown.id, "APPROVE_PLAN", approval("Approval needs an accepted plan."), 409);
 const breakdownProposal = await api(`/api/incidents/${breakdown.id}/plan`);
 assert.equal(breakdownProposal.feasibility.state, "READY_FOR_APPROVAL");
 assert.equal(breakdownProposal.feasibility.selection.driverId, "ST-DR-12");
@@ -270,7 +274,7 @@ await recovery(returned, "REVIEW_RETURN", "Approved merchant return instruction.
 assert.equal((await recovery(returned, "ARRANGE_RETURN", "Return to original merchant depot.")).shipmentStatus, "Return scheduled (demo)");
 const review = find("ST-SAMPLE-REVIEW");
 await recovery(review, "ACCEPT_PLAN", "Evidence incomplete.", 409);
-await recovery(review, "APPROVE_PLAN", "Evidence incomplete.", 409);
+await recovery(review, "APPROVE_PLAN", approval("Evidence incomplete."), 409);
 await recovery(review, "REQUEST_INFORMATION", "Request missing dispatch record.");
 await recovery(review, "ASSIGN", "Aina Rahman");
 await recovery(review, "EDIT_CASE", JSON.stringify({ description: "Updated dispatch note still requires classification.", shipmentStatus: "Unknown", slaHours: null }));
@@ -366,7 +370,7 @@ const reviewCase = referenceCases.find(({ incidentNumber }) => incidentNumber ==
 assert.equal(reviewCase.trackingId, "");
 assert.equal(reviewCase.slaRisk, "UNKNOWN");
 assert.match((await ask("LOGISTICS", "What evidence is missing?", { id: reviewCase.id })).answer, /requires review.*shipment status/i);
-await recovery(reviewCase.id, "APPROVE_PLAN", "Do not allow an unsupported plan", 409);
+await recovery(reviewCase.id, "APPROVE_PLAN", approval("Do not allow an unsupported plan"), 409);
 const correctedCase = await recovery(reviewCase.id, "EDIT_CASE", JSON.stringify({
   description: "Parcel has no confirmed delivery after its destination transfer scan.",
   shipmentStatus: "Investigation pending", trackingId: "VERIFIED-REF-007", slaHours: null,
@@ -490,7 +494,7 @@ assert.match(logPlan.candidates.routes.find(({ id }) => id === "RT-08").exclusio
 assert(logPlan.feasibility.rejected.some(({ id }) => id === "RT-08"));
 assert.equal(logPlan.feasibility.checklist.length, 7);
 assert.deepEqual([logPlan.impact.priority, logPlan.impact.score], ["HIGH", 83.3]);
-await recovery(log01, "APPROVE_PLAN", "Approve before accepting.", 409);
+await recovery(log01, "APPROVE_PLAN", approval("Approve before accepting."), 409);
 await recovery(log01, "ACCEPT_PLAN", JSON.stringify({ note: "Use the fastest route.", routeId: "RT-08" }), 409);
 await approve(log01, "Dispatcher accepted DRV-012 / VH-12 on RT-07.");
 await recovery(log01, "PREPARE_TRANSFER", "Transfer at HUB-P1 Bay 1.");

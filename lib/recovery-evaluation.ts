@@ -3,7 +3,8 @@ import { fleetContext, type FleetContext, type FleetSelection } from "./demo-fle
 import { feasibilityChecklist, feasibilityState } from "./feasibility";
 import { classifyIncident, classifyReportedCategory, type CategoryKey, type ConditionFacts } from "./incident-taxonomy";
 import { playbookResources } from "./operational-sources";
-import { assessPriority, priorityDetailOf, priorityPinned, type PriorityContext } from "./priority";
+import { assessPriority, priorityDetailOf, priorityPinned, readPriorityDetail, type PriorityContext } from "./priority";
+import { liveSlaContext, slaBucket, slaMinutesRemaining } from "./sla";
 import { assessRecoveryOptions, incidentAssessment, type OptionContext } from "./recovery-options";
 import { documentedCapabilities, providerCaseOptions, sourceEvidence } from "./recovery-evidence";
 import { buildResolutionPlan, executionStatus, operationalStepIds, resolutionProgress, staticConditionFacts, type ResolutionPlanModel } from "./resolution-plan";
@@ -97,7 +98,7 @@ function proposeSelection(plan: ResolutionPlanModel, fleet: FleetContext, resour
  * Evaluates a case against current evidence. While a plan version is accepted or approved, its condition and
  * selection are frozen and re-checked; otherwise the action-matrix row is chosen from fresh facts.
  */
-export async function evaluateIncident(tx: Prisma.TransactionClient, incident: EvaluationIncident, options: { selection?: PlanSelection | null; conditionId?: string | null } = {}) {
+export async function evaluateIncident(tx: Prisma.TransactionClient, incident: EvaluationIncident, options: { selection?: PlanSelection | null; conditionId?: string | null; now?: Date } = {}) {
   const versions = await tx.recoveryPlan.findMany({ where: { incidentId: incident.id }, orderBy: { version: "desc" } });
   const active = versions[0] && activeStatuses.includes(versions[0].status) ? versions[0] : null;
   const frozen = (active?.selection ?? null) as PlanSelection | null;
@@ -105,7 +106,8 @@ export async function evaluateIncident(tx: Prisma.TransactionClient, incident: E
   const fleet = await fleetContext(tx, incident, { prefer: selectionToCheck });
   const resources = playbookResources(incident.category, incident.trackingId);
   const providerOptions = providerCaseOptions(incident);
-  const remainingMinutes = incident.slaHours == null ? null : (incident.createdAt.getTime() + incident.slaHours * 3_600_000 - Date.now()) / 60_000;
+  const now = options.now ?? new Date();
+  const remainingMinutes = slaMinutesRemaining(incident, now);
   const facts: ConditionFacts = {
     ...staticConditionFacts(incident),
     fleet: { loadKnown: fleet.loadKnown, fresh: Boolean(fleet.telemetry?.fresh), fullReplacement: Boolean(fleet.replacement), routeFeasible: Boolean(fleet.recommendedRoute),
@@ -164,6 +166,7 @@ export async function evaluateIncident(tx: Prisma.TransactionClient, incident: E
     recoveryComplete: status === "MONITORING" || status === "RESOLVED",
     backlog: Boolean(resources.hubQueue),
     mandatoryEscalation: Boolean(facts.service?.thresholdMet),
+    ...liveSlaContext(incident, now),
   };
   const priority = assessPriority({ ...incident, customerImpact: incident.customerImpact ?? undefined, slaHours: incident.slaHours ?? undefined }, priorityContext);
   const context = optionContext(incident, { fleet, resources, providerOptions, plan, progress, classification, remainingMinutes });
@@ -179,6 +182,15 @@ export async function evaluateIncident(tx: Prisma.TransactionClient, incident: E
 
 
 export type IncidentEvaluation = Awaited<ReturnType<typeof evaluateIncident>>;
+
+/**
+ * True when an open case's stored priority was computed in a different live SLA band (for example it has since become
+ * overdue), so it should be re-evaluated. Cases that persistEvaluation would not recalculate are skipped.
+ */
+export function slaRefreshDue(incident: { status: string; slaHours: number | null; createdAt: Date; actions: { actionType: string }[]; priorityDetail?: unknown; requiresReview?: boolean }, now: Date) {
+  if (incident.slaHours == null || incident.status === "RESOLVED" || incident.status === "ESCALATED" || priorityPinned(incident.actions)) return false;
+  return (readPriorityDetail(incident.priorityDetail)?.slaBucket ?? null) !== slaBucket(slaMinutesRemaining(incident, now));
+}
 
 /** Stores the derived classification and plan fields so lists and exports read the same values. Returns true when anything changed. */
 export async function persistEvaluation(tx: Prisma.TransactionClient, incident: EvaluationIncident & Partial<Record<"rootCause" | "recoveryStrategy" | "executionStatus" | "feasibilityState" | "priority" | "priorityReason" | "slaRisk", string | null>> & { secondaryImpacts?: Prisma.JsonValue | null; priorityDetail?: Prisma.JsonValue | null }, evaluation: IncidentEvaluation) {

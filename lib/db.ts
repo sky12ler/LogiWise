@@ -40,6 +40,14 @@ export function databaseUnavailable(operation: string, problem: unknown) {
   return Response.json({ error }, { status: 503 });
 }
 
+/** The starter incidents INC-1045, INC-1042, … created on first start. The demo reset rebuilds them the same way. */
+export const seedIncidentNumbers = demoIncidentInputs.map((_, i) => `INC-${1045 - i * 3}`);
+export function seedIncidentData(i: number, organisationId: string) {
+  const input = demoIncidentInputs[i];
+  const result = prioritiseIncident(input);
+  return { incidentNumber: seedIncidentNumbers[i], organisationId, ...input, ...result, communications: { create: { recipient: "customer@example.com", channel: "EMAIL", message: `Dear customer, we are reviewing the ${input.category.toLowerCase()} affecting shipment ${input.trackingId}. We will share a verified update as soon as it is available.` } } };
+}
+
 async function seedDemoData() {
   await db.$transaction(async (tx) => {
     if (await tx.organisation.count()) return;
@@ -54,11 +62,7 @@ async function seedDemoData() {
         recommendation: { create: { courier: analysis.recommendation.courier, savings: analysis.recommendation.savings, status: analysis.recommendation.status, explanation: analysis.recommendation.explanation } },
       },
     });
-    for (let i = 0; i < demoIncidentInputs.length; i++) {
-      const input = demoIncidentInputs[i];
-      const result = prioritiseIncident(input);
-      await tx.incident.create({ data: { incidentNumber: `INC-${1045 - i * 3}`, organisationId: logistics.id, ...input, ...result, communications: { create: { recipient: "customer@example.com", channel: "EMAIL", message: `Dear customer, we are reviewing the ${input.category.toLowerCase()} affecting shipment ${input.trackingId}. We will share a verified update as soon as it is available.` } } } });
-    }
+    for (let i = 0; i < demoIncidentInputs.length; i++) await tx.incident.create({ data: seedIncidentData(i, logistics.id) });
     await tx.auditEvent.create({ data: { action: "DEMO_DATA_SEEDED", demoRole: "ADMIN", entityType: "SYSTEM", entityId: "logiwise", outcome: "SUCCESS" } });
   });
 }

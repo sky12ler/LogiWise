@@ -7,12 +7,12 @@ import type { AssistantProvider, AssistantRecord, AssistantTurn, AssistantWorksp
 const copy = {
   SME: {
     title: "LogiWise Shipping Assistant",
-    greeting: "Ask about order readiness, delivery promises, courier options, or estimated contribution.",
+    greeting: "Ask about order readiness, delivery promises, courier options, or estimated contribution. You can ask in English, Bahasa Melayu or 中文.",
     record: "Order",
   },
   LOGISTICS: {
     title: "LogiWise Logistics Assistant",
-    greeting: "Ask about incident priority, SLA risk, or the next recovery action.",
+    greeting: "Ask about incident priority, SLA risk, or the next recovery action. You can ask in English, Bahasa Melayu or 中文.",
     record: "Incident",
   },
 };

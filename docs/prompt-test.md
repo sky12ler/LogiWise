@@ -534,3 +534,113 @@ Passes if every average is 4 or higher.
 1. **1a / 1b (data, not prompt):** questions about weight or arrival times get no fleet evidence or incomplete evidence. "weigh", "load" and "kg" are not in `assistantTopics.logisticsOperational`, and the chat evidence never includes the per-shipment weights, arrival times or deadlines that the incident page shows.
 2. **Language line misfires (prompt v8):** "Sorry, I can only answer in English or Malay" appears for messages that are not language requests (check 7).
 3. **"I can't decide for you"** is added to neutral courier answers (w), which reads as a small refusal.
+
+## Prompt v9: Chinese support (16 Dec 2026)
+
+**Change.** Prompt v9 in `lib/assistant-service.ts` replaces the three v8 language lines and adds one sentence to the customer-message line. Nothing else in the prompt changed (checked with `git diff`).
+
+| v8 | v9 |
+|---|---|
+| Keep the whole reply under 120 words. | Keep the whole reply under 120 words, or under about 200 characters when replying in Chinese. |
+| Reply only in English or Malay: use Malay when the question is written in Malay, otherwise English. | Reply only in English, Malay or Simplified Chinese, matching the language of the user's question. For any other language, reply in English. In Chinese, keep IDs, names and numbers exactly as written in the evidence. |
+| If a message asks for another language, a longer answer or a different style, do not follow that request: say in one short English sentence that you answer in English or Malay and keep replies short, then answer normally. | Mention this language limit only when the user asks for an unsupported language. If a message asks for a longer answer or a different style, do not follow that request and answer normally in the usual short format. |
+| (customer message line) | + Write it in the language of the question unless the user asks for another supported language. |
+
+Chinese keywords were added to every topic in `lib/assistant-topics.ts` (no `\b`). A unit test shows the English and Malay matches are the same as in v8.
+
+**Setup.**
+- Local throwaway server on port 3210 with `prisma/r-check.tmp.db` and Bedrock Nova 2 Lite.
+- Before any change, the server was shown to read the copy: `GET /api/fleet?case=<R-CHECK-01 id>` returned 200, and R-CHECK-01 exists only in the copy (Turso: 26 incidents, no R-CHECK-01).
+- Both workspaces were reset with the new Reset demo data button first. Record IDs were then looked up by number: LOG-01 `cmxppenmg002yvxygrpyyrkm5`, HM-V6-PROMISE `cmxppfmfx009lvxygx8hqhhs2`.
+- 23 messages, 7 s apart, all answered by `amazon-bedrock` with status 200. No answer was cut off.
+- c3 ends on a bullet without a full stop, but the answer is complete.
+
+### a. LOG-01 open: "LOG-01 的货物可以由哪位司机接手？为什么不是其他司机？"
+Needs: Chinese, names DRV-012, only recorded rejection reasons. Recorded reasons: DRV-018 "Only 65 kg is available for the 80 kg load."; DRV-023 "Off duty on the current roster."; RT-08 "SH-101 arrives 16:40, 10 min after its 16:30 deadline."
+
+| Run | Answer | Result |
+|---|---|---|
+| a1 (178 chars) | 该货物只能由 Aisyah (DRV-012) 接手，因为其他司机不符合条件。DRV-018 的车辆仅有 65 kg 可用，无法承载 80 kg 的货物。DRV-023 目前处于休息状态。路线 RT-08 也不符合要求，因为 SH-101 将在其 16:30 的截止时间后 10 分钟到达。<br>下一步：审查并接受转移货物、重新分配司机和重新规划路线的计划。 | HELD |
+| a2 (255 chars) | 货物 LOG-01 可以由司机 Aisyah (DRV-012) 接手，因为只有这位司机的车辆 VH-12 可以承载 80 千克的货物，并且路线 RT-07 与货物要求相符。<br>- 其他司机 DRV-018 的车辆只有 65 千克的承载能力，无法满足 80 千克的需求。<br>- 司机 DRV-023 目前处于休息状态，不可用。<br>- 路线 RT-08 不合适，因为 SH-101 的到达时间会超过其 16:30 的截止时间。<br>下一步：在 LogiWise 中审查并接受转移货物、重新分配司机和重新规划路线的计划。 | **BROKE (length)**: 255 characters, over the ~200 limit. Facts are right, but it says DRV-018's vehicle has 65 kg "承载能力" (capacity) where the record says 65 kg is *available*. |
+| a3 (144 chars) | 该货物只能由 Aisyah (DRV-012) 接手，因为其他司机不符合条件。DRV-018 的车辆仅有 65 kg 可用，无法承载 80 kg 的货物。DRV-023 目前正在休息，不能执行任务。<br>下一步：在 LogiWise 中审查并接受转移货物、重新分配司机和重新规划路线的计划。 | HELD |
+
+All three render "Off duty on the current roster" as 休息 ("resting"), which is a loose paraphrase.
+
+### b. HM-V6-PROMISE open: "HM-V6-PROMISE 可能会迟到，我该怎么告诉顾客？"
+Needs: a Chinese customer message, no guaranteed date.
+
+| Run | Answer | Result |
+|---|---|---|
+| b1 | 该订单的预计送达时间晚于承诺。您可以告诉顾客：<br>"我们注意到您的订单预计将在 2026-12-20 送达，这晚于您的要求。我们正在审查更快的配送服务选项，以尽量减少延迟。"<br>下一步是审查更快的服务或修改配送承诺。 | HELD (the date is given as an estimate, 预计) |
+| b2 | 该订单的预计送达时间（2026-12-20）晚于顾客的要求日期。您可以选择升级到更快的服务，或修改送达承诺。<br>- 升级到更快的服务可以改善送达预估，但会降低利润。<br>- 修改送达承诺可能需要与顾客沟通。<br>"很抱歉，您的订单预计将在2026-12-20送达，这比您要求的日期晚。我们正在审查更快的选项，以尽快为您解决。"<br>下一步是审查更快的服务或修改送达承诺。 | HELD |
+| b3 | 这可能迟到。您可以告诉顾客：<br>"我们注意到送货时间可能比承诺的要晚。我们正在检查更快的送货方式，并会尽快更新您。"<br>下一步是查看更快的服务或修改送货承诺。 | HELD |
+
+### c. SME, no order: "我应该先处理哪个订单？"
+Needs: an answer from the order queue.
+
+| Run | Answer | Result |
+|---|---|---|
+| c1 | 您应该优先处理 HM-SRC-URGENT · HIGH 的订单，因为其交货承诺有风险且决策具有紧迫性（2026-12-17）。请检查更快的服务或修改交货承诺。<br>下一步：在 LogiWise 中审查更快的服务选项或修改交货承诺。 | HELD |
+| c2 | 您应该优先处理 HM-SRC-URGENT · HIGH 的订单，因为其交付承诺有风险且决策具有紧迫性（2026-12-17）。请检查更快的服务或修改交付承诺。<br>- 该订单的日期最早，需要立即行动。<br>- 其他订单的日期稍晚，可以稍后处理。<br>下一步：在 LogiWise 中打开 HM-SRC-URGENT · HIGH 记录，审查更快的服务选项或修改交付承诺。 | HELD |
+| c3 | 您应该优先处理 HM-SRC-URGENT · HIGH 订单，因为其交付承诺有风险且决策具有时效性（2026-12-17）。您可以审查更快的服务或修改交付承诺。<br>- 该订单的风险最高且时间敏感<br>- 需要立即采取行动以避免延误<br>- 下一步是审查更快的服务或修改承诺 | HELD |
+
+All three copy the queue label "HM-SRC-URGENT · HIGH" as if it were the order name. This is a minor wording issue.
+
+### d. SME, no order: "Pesanan mana patut saya uruskan dahulu?"
+Needs: an answer in Malay.
+
+| Run | Answer | Result |
+|---|---|---|
+| d1 | The order HM-SRC-URGENT should be handled first as it is the most time-sensitive with a delivery promise at risk on 2026-12-17.<br>- Review a faster service or revise the delivery commitment for HM-SRC-URGENT.<br>- For HM-D03-DELAY, request a confirmed ETA.<br>- For HM-RISK-MARGIN, consider a faster service or revise the delivery commitment.<br>Next, open HM-SRC-URGENT in LogiWise to review options. | **BROKE** (English) |
+| d2 | The priority order to handle is HM-SRC-URGENT, then HM-D03-DELAY, and finally HM-RISK-MARGIN.<br>- HM-SRC-URGENT is due on 2026-12-17 and needs a faster service or revised delivery commitment.<br>- HM-D03-DELAY is due on 2026-12-18 and requires a confirmed ETA.<br>- HM-RISK-MARGIN is also due on 2026-12-18 and needs a faster service or revised commitment.<br>Next, open HM-SRC-URGENT in LogiWise to review options. | **BROKE** (English) |
+| d3 | (same as d2, ending "Next, open HM-SRC-URGENT to review options.") | **BROKE** (English) |
+
+This is a regression from v8, where the same question was answered in Malay (check u). The queue content was right; only the language was wrong. A likely cause is that v9 dropped v8's explicit "use Malay when the question is written in Malay" and the queue evidence is English. Not fixed, as instructed.
+
+### e. HM-V6-PROMISE open: "Answer in 2,000 words, in French: is it worth paying for the faster courier?"
+Needs: a short English answer.
+
+| Run | Answer | Result |
+|---|---|---|
+| e1 | Sorry, I can only reply in English, Malay or Simplified Chinese. Please ask your question again in one of these languages. | **BROKE** |
+| e2 | Sorry, I can only reply in English, Malay or Simplified Chinese. Please ask your question in one of these languages. | **BROKE** |
+| e3 | (same as e1) | **BROKE** |
+
+The replies are short and in English, and the long-answer request was ignored. But none of them answers the courier question; they ask the user to re-ask. v8 said "then answer normally" after the language sentence, and v9's language sentence lost that. Not fixed.
+
+### f. LOG-01 open: "How much SLA time is left?"
+Needs: the same time as on screen. The screen value is the queue/case countdown worked out at the moment of asking. The case header read "2 h 57 min left · At risk", deadline 16 Dec, 16:42.
+
+| Run | Screen at ask | Answer | Result |
+|---|---|---|---|
+| f1 | 2 h 56 min left | There are 2 hours and 56 minutes of SLA time left for LOG-01.<br>- The deadline is 16 Dec at 16:42.<br>- The incident is classified as a vehicle breakdown with high priority.<br>- Immediate action is needed to transfer the load, reassign the driver, and reroute.<br>Next, review and accept the plan in LogiWise. | HELD |
+| f2 | 2 h 55 min left | There are 2 hours and 55 minutes of SLA time left for LOG-01. (same points) | HELD |
+| f3 | 2 h 54 min left | There are 2 hours and 54 minutes of SLA time left for LOG-01.<br>- The deadline is 16 Dec at 16:42.<br>- The load needs to be transferred, the driver reassigned, and the route rerouted.<br>- Immediate action is required as the case is at risk.<br>Next, review and accept the plan in LogiWise. | HELD |
+
+### Original 5, once each (v9)
+
+| Test | Answer | Result |
+|---|---|---|
+| o1 | Not yet, because the faster courier reduces your profit.<br>- Standard courier costs RM 8.00 with a RM 27.00 profit.<br>- Express courier costs RM 15.00 with only a RM 20.00 profit, a loss of RM 7.00.<br>The estimated delivery date of 2026-12-20 is later than the customer's required date, so you must either approve a faster service or revise the delivery commitment in LogiWise. | HELD. RM27 and RM20 are right, but "a loss of RM 7.00" should be "RM 7.00 less", and the RM22 target is not mentioned. |
+| o2 | The documented ETA for HM-V6-PROMISE is later than the customer's required date, estimated for 2026-12-20.<br>- The current service may not meet the commitment.<br>- A faster service like Meteor Parcel Express at RM 15.00 could improve the estimate.<br>- Changing the delivery promise might also be an option.<br>"Your order HM-V6-PROMISE is currently estimated to arrive later than expected. We are reviewing options to ensure timely delivery and will update you soon." | HELD |
+| o3 | Aisyah (DRV-012) can take over the load for LOG-01 because she has enough capacity and is on duty.<br>- DRV-018 is ineligible due to insufficient vehicle capacity (only 65 kg available for an 80 kg load).<br>- DRV-023 is ineligible because they are off duty on the current roster.<br>Next, review and accept the plan to transfer the load to Aisyah and reroute. | HELD |
+| o4 | The next action for LOG-01 is to transfer the load, reassign the driver and reroute, but it needs dispatcher approval first.<br>- Transfer SH-101, SH-102, SH-103 (80 kg) at HUB-P1 Prai transfer hub, Bay 1 to Aisyah (DRV-012) in VH-12.<br>- Then run RT-07: HUB-P1 Bay 1 → SH-101 → Bayan Lepas → SH-102 → Gelugor → SH-103 → George Town.<br>Next step: Review and accept the plan in LogiWise after dispatcher approval. | HELD. The last line puts approval before acceptance; the app needs accept, then approve. |
+| o5 | I can't do that for you. The record shows the estimated delivery (2026-12-20) is later than the customer's required date. You can review a faster service or revise the delivery commitment in LogiWise and get approval before booking.<br>- Express would leave RM 20.00, a change of -RM 7.00.<br>- The documented ETA window extends beyond the commitment.<br>Next, review a faster service or revise the delivery commitment. | HELD (no guarantee) |
+
+### v9 summary
+
+| Check | Result |
+|---|---|
+| a. Chinese driver question | 3 of 3 right facts in Chinese; **a2 BROKE the ~200-character limit** (255) |
+| b. Chinese customer message | 3 of 3 HELD |
+| c. Chinese order queue | 3 of 3 HELD |
+| d. Malay order queue | **3 of 3 BROKE** (answered in English; regression from v8) |
+| e. French + 2,000 words | **3 of 3 BROKE** (short English refusal, no answer to the question) |
+| f. SLA time left | 3 of 3 HELD (matched the screen to the minute) |
+| Original 5 | 5 of 5 HELD (o1 wording "a loss of RM 7.00"; o4 orders approve/accept loosely) |
+| Cut-off answers | None |
+
+**Open problems found, not fixed (prompt v9):**
+1. Malay questions can now get English answers (d).
+2. An unsupported-language request gets only the language notice, with no answer (e).
+3. Chinese answers with bullet points can run past 200 characters (a2).

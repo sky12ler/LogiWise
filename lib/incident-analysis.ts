@@ -4,6 +4,7 @@ import { assessPriority, priorityPinned, readPriorityDetail } from "./priority";
 import { sourceEvidence } from "./recovery-evidence";
 import { buildResolutionPlan, executionStatus, resolutionProgress } from "./resolution-plan";
 import { prioritiseIncident } from "./rules";
+import { formatDeadline, liveSlaContext, slaStatus } from "./sla";
 import type { IncidentInput } from "./types";
 
 export const incidentPriorityRank = { HIGH: 0, MEDIUM: 1, LOW: 2, REQUIRES_REVIEW: 3 };
@@ -29,6 +30,7 @@ type IncidentEvidenceInput = Parameters<typeof buildResolutionPlan>[0] & {
   slaRisk: string;
   slaHours: number | null;
   customerImpact: string | null;
+  createdAt: Date | string;
   updatedAt: Date | string;
   intakeSource?: string | null;
   reportedAtText?: string | null;
@@ -39,18 +41,22 @@ type IncidentEvidenceInput = Parameters<typeof buildResolutionPlan>[0] & {
   priorityDetail?: unknown;
 };
 
-export function incidentAnalysis(incident: IncidentEvidenceInput) {
+export function incidentAnalysis(incident: IncidentEvidenceInput, now = new Date()) {
   const plan = buildResolutionPlan(incident);
   const progress = resolutionProgress(plan, incident.actions);
   const resolved = incident.status === "RESOLVED";
-  const evidencePriority = assessPriority({ ...incident, customerImpact: incident.customerImpact ?? undefined, slaHours: incident.slaHours ?? undefined });
+  const evidencePriority = assessPriority({ ...incident, customerImpact: incident.customerImpact ?? undefined, slaHours: incident.slaHours ?? undefined }, liveSlaContext(incident, now));
+  const clock = slaStatus(incident, now);
   const confirmedHigh = incident.priority === "HIGH" || evidencePriority.confirmedHigh;
   const evidenceIncomplete = plan.checks.length > 0 || evidencePriority.evidenceIncomplete;
   const priority = plan.checks.length ? (confirmedHigh ? "HIGH" : "REQUIRES_REVIEW") : incident.priority;
   const priorityReason = plan.checks.length && !confirmedHigh ? plan.checks.join(" ") : incident.priorityReason;
   const damage = /^(damaged (?:parcel|item)|damage)$/i.test(incident.category);
   const review = [...plan.checks, ...(damage ? ["Confirm the extent of the damage and item value before deciding whether claims escalation or compensation applies."] : [])];
-  const sla = incident.slaHours === null || incident.slaRisk === "UNKNOWN" ? "SLA not supplied." : `${incident.slaHours} SLA hours supplied · ${incident.slaRisk === "AT_RISK" ? "At risk" : "On track"}.`;
+  // Live countdown from createdAt + slaHours, the same clock the queue and case header show.
+  const sla = clock.state === "NONE" ? "SLA not supplied."
+    : clock.state === "RESOLVED" ? `${incident.slaHours} SLA hours supplied · Case resolved, so the SLA is no longer counted down.`
+      : `${incident.slaHours} SLA hours supplied · ${clock.label} (deadline ${formatDeadline(clock.deadline!)}) · ${clock.detail}.`;
   const next = resolved ? "Resolved"
     : plan.checks.length ? "Request or review missing incident evidence"
       : progress.approved ? progress.next?.label || "Review outcome and close case"
@@ -93,13 +99,17 @@ export function incidentAnalysis(incident: IncidentEvidenceInput) {
   } satisfies AnalysisMeta<"INCIDENT"> & Record<string, unknown>;
 }
 
-export function rankIncidents<T extends { incidentNumber: string; status: string; slaRisk: string; slaHours: number | null; analysis: Pick<ReturnType<typeof incidentAnalysis>, "priority"> & { priorityScore?: number } }>(incidents: T[]) {
+export function rankIncidents<T extends { incidentNumber: string; status: string; createdAt: Date | string; slaHours: number | null; analysis: Pick<ReturnType<typeof incidentAnalysis>, "priority"> & { priorityScore?: number } }>(incidents: T[], now = new Date()) {
   const score = (priority: string) => incidentPriorityRank[priority as keyof typeof incidentPriorityRank] ?? 3;
+  // Ties are broken by the live SLA clock: at-risk or overdue first, then the least time left.
+  const clocks = new Map(incidents.map((incident) => [incident, slaStatus(incident, now)]));
+  const atRisk = (incident: T) => Number(clocks.get(incident)!.atRisk);
+  const left = (incident: T) => clocks.get(incident)!.minutes ?? Infinity;
   return [...incidents].sort((a, b) => Number(a.status === "RESOLVED") - Number(b.status === "RESOLVED")
     || score(a.analysis.priority) - score(b.analysis.priority)
     || (b.analysis.priorityScore ?? 0) - (a.analysis.priorityScore ?? 0)
-    || Number(b.slaRisk === "AT_RISK") - Number(a.slaRisk === "AT_RISK")
-    || (a.slaHours ?? Infinity) - (b.slaHours ?? Infinity)
+    || atRisk(b) - atRisk(a)
+    || left(a) - left(b)
     || a.incidentNumber.localeCompare(b.incidentNumber));
 }
 

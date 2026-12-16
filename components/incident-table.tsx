@@ -6,6 +6,9 @@ import type { BootstrapData } from "./logiwise-app";
 import { Badge, Button } from "./ui";
 import { rootCauseLabels } from "@/lib/recovery-options";
 import { causeOf } from "./operations-overview";
+import { useNow } from "./use-now";
+import { displayedFeasibility } from "@/lib/feasibility-display";
+import { slaStatus } from "@/lib/sla";
 
 type Incident = BootstrapData["incidents"][number];
 type SortKey = "rank" | "id" | "priority" | "sla" | "updated";
@@ -19,6 +22,7 @@ const words = (value: string) => value.toLowerCase().replaceAll("_", " ").replac
 const priorityTone = (value: string): Tone => value === "HIGH" ? "red" : value === "MEDIUM" ? "orange" : value === "LOW" ? "green" : "purple";
 const feasibility: Record<string, [string, Tone]> = {
   READY_FOR_APPROVAL: ["Ready for approval", "green"],
+  APPROVED: ["Approved", "green"],
   REQUIRES_REVERIFICATION: ["Reverify", "orange"],
   INELIGIBLE: ["Ineligible", "red"],
   NO_FEASIBLE_OPTION: ["No feasible option", "red"],
@@ -42,10 +46,16 @@ function CauseText({ incident, className = "" }: { incident: Incident; className
   return <span title="Detected from report text" className={`${cause === "unknown" ? "text-slate-400" : ""} ${className}`}>{cause === "unknown" ? "Not identified" : rootCauseLabels[cause]}</span>;
 }
 
-function slaOf(incident: Incident): [string, string] {
-  if (incident.slaHours == null || incident.slaRisk === "UNKNOWN") return ["No SLA", "Not supplied"];
-  return [`${incident.slaHours} h`, incident.slaRisk === "AT_RISK" ? "At risk" : "On track"];
+/** Live countdown from createdAt + slaHours: "2 h 15 min left" / "Overdue by 9 days", or "No SLA". */
+function slaOf(incident: Incident, now: Date): [string, string, boolean] {
+  const clock = slaStatus(incident, now);
+  return [clock.label, clock.detail, clock.atRisk];
 }
+
+const feasibilityOf = (incident: Incident): [string, Tone] => {
+  const state = displayedFeasibility(incident.analysis.feasibilityState, incident.analysis.progress.approved);
+  return feasibility[state] ?? [words(state), "slate"];
+};
 
 function shipmentsOf(incident: Incident) {
   const ids = Array.isArray(incident.recoveryShipmentIds) ? incident.recoveryShipmentIds.length : 0;
@@ -91,12 +101,14 @@ export function IncidentTable({ incidents, ranks, busy, pick }: {
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "rank", dir: 1 });
   const [page, setPage] = useState(0);
   const [open, setOpen] = useState<string[]>([]);
+  const now = useNow();
   const rows = useMemo(() => {
     const value = (incident: Incident): number | string => {
       switch (sort.key) {
         case "id": return incident.incidentNumber;
         case "priority": return incident.analysis.priorityOverride ? 1000 : incident.analysis.priority === "REQUIRES_REVIEW" ? -1 : incident.analysis.priorityScore;
-        case "sla": return incident.slaHours ?? Number.POSITIVE_INFINITY;
+        // Least time left first; resolved cases and cases without an SLA last.
+        case "sla": return slaStatus(incident, now).minutes ?? Number.POSITIVE_INFINITY;
         case "updated": return incident.updatedAt;
         default: return ranks.get(incident.id) ?? Number.POSITIVE_INFINITY;
       }
@@ -106,7 +118,7 @@ export function IncidentTable({ incidents, ranks, busy, pick }: {
       const order = typeof x === "number" && typeof y === "number" ? (x === y ? 0 : x < y ? -1 : 1) : String(x).localeCompare(String(y));
       return order * sort.dir || (ranks.get(a.id) ?? 0) - (ranks.get(b.id) ?? 0);
     });
-  }, [incidents, ranks, sort]);
+  }, [incidents, ranks, sort, now]);
   const pages = Math.max(1, Math.ceil(rows.length / pageSize));
   const current = Math.min(page, pages - 1);
   const visible = rows.slice(current * pageSize, current * pageSize + pageSize);
@@ -126,15 +138,15 @@ export function IncidentTable({ incidents, ranks, busy, pick }: {
       <table className="w-full min-w-[1020px] table-fixed 2xl:min-w-[1150px] border-separate border-spacing-0 text-sm">
         <thead><tr>
           {header("#", "rank", "w-[60px]")}{header("Incident", "id", "w-[124px]")}{header("Category", undefined, "w-[140px]")}{header("Root cause", undefined, "hidden w-[130px] 2xl:table-cell")}{header("Priority", "priority", "w-[100px]")}
-          {header("SLA", "sla", "w-[80px]")}{header("Feasibility", undefined, "w-[120px]")}{header("Stage", undefined, "w-[110px]")}{header("Next action / strategy")}
+          {header("SLA", "sla", "w-[104px]")}{header("Feasibility", undefined, "w-[120px]")}{header("Stage", undefined, "w-[110px]")}{header("Next action / strategy")}
           {header("Owner", undefined, "w-[90px]")}{header("Updated", "updated", "w-[84px]")}
         </tr></thead>
         <tbody>{visible.map((incident) => {
           const expanded = open.includes(incident.id);
           const resolved = incident.status === "RESOLVED";
-          const [slaValue, slaState] = slaOf(incident);
+          const [slaValue, slaState, slaRisk] = slaOf(incident, now);
           const [stage, stageTone] = stageOf(incident);
-          const [feasible, feasibleTone] = feasibility[incident.analysis.feasibilityState] ?? [words(incident.analysis.feasibilityState), "slate"];
+          const [feasible, feasibleTone] = feasibilityOf(incident);
           const secondary = incident.analysis.classification.secondary;
           return <Fragment key={incident.id}>
             <tr tabIndex={0} aria-label={`Open ${incident.incidentNumber}`} aria-disabled={busy}
@@ -155,7 +167,7 @@ export function IncidentTable({ incidents, ranks, busy, pick }: {
                 {secondary.length > 0 && <div className="mt-1 flex flex-wrap gap-1">{secondary.map((item) => <span key={item} className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-700">+ {item}</span>)}</div>}</td>
               <td className="hidden border-b px-2.5 py-3 2xl:table-cell"><CauseText incident={incident} /></td>
               <td className="border-b px-2.5 py-3"><PriorityCell incident={incident} /></td>
-              <td className="border-b px-2.5 py-3"><p className="font-semibold tabular-nums">{slaValue}</p><p className={`text-xs ${slaState === "At risk" ? "font-semibold text-red-700" : "text-slate-600"}`}>{slaState}</p></td>
+              <td className="border-b px-2.5 py-3"><p className="font-semibold tabular-nums">{slaValue}</p><p className={`text-xs ${slaRisk ? "font-semibold text-red-700" : "text-slate-600"}`}>{slaState}</p></td>
               <td className="border-b px-2.5 py-3"><Badge tone={feasibleTone}>{feasible}</Badge></td>
               <td className="border-b px-2.5 py-3"><Badge tone={stageTone}>{stage}</Badge></td>
               <td className="border-b px-2.5 py-3"><p className="line-clamp-3" title={`${incident.analysis.next} · ${incident.analysis.plan.title}`}>{nextOf(incident)}</p></td>
@@ -170,12 +182,12 @@ export function IncidentTable({ incidents, ranks, busy, pick }: {
 
     <ul className="divide-y md:hidden">{visible.map((incident) => {
       const [stage, stageTone] = stageOf(incident);
-      const [slaValue, slaState] = slaOf(incident);
-      const [feasible, feasibleTone] = feasibility[incident.analysis.feasibilityState] ?? [words(incident.analysis.feasibilityState), "slate"];
+      const [slaValue, slaState, slaRisk] = slaOf(incident, now);
+      const [feasible, feasibleTone] = feasibilityOf(incident);
       return <li key={incident.id}>
         <button type="button" disabled={busy} className="w-full space-y-1.5 p-3 text-left hover:bg-brand-50/60" onClick={() => pick(incident.id)}>
           <span className="flex items-start justify-between gap-2"><span><b>{ranks.get(incident.id)} · {incident.incidentNumber}</b><span className="block text-xs text-slate-600">{incident.category} · <CauseText incident={incident} /> · {shipmentsOf(incident)}</span></span><PriorityCell incident={incident} /></span>
-          <span className="flex flex-wrap gap-1"><Badge tone={feasibleTone}>{feasible}</Badge><Badge tone={stageTone}>{stage}</Badge><Badge tone={slaState === "At risk" ? "red" : "slate"}>{slaValue} · {slaState}</Badge></span>
+          <span className="flex flex-wrap gap-1"><Badge tone={feasibleTone}>{feasible}</Badge><Badge tone={stageTone}>{stage}</Badge><Badge tone={slaRisk ? "red" : "slate"}>{slaValue} · {slaState}</Badge></span>
           <span className="block line-clamp-2 text-sm">{nextOf(incident)}</span>
           <span className="block text-xs text-slate-500">{incident.assignedStaff || "Unassigned"} · {relativeTime(incident.updatedAt)}</span>
         </button>

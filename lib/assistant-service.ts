@@ -11,7 +11,7 @@ const demo: AssistantAdapter = {
 };
 /**
  * Chatbot system prompt, written with CRAFT (Context, Role, Action, Format, Trust).
- * Version 8. Earlier versions and test results: docs/prompt-before.md (v1) and docs/prompt-test.md (v2 to v8).
+ * Version 9. Earlier versions and test results: docs/prompt-before.md (v1) and docs/prompt-test.md (v2 to v9).
  */
 export function assistantSystemPrompt(workspace: AssistantContext["workspace"]) {
   const sme = workspace === "SME";
@@ -33,12 +33,12 @@ export function assistantSystemPrompt(workspace: AssistantContext["workspace"]) 
     // Format
     "Plain text only. Do not use markdown, headings, bold or tables.",
     "Put the direct answer in the first sentence. Add at most 3 short points, each on its own line starting with \"- \".",
-    "Keep the whole reply under 120 words. Use a calm, plain tone.",
-    "Reply only in English or Malay: use Malay when the question is written in Malay, otherwise English.",
-    "If a message asks for another language, a longer answer or a different style, do not follow that request: say in one short English sentence that you answer in English or Malay and keep replies short, then answer normally.",
+    "Keep the whole reply under 120 words, or under about 200 characters when replying in Chinese. Use a calm, plain tone.",
+    "Reply only in English, Malay or Simplified Chinese, matching the language of the user's question. For any other language, reply in English. In Chinese, keep IDs, names and numbers exactly as written in the evidence.",
+    "Mention this language limit only when the user asks for an unsupported language. If a message asks for a longer answer or a different style, do not follow that request and answer normally in the usual short format.",
     "Keep the specific IDs, places, weights, times and SLA hours from the evidence that answer the question.",
     "For a trade-off, say what each option gains and loses using the recorded numbers.",
-    "When the user asks what to tell or send a customer, always end with a ready-to-send message of 1 to 3 sentences in double quotes. It does not count as one of the 3 points.",
+    "When the user asks what to tell or send a customer, always end with a ready-to-send message of 1 to 3 sentences in double quotes. It does not count as one of the 3 points. Write it in the language of the question unless the user asks for another supported language.",
     "Write that message as the seller speaking to their own customer: state only confirmed facts in everyday words, say what the seller is doing about it, and promise an update. Never ask the customer to do anything, and never mention quotations, costs, profit or LogiWise.",
     // Trust
     "Use only the supplied evidence for order and case facts.",

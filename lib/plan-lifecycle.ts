@@ -88,7 +88,7 @@ export async function acceptPlan(tx: Prisma.TransactionClient, incident: Evaluat
   return { planVersion: version, details: `${plan.key}\nAccepted ${option}plan v${version}: ${plan.title}${targets ? ` · ${targets}` : ""}. ${note}`.trim(), data: { recoveryCondition: plan.condition?.id ?? null } };
 }
 
-export async function approvePlan(tx: Prisma.TransactionClient, incident: EvaluationIncident, evaluation: IncidentEvaluation, note: string): Promise<LifecycleResult> {
+export async function approvePlan(tx: Prisma.TransactionClient, incident: EvaluationIncident, evaluation: IncidentEvaluation, note: string, owner: string): Promise<LifecycleResult> {
   const buttons = lifecycleButtons(evaluation, incident.status);
   const { active, plan } = evaluation;
   if (!buttons.approve.enabled || !active) return { status: 409, error: buttons.approve.reason || "Accept the plan first." };
@@ -99,9 +99,10 @@ export async function approvePlan(tx: Prisma.TransactionClient, incident: Evalua
   await tx.recoveryPlan.update({
     where: { id: active.id },
     data: { status: "APPROVED", approvedBy: dispatcher, approvedAt: new Date(), feasibilityState: evaluation.state.state,
-      snapshot: { ...(active.snapshot as Prisma.JsonObject), approvalCheck: snapshotOf(evaluation) } as Prisma.InputJsonObject },
+      snapshot: { ...(active.snapshot as Prisma.JsonObject), approvalCheck: snapshotOf(evaluation), owner } as Prisma.InputJsonObject },
   });
-  return { planVersion: active.version, details: `${plan.key}\nApproved plan v${active.version} after re-checking the fleet and evidence. ${note}`.trim() };
+  return { planVersion: active.version, details: `${plan.key}\nApproved plan v${active.version} after re-checking the fleet and evidence. Person responsible: ${owner}. ${note}`.trim(),
+    data: { assignedStaff: owner } };
 }
 
 export async function rejectPlan(tx: Prisma.TransactionClient, incident: EvaluationIncident, evaluation: IncidentEvaluation, reason: string): Promise<LifecycleResult> {

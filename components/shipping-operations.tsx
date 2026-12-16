@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ClipboardCheck, FileUp, PackageCheck, Plus, RefreshCw, Search } from "lucide-react";
+import { ClipboardCheck, FileUp, PackageCheck, Plus, RefreshCw, RotateCcw, Search } from "lucide-react";
 import { parseCsv } from "@/lib/csv";
 import { destinations, getFeature, type WorkspaceNavigation } from "@/lib/workspace-navigation";
 import { FeatureExplorer, FeatureTabs, FilterChips, useFeatureExample } from "./workspace-features";
@@ -175,6 +175,18 @@ export function ShippingOperations({ navigation }: { navigation: WorkspaceNaviga
     if (source === "CSV") setCsv({ rows: [], report: result.rows });
     setNotice(`${result.imported} imported · ${result.updated} updated · ${result.rows.filter((row) => row.status === "DUPLICATE").length} duplicates · ${result.rows.filter((row) => row.status === "INVALID").length} invalid`);
   });
+  const resetDemo = () => {
+    if (!window.confirm("Reset demo data?\n\nThis rebuilds the synthetic HappyMart demo orders that are in your list now (demo store, sample, promise and profit, shipping risk, trade-off, lifecycle and source verification demos) with fresh dates and quotes. Their courier choices, bookings, tracking events, decisions and customer drafts are removed. Deliberate test faults, such as the expired quote on HM-RISK-EXPIRED, come back as designed.\n\nOrders you typed in or imported from CSV, and uploaded quotation PDFs, are not changed. Audit history is kept. Reset can run once a minute.")) return;
+    void run(async () => {
+      const result = await request<{ rebuilt: string[]; left: { number: string; reason: string }[]; userRecords: number }>("/api/demo/reset", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scope: "SME" }),
+      });
+      await loadOrders();
+      setCsv({ rows: [], report: [...result.rebuilt.map((orderNumber) => ({ orderNumber, status: "REBUILT", note: "Fresh synthetic copy" })),
+        ...result.left.map(({ number, reason }) => ({ orderNumber: number, status: "LEFT_UNCHANGED", note: reason }))].map((item, index) => ({ ...item, row: index + 1 })) });
+      setNotice(`Demo data reset · ${result.rebuilt.length} rebuilt · ${result.left.length} left unchanged · ${result.userRecords} added or imported order${result.userRecords === 1 ? "" : "s"} not touched`);
+    });
+  };
   const previewCsv = (file: File) => run(async () => {
     if (!/\.csv$/i.test(file.name) || file.size > 1024 * 1024) throw new Error("Choose a CSV file up to 1 MB.");
     const parsed = parseCsv(await file.text(), ["orderNumber"]);
@@ -307,7 +319,8 @@ export function ShippingOperations({ navigation }: { navigation: WorkspaceNaviga
         <Button disabled={busy} variant="secondary" onClick={() => importOrders("TRADEOFF_DEMO")}>Try RM7 contribution trade-off</Button>
         <Button disabled={busy} variant="secondary" onClick={() => importOrders("LIFECYCLE_DEMO")}>Load shipping lifecycle demos</Button>
         <Button disabled={busy} variant="secondary" onClick={() => importOrders("SOURCE_DEMO")}>Load source verification demos</Button>
-      </div></details>
+        <Button disabled={busy} variant="secondary" onClick={resetDemo}><RotateCcw aria-hidden="true" className="h-4 w-4" /> Reset demo data</Button>
+      </div><p className="mt-1 text-xs text-slate-600">Reset rebuilds only the synthetic demo orders. Orders you added or imported stay as they are.</p></details>
       {adding && <OrderForm save={(fields) => importOrders("MANUAL", [fields])} busy={busy} cancel={() => setAdding(false)} />}
       {csv && <div className="space-y-2 rounded-xl bg-slate-50 p-4"><h4 className="font-bold">{csv.rows.length ? "Order import preview" : "Order import results"}</h4><ul className="max-h-48 overflow-auto text-sm">{csv.report.map((item) => <li className="border-b py-1" key={item.row}>{item.orderNumber || `Record ${item.row}`} · {label(item.status)} · {item.note}</li>)}</ul><div className="flex gap-2">{csv.rows.length > 0 && <Button disabled={busy} onClick={() => importOrders("CSV", csv.rows)}>Confirm import</Button>}<Button variant="secondary" onClick={() => setCsv(null)}>Close report</Button></div></div>}
     </section>}

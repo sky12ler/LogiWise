@@ -4,6 +4,7 @@ import { useState } from "react";
 import { CheckCircle2, CircleAlert, CircleHelp, CircleX } from "lucide-react";
 import type { DetailedRecovery } from "@/lib/detailed-recovery";
 import { formatDate } from "@/lib/utils";
+import { displayedFeasibility } from "@/lib/feasibility-display";
 import { Badge, Button } from "./ui";
 
 
@@ -77,7 +78,7 @@ export function FeasibilityPanel({ plan }: { plan: DetailedRecovery }) {
   return <section aria-label="Feasibility checklist" className="rounded-xl border border-blue-100 bg-blue-50 p-3">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h5 id="logistics-feasibility" tabIndex={-1} data-tour="logistics-feasibility" className="decision-anchor font-black">Feasibility checklist</h5>
-      <Badge tone={stateTone[feasibility.state] ?? "slate"}>{feasibility.label}</Badge>
+      <Badge tone={stateTone[feasibility.state] ?? "slate"}>{displayedFeasibility(feasibility.state, plan.lifecycle.approved) === "APPROVED" ? "Approved" : feasibility.label}</Badge>
     </div>
     {feasibility.reason && <p className="mt-1">{feasibility.reason}</p>}
     {feasibility.scenarioClock && <p className="mt-1 text-xs text-slate-600">Evaluated at the scenario clock {formatDate(feasibility.clock)} ({time(feasibility.clock)} MYT).</p>}

@@ -37,6 +37,8 @@ const find = (n: string) => db.incident.findFirstOrThrow({ where: { incidentNumb
   let r = await patch(log.id, "ACCEPT_PLAN", { note: "Operator chose C", optionId: "C" });
   check("accept option C", r.status === 200, r.body);
   r = await patch(log.id, "APPROVE_PLAN", "Approved C");
+  check("approval without a person responsible rejected", r.status === 400 && /person responsible/i.test(r.body.error), r.body);
+  r = await patch(log.id, "APPROVE_PLAN", { note: "Approved C", owner: "Daniel Lim" });
   check("approve option C", r.status === 200, r.body);
   let stored = await db.incident.findUniqueOrThrow({ where: { id: log.id }, include: { actions: true } });
   check("condition stored as opt:C", stored.recoveryCondition === "opt:C", stored.recoveryCondition);

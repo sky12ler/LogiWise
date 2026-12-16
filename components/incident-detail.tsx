@@ -23,6 +23,9 @@ import { CustomerCommunicationPanel } from "./customer-communication";
 import { Overlay } from "./promise-profit";
 import { AiCaseAnalysis, AiCategorySuggestion } from "./ai-insight";
 import { classifierTrigger } from "@/lib/agents/classifier-trigger";
+import { formatDeadline, slaStatus } from "@/lib/sla";
+import { isStaffMember, staffMembers } from "@/lib/staff";
+import { useNow } from "./use-now";
 
 type Incident = BootstrapData["incidents"][number];
 type Recovery = DetailedRecovery & { changed?: boolean };
@@ -76,6 +79,8 @@ export function IncidentDetail({ incident, busy, action, attach, refresh, back, 
   const demo = /demo|synthetic|sample/i.test(incident.analysis.source) || /^(ST-|LOG-)/.test(incident.incidentNumber);
   const rootCause = detail?.classification.rootCause;
   const editFacts = () => { setEditingFacts(true); focusSection("case-facts-form"); };
+  const now = useNow();
+  const sla = slaStatus(incident, now);
 
   return <div className="min-w-0 space-y-4" aria-busy={busy}>
     <div className="flex flex-wrap gap-2"><Button variant="ghost" onClick={back}><ArrowLeft aria-hidden="true" className="h-4 w-4" /> Back to Queue</Button></div>
@@ -108,7 +113,8 @@ export function IncidentDetail({ incident, busy, action, attach, refresh, back, 
       <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-3 lg:grid-cols-6">
         {[
           ["Priority", <Badge key="p" tone={priorityTone(incident.analysis.priority)}>{label(incident.analysis.priority)}</Badge>],
-          ["SLA", incident.slaRisk === "UNKNOWN" || incident.slaHours == null ? "Not supplied" : `${incident.slaRisk === "AT_RISK" ? "At risk" : "On track"} · ${incident.slaHours} h`],
+          ["SLA", sla.state === "NONE" ? "No SLA" : <span key="s" title={sla.deadline ? `Deadline ${formatDeadline(sla.deadline)} (${incident.slaHours} h SLA)` : undefined}
+            className={sla.atRisk ? "text-red-700" : undefined}>{sla.label} · {sla.detail}</span>],
           ["Status", label(incident.status)],
           ["Shipments", shipmentCount ? `${shipmentCount} verified` : "Unverified"],
           ["Tracking", incident.trackingId || "Not supplied"],
@@ -246,6 +252,8 @@ function OptionCard({ option, expanded, select, incident, detail, busy, action, 
   const [reason, setReason] = useState("");
   const [driverId, setDriverId] = useState("");
   const [routeId, setRouteId] = useState("");
+  // The person responsible is chosen by the operator: the current owner is preselected only if they are on the staff list.
+  const [owner, setOwner] = useState<string>(isStaffMember(incident.assignedStaff) ? incident.assignedStaff : "");
   const resolved = incident.status === "RESOLVED";
   const life = detail?.lifecycle;
   const activeVersion = isActive ? life?.active : null;
@@ -272,14 +280,15 @@ function OptionCard({ option, expanded, select, incident, detail, busy, action, 
   const selection = detail?.feasibility.selection;
 
   const approve = async () => {
+    if (!owner) return;
     const text = note.trim() || `Reviewed the evidence and approved option ${option.id} · ${option.name}.`;
-    if (!window.confirm(`Approve option ${option.id} (${option.name}) for ${incident.incidentNumber}? The server re-checks feasibility. No work starts until you start it.`)) return;
+    if (!window.confirm(`Approve option ${option.id} (${option.name}) for ${incident.incidentNumber} with ${owner} as the person responsible? The server re-checks feasibility. No work starts until you start it.`)) return;
     if (!accepted) {
       const override = { ...(driverId && driverId !== selection?.driverId ? { driverId } : {}), ...(routeId && routeId !== selection?.routeId ? { routeId } : {}) };
       const done = await action("ACCEPT_PLAN", JSON.stringify({ note: text, optionId: option.id, ...override }), true, true);
       if (!done) return;
     }
-    await action("APPROVE_PLAN", text, true, true);
+    await action("APPROVE_PLAN", JSON.stringify({ note: text, owner }), true, true);
   };
   const reject = () => action("REJECT_PLAN", JSON.stringify({ reason: reason.trim(), optionId: option.id }), true).then((done) => {
     if (done) { setReason(""); const alternative = alternatives.find(({ id }) => id !== option.id); if (alternative) chooseAlternative(alternative.id); }
@@ -342,13 +351,21 @@ function OptionCard({ option, expanded, select, incident, detail, busy, action, 
           {eligibleRoutes.length > 1 && <label><span className="label">Route (eligible only)</span><select className="field" value={routeId || selection?.routeId || ""} onChange={(event) => setRouteId(event.target.value)}>
             {eligibleRoutes.map((route) => <option key={route.id} value={route.id}>{route.id} · {route.spec?.minutes ?? "?"} min</option>)}</select></label>}
         </div>}
+        <label className="block sm:max-w-xs"><span className="label">Person responsible (required to approve)</span>
+          <select className="field" value={owner} onChange={(event) => setOwner(event.target.value)} aria-describedby={owner ? undefined : `owner-${option.id}-hint`}>
+            <option value="">Choose a person</option>
+            {staffMembers.map((name) => <option key={name} value={name}>{name}</option>)}
+          </select>
+          {!owner && <span id={`owner-${option.id}-hint`} className="mt-0.5 block text-xs text-slate-600">Choose who is responsible for this plan before approving.</span>}
+        </label>
         <label className="block"><span className="label">Decision note (optional)</span><textarea className="field min-h-16" maxLength={2000} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Why this option is the right decision" /></label>
       </div>}
       {!resolved && <label className="block"><span className="label">Reason (required to reject; used for replan or hold)</span><input className="field" maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="e.g. Customer prefers pickup; driver no longer available" /></label>}
 
       {!resolved && <div className="flex flex-wrap gap-2">
         {isCase && option.caseAction ? <Button disabled={busy} onClick={caseAction}>{option.caseAction.label}</Button>
-          : !approved && <Button data-tour={option.recommended || isActive ? "logistics-actions" : undefined} disabled={busy || Boolean(approveBlock)} title={approveBlock || undefined} onClick={approve}>Approve Selected Plan</Button>}
+          : !approved && <Button data-tour={option.recommended || isActive ? "logistics-actions" : undefined} disabled={busy || Boolean(approveBlock) || !owner}
+            title={approveBlock || (!owner ? "Choose the person responsible first." : undefined)} onClick={approve}>Approve Selected Plan</Button>}
         {!isCase && <Button variant="secondary" disabled={busy || !reason.trim() || approved || otherActive || life?.buttons.reject.enabled === false}
           title={approved ? "An approved plan is replanned, not rejected." : otherActive ? "Another option's plan is active." : life?.buttons.reject.enabled === false ? life.buttons.reject.reason : !reason.trim() ? "Enter a reason first." : undefined} onClick={reject}>Reject Option</Button>}
         <Button variant="secondary" disabled={busy} onClick={replan}>{isActive && activeVersion ? "Replan" : "Choose Alternative"}</Button>

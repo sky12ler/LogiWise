@@ -121,6 +121,8 @@ Set `AI_PROVIDER=bedrock`, `AWS_REGION`, and `BEDROCK_MODEL_ID` on the Next.js s
 
 When enabled, Bedrock receives the message, recent user questions for the same record or general topic, and the selected record's server-verified evidence summary. The assistant offers guidance. The existing workflow controls remain responsible for recording approvals and actions.
 
+Model: `global.amazon.nova-2-lite-v1:0`. Why: [one reason, from the five tests]. See [docs/model-choice.md](docs/model-choice.md).
+
 ## Contribution and decision evidence
 
 The server calculates with integer sen. Estimated contribution subtracts recorded direct costs from selling revenue after discount and adds the shipping amount charged to the customer as revenue. Marketplace, payment, packaging, other fulfilment and seller-paid carrier costs must be explicit for a complete estimate. A verified current quote may supply the shipping cost. Aggregate contribution includes only complete MYR records. Zero revenue leaves the margin percentage undefined.

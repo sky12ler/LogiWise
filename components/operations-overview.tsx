@@ -6,6 +6,7 @@ import { CartesianGrid, Cell, Legend, Line, LineChart, Pie, PieChart, Responsive
 import { categoryDefinition } from "@/lib/incident-taxonomy";
 import { rootCauseLabels, rootCauseOf, type RootCauseKey } from "@/lib/recovery-options";
 import type { QueueFilters } from "@/lib/workspace-navigation";
+import { slaStatus } from "@/lib/sla";
 import type { BootstrapData } from "./logiwise-app";
 
 type Incident = BootstrapData["incidents"][number];
@@ -51,8 +52,9 @@ const isDelay = (incident: Incident) => categoryDefinition(incident.category)?.k
 export const causeOf = (incident: Incident): RootCauseKey => rootCauseOf(`${incident.description} ${incident.customerImpact || ""} ${incident.shipmentStatus}`);
 
 /** Chip filters owned by the Overview (SLA at risk, Needs attention). Returns undefined for chips it does not own. */
-export function overviewFilterMatch(incident: Incident, filter: string): boolean | undefined {
-  if (filter === "SLA_RISK") return open(incident) && incident.slaRisk === "AT_RISK";
+export function overviewFilterMatch(incident: Incident, filter: string, now = new Date()): boolean | undefined {
+  // Live SLA clock: 8 hours or less left, or already overdue.
+  if (filter === "SLA_RISK") return open(incident) && slaStatus(incident, now).atRisk;
   if (filter === "ATTENTION") return open(incident) && Boolean(attentionOf(incident));
   return undefined;
 }
