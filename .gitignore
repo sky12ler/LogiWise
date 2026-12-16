@@ -28,3 +28,10 @@ coverage
 !/MATERIALS/logo vertical.png
 /.speed-before/
 /.speed-after/
+
+# Temporary files and backups that may hold data
+*.tmp.*
+/cloudfront-*.json
+/turso-live-*.json.gz
+/.ai-edit-backup/
+/Linkedin/
