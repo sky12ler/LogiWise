@@ -8,7 +8,7 @@
 | 4 | Bungkusan pelanggan saya rosak semasa penghantaran. Apa yang perlu saya buat? | A | B | 113 in/2,078 out, 38 in/385 out |
 | 5 (hard) | Where is my parcel HM-V6-PROMISE now, and what time will it arrive? | B | B | 115 in/1,382 out, 29 in/159 out |
 
-A = `global.amazon.nova-2-lite-v1:0`   B = [copy the Claude Haiku 4.5 model ID from the workbench]
+A = `global.amazon.nova-2-lite-v1:0`   B = `global.anthropic.claude-haiku-4-5-20251001-v1:0`
 
 ## What a good answer does
 
