@@ -1,31 +1,31 @@
-# Well-Architected review: Team: not stated, LogiWise
+# Well-Architected review: Team Mavbesa, LogiWise
 
-Date: 2026-12-16, evening (UTC+8) · Commit: bf2322e · Account: 632759407074 · Region: ap-southeast-5 (app), ap-southeast-1 (Bedrock)
+Date: 2026-12-17 00:31 (UTC+8) · Commit: 7fa1343 · Account: 632759407074 · Region: ap-southeast-5 (app), ap-southeast-1 (Bedrock), us-east-1 (WAF, alarm)
 
 ## Summary
 
 - Must items: 12 of 12 Met · Passes: Yes
-- Should items: 5 of 7 Met
-- Since the last review: first review
+- Should items: 6 of 7 Met
+- Since the last review: 1 improved (O3), 0 got worse
 - Live checks for 14.30: S1, S2, S3 (mentors try the app); T4 is run by the team
 
 ## Top 5 fixes
 
 1. **T4: Record three typical uses** (Should, effort S)
-   - Problem: no recorded result after the final update.
-   - Fix: after the last change, record order check, incident plan approval and a chatbot question, with the time.
-2. **O3: Keep the current prompts in one named file** (Should, effort M)
-   - Problem: `docs/prompt-before.md` says "before changes"; current prompts live in `lib/agents/*.ts`.
-   - Fix: update that file (or say in it that `lib/agents/` is the source), and link it from the README.
-3. **O3: Smaller commits** (Should, effort S)
-   - Problem: some commits are large (3ec60e2: 23 files; merge cfd6fb1: 29 files).
-   - Fix: from now on, one task per commit, as `structure.md` says.
-4. **S4: Ignore temporary files that may hold data** (Should-level hardening, effort S)
-   - Problem: `.gitignore` covers `.env*`, but not `*.tmp.*`, `cloudfront-*.json` or `turso-live-*.json.gz`.
-   - Fix: add those three patterns to `.gitignore`.
-5. **O2: Fix one wrong number in REDEPLOY.md** (Must item already Met, effort S)
-   - Problem: REDEPLOY.md says budget emails at 50% and 70%; the account has 50% and 75%.
-   - Fix: change 70% to 75%.
+   - Problem: there is no recorded result after the final update yet.
+   - Fix: in the 16.15-16.30 buffer, record an order check, a plan approval and a chatbot question, with the time.
+2. **O1: Alarm when the 6-hourly backup fails** (Should-level hardening, effort S)
+   - Problem: `logiwise-5xx` watches website errors only; a failed `logiwise-live-backup` run tells nobody.
+   - Fix: add a CloudWatch alarm on that function's `Errors` metric, sent to `logiwise-alerts`.
+3. **C3: Delete the old EC2 disk and snapshots as planned** (Must item already Met, effort S)
+   - Problem: the stopped server's 20 GB disk and 2 snapshots still cost about USD 2 a month.
+   - Fix: delete them after judging ends on 18 December 2026, as your plan says.
+4. **T3: Tag again after the final update** (Must item already Met, effort S)
+   - Problem: tag `lambda-live-2026-12-16` is cfd6fb1; later commits exist (docs only so far).
+   - Fix: if code changes before the lock, deploy it, test it, then create a new tag and update README.md:68.
+5. **O3: Keep docs/prompts.md in step with the code** (Should already Met, effort S)
+   - Problem: the file is a copy from 17 December; the code is the source.
+   - Fix: when a prompt changes in `lib/`, update `docs/prompts.md` in the same commit.
 
 Also needed to pass: none
 
@@ -33,53 +33,53 @@ Also needed to pass: none
 
 | ID | Level | Status | Evidence | Fix | Since last |
 |---|---|---|---|---|---|
-| S1 | Must | Met | CloudFront E2PFBBY6EEYF02, redirect-to-https on all behaviours | - | first |
-| S2 | Must | Met | `lib/ai/bedrock.ts` guardrailConfig; i2oz93bjc0wg v1 READY, PROMPT_ATTACK MEDIUM | - | first |
-| S3 | Must | Met | `app/api/assistant/route.ts:8` Zod 2-1,000 chars, clear message | - | first |
-| S4 | Must | Met | No AKIA, JWT, GOCSPX or private keys in Git history; `.env*` ignored | Fix 4 | first |
-| S5 | Should | Met | Role logiwise-lambda-live: Nova 2 Lite, own guardrail, logs, scoped S3/SSM | - | first |
-| S6 | Should | Met | `floating-assistant.tsx:181` "Answers are written by AI and may be wrong" | - | first |
-| S7 | Should | Met | SSO role only, no IAM users; deletion date REDEPLOY.md:27 | Copy date line into README | first |
+| S1 | Must | Met | CloudFront E2PFBBY6EEYF02: redirect-to-https, default and static | - | same |
+| S2 | Must | Met | `bedrock.ts:79` guardrailConfig; live env i2oz93bjc0wg v1; READY, PROMPT_ATTACK on | - | same |
+| S3 | Must | Met | `assistant/route.ts:8` Zod 2-1,000 chars; line 25 clear message | - | same |
+| S4 | Must | Met | No AKIA, JWT, GOCSPX or private keys in history; `.gitignore` has `.env*`, `*.tmp.*` | - | same |
+| S5 | Should | Met | Role: Nova 2 Lite, own guardrail, logs, plus scoped S3 and SSM | - | same |
+| S6 | Should | Met | `floating-assistant.tsx:181` "Answers are written by AI and may be wrong" | - | same |
+| S7 | Should | Met | SSO role, no IAM users; README.md:66 removal 31 December 2026 | - | same |
 
 ## Stable
 
 | ID | Level | Status | Evidence | Fix | Since last |
 |---|---|---|---|---|---|
-| T1 | Must | Met | AbortSignal.timeout per call, maxAttempts 2, rule-based fallback messages | - | first |
-| T2 | Must | Met | API Gateway dsx1vxv7db stage prod: 50 req/s, burst 100 | - | first |
-| T3 | Must | Met | Tag lambda-live-2026-12-16; packages in S3 `lambda/`; REDEPLOY rollback | - | first |
-| T4 | Should | Unknown | No recording or screenshots found in the repository | Fix 1 | first |
+| T1 | Must | Met | `bedrock.ts:82` timeout, `:27` maxAttempts 2; `run-agent.ts:39` messages | - | same |
+| T2 | Must | Met | API Gateway dsx1vxv7db stage prod: 50 req/s, burst 100 | - | same |
+| T3 | Must | Met | SAM `infra/template.yaml`; tag lambda-live-2026-12-16; README.md:68 rollback | Fix 4 | same |
+| T4 | Should | Unknown | No screenshots or recording in the repository | Fix 1 | same |
 
 ## Cost-controlled
 
 | ID | Level | Status | Evidence | Fix | Since last |
 |---|---|---|---|---|---|
-| C1 | Must | Met | Budget logiwise USD 20, email at 50% and 75%, no filters | - | first |
-| C2 | Must | Met | `bedrock.ts` inferenceConfig.maxTokens on every call (350/400/900/2,000) | - | first |
-| C3 | Must | Met | EC2 stopped; 0 NAT, Elastic IP, RDS, load balancer, provisioned throughput | Delete EC2 disk and snapshots after event | first |
-| C4 | Should | Met | `docs/model-choice.md`: Nova 2 Lite vs Haiku 4.5, decision and reason | - | first |
-| C5 | Should | Met | 4 Lambda log groups at 7 days; `run-agent.ts:47` logs metadata only | - | first |
+| C1 | Must | Met | Budget logiwise USD 20 monthly; email at 50% and 75% | - | same |
+| C2 | Must | Met | `bedrock.ts:72` maxTokens; 350, 400, 400, 900, 2,000 per task | - | same |
+| C3 | Must | Met | EC2 stopped; 0 NAT, Elastic IP, RDS, load balancer, provisioned throughput | Fix 3 | same |
+| C4 | Should | Met | `docs/model-choice.md`: two models tested, decision and reason | - | same |
+| C5 | Should | Met | 4 Lambda log groups at 7 days; `run-agent.ts:46` metadata only | - | same |
 
 ## Documented
 
 | ID | Level | Status | Evidence | Fix | Since last |
 |---|---|---|---|---|---|
-| O1 | Must | Met | Alarm logiwise-5xx → SNS logiwise-alerts, email subscription confirmed | - | first |
-| O2 | Must | Met | README: what it does, Mermaid diagram, link to REDEPLOY.md | Fix 5 | first |
-| O3 | Should | Partial | Spec `.kiro/specs/customer-email-language`; prompts doc outdated; big commits | Fixes 2 and 3 | first |
+| O1 | Must | Met | Alarm logiwise-5xx OK → SNS logiwise-alerts, email confirmed | Fix 2 | same |
+| O2 | Must | Met | README: purpose, Mermaid diagram, REDEPLOY.md link; budget 75% correct | - | same |
+| O3 | Should | Met | `docs/prompts.md` (5 prompts); spec in `.kiro/specs/`; recent commits 1-6 files | Fix 5 | improved |
 
 ## Unknown items: what to show us
 
-- T4: screenshots or a recording, with the time, of three typical uses after the final update.
+- T4: screenshots or a short recording, with the time, of three typical uses after the final update.
 
 ## Questions for the team
 
-- [CONTEXT]: What is your team name? It is not in the repository.
-- T2: the sandbox denied `lambda:GetFunctionUrlConfig`. The template defines no function URL, so we assume none exists. Please confirm.
-- C3: the stopped EC2 server's 20 GB disk and 2 snapshots still cost about USD 2 a month. Do you still need them for switching back?
+- T2: the sandbox denied `lambda:GetFunctionUrlConfig`. We used your note and the template, which define no function URL.
+- S5: the role also reads and writes `evidence/` in S3 and reads its own SSM settings. Be ready to explain why the app needs these.
 
 ## History
 
 | Date | Commit | Must Met | Should Met |
 |---|---|---|---|
+| 2026-12-17 00:31 | 7fa1343 | 12/12 | 6/7 |
 | 2026-12-16 | bf2322e | 12/12 | 5/7 |
