@@ -18,13 +18,13 @@ Since 2026-12-16 the site runs on AWS Lambda. HTTPS through CloudFront; `http://
 | Private S3 bucket | `logiwise-deploy-632759407074-aps5`: `lambda/` code packages, `evidence/` live evidence files, `evidence-test/`, `backups/` (deleted after 30 days), `cloudfront/` saved CloudFront settings | ap-southeast-5 |
 | Secrets (SSM Parameter Store, SecureString) | `/logiwise-lambda/{live,test}/TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `ORIGIN_VERIFY_SECRET`; `/logiwise/GOOGLE_GMAIL_*` (7) | ap-southeast-5 |
 | Bedrock Guardrail (Standard tier) | `logiwise-guardrail`, ID `i2oz93bjc0wg`, version `1`, profile `apac.guardrail.v1:0` | ap-southeast-1 |
-| Cost budget with email alerts | `logiwise`, USD 20 per month, emails at 50% and 70% | global (Billing) |
-| Old EC2 server (**stopped**) | `i-05e1a7e1f6abc68f3`, disk `vol-017dbe4ee0ef0f6fe` (20 GB), Elastic IP `eipalloc-0f68c161acbd098ea` = `43.217.111.190`, security group `sg-04e465d60f344686e` | ap-southeast-5 |
+| Cost budget with email alerts | `logiwise`, USD 20 per month, emails at 50% and 75% | global (Billing) |
+| Old EC2 server (**stopped**) | `i-05e1a7e1f6abc68f3`, disk `vol-017dbe4ee0ef0f6fe` (20 GB), no fixed IP (Elastic IP released 2026-12-16), security group `sg-04e465d60f344686e` | ap-southeast-5 |
 | EC2 disk snapshots | `snap-0121854068a006ba4` (final, 2026-12-16, taken with the server stopped), `snap-0ed1e27f3bb99ffa2` (2026-12-07) | ap-southeast-5 |
 
 **Sign-in is short-term.** The `logiwise-sandbox` profile uses AWS IAM Identity Center (SSO). Run `aws sso login --profile logiwise-sandbox` again when a command says the token has expired. The AWS CLI is at `C:\Program Files\Amazon\AWSCLIV2\aws.exe` if `aws` is not on PATH.
 
-**Planned deletion date:** [DELETE DATE]
+**Planned deletion date:** 31 December 2026
 
 ## How a request flows
 
@@ -109,17 +109,17 @@ The saved CloudFront settings from before the switch are in `cloudfront-E2PFBBY6
    ```powershell
    .\infra\switch-back-to-ec2.ps1 -Saved cloudfront-E2PFBBY6EEYF02-ec2-20261216-223748.json
    ```
-   It waits until CloudFront reports `Deployed` (3 to 5 minutes) and prints the EC2 origin.
+   It waits until CloudFront reports `Deployed` (3 to 5 minutes) and prints the EC2 origin. **The Elastic IP was released on 2026-12-16, so always add `-Ec2Domain`** with the address read as below.
 3. EC2 has the data as it was at 2026-12-16 14:32 UTC. Anything saved on Lambda after the switch exists only in `logiwise-live`; to keep it, copy it back by hand (for example from a `turso-live` backup restored to a SQLite file and installed on the server as in the old restore steps).
 
-**If the Elastic IP has been released:** after step 1 the server has a new public address. Read its name with `aws ec2 describe-instances --instance-ids i-05e1a7e1f6abc68f3 --profile logiwise-sandbox --region ap-southeast-5 --query "Reservations[0].Instances[0].PublicDnsName" --output text` and run step 2 with `-Ec2Domain <that name>`. The security group still only accepts CloudFront, and the website link does not change. The address changes again after every stop and start.
+**New address after every start:** after step 1 the server has a new public address. Read its name with `aws ec2 describe-instances --instance-ids i-05e1a7e1f6abc68f3 --profile logiwise-sandbox --region ap-southeast-5 --query "Reservations[0].Instances[0].PublicDnsName" --output text` and run step 2 with `-Ec2Domain <that name>`. The security group still only accepts CloudFront, and the website link does not change. The address changes again after every stop and start.
 
 **If the server or its disk is gone:** create a volume from snapshot `snap-0121854068a006ba4`, attach it as the root disk of a new t4g.small in the same subnet with `logiwise-ec2-role` and security group `sg-04e465d60f344686e`, then use its public DNS name as above.
 
 ## Old EC2 server (stopped)
 
 - Stopped on 2026-12-16 after the final backup and snapshot. Termination protection is on; nothing on its disk was changed or deleted.
-- While stopped it costs only its 20 GB disk, the snapshots and the Elastic IP (charged when not attached to a running server).
+- While stopped it costs only its 20 GB disk and the snapshots. Its Elastic IP `43.217.111.190` was released on 2026-12-16; a new public address is given at each start.
 - On the disk: app in `/opt/logiwise`, data in `/opt/logiwise/prisma/dev.db`, service `logiwise` (starts on boot), `/usr/local/bin/logiwise-env` writes the Gmail settings from SSM `/logiwise/*` before each start, `logiwise-backup.timer` uploads `backups/dev-<time>.db` every 6 hours while it runs.
 - Run a command on it when it is running (no SSH): `aws ssm send-command --profile logiwise-sandbox --region ap-southeast-5 --instance-ids i-05e1a7e1f6abc68f3 --document-name AWS-RunShellScript --parameters "commands=['systemctl status logiwise --no-pager']"`.
 - The alarm `logiwise-reboot-on-instance-check` only acts while the server runs.
@@ -127,9 +127,9 @@ The saved CloudFront settings from before the switch are in `cloudfront-E2PFBBY6
 ## Costs and clean-up
 
 - Lambda, API Gateway, the warmer and the backups cost cents per month at demo traffic. Bedrock is charged per request (about USD 0.21 for the first half of December). Turso is on its own plan.
-- The stopped EC2 server costs its disk (about USD 2 per month) and the idle Elastic IP (about USD 0.005 per hour).
+- The stopped EC2 server costs its disk (about USD 2 per month) and the snapshots.
 - Remove the Lambda hosting: disable CloudFront first (or switch back), then delete the stacks `logiwise-lambda-live` and `logiwise-lambda-test` (`aws cloudformation delete-stack`), the SSM parameters, and the Turso databases.
-- Remove EC2: release the Elastic IP, turn off termination protection (`aws ec2 modify-instance-attribute --instance-id i-05e1a7e1f6abc68f3 --no-disable-api-termination`), terminate the instance (**deletes the disk**), delete the snapshots and the security group, remove `logiwise-ec2-role` from its instance profile and delete both.
+- Remove EC2: turn off termination protection (`aws ec2 modify-instance-attribute --instance-id i-05e1a7e1f6abc68f3 --no-disable-api-termination`), terminate the instance (**deletes the disk**), delete the snapshots and the security group, remove `logiwise-ec2-role` from its instance profile and delete both.
 - Remove everything else: disable and delete the CloudFront distribution, the WAF web ACL and the alarm, then empty and delete the bucket.
 
 ## New sandbox
