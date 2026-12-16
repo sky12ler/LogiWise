@@ -50,6 +50,9 @@ for (const name of readdirSync(join(sharpTmp, "node_modules", "@img"))) {
 // The startup wrapper, bundled with the SSM client it needs.
 await build({ entryPoints: [join(root, "lambda", "start.mjs")], outfile: join(app, "start.mjs"), bundle: true, platform: "node", target: "node24", format: "esm",
   external: ["./server.js"], banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" }, logLevel: "warning" });
+// The Turso backup function (handler backup.handler), bundled with its clients. It shares this package.
+await build({ entryPoints: [join(root, "lambda", "backup.mjs")], outfile: join(app, "backup.mjs"), bundle: true, platform: "node", target: "node24", format: "esm",
+  banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" }, logLevel: "warning" });
 writeFileSync(join(app, "run.sh"), readFileSync(join(root, "lambda", "run.sh"), "utf8").replace(/\r\n/g, "\n"));
 
 // Safety check: nothing secret-looking may be in the package.

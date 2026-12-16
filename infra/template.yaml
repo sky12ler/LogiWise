@@ -276,6 +276,72 @@ Resources:
           Properties:
             Schedule: rate(5 minutes)
 
+  BackupLogs:
+    Type: AWS::Logs::LogGroup
+    Condition: IsLive
+    Properties:
+      LogGroupName: !Sub /aws/lambda/logiwise-${Target}-backup
+      RetentionInDays: 7
+
+  BackupRole:
+    Type: AWS::IAM::Role
+    Condition: IsLive
+    Properties:
+      RoleName: !Sub logiwise-lambda-${Target}-backup-${AWS::Region}
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: turso-backup
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: OwnLogs
+                Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub ${BackupLogs.Arn}:*
+              - Sid: TursoSettings
+                Effect: Allow
+                Action: ssm:GetParameters
+                Resource:
+                  - !Sub arn:aws:ssm:${SettingsRegion}:${AWS::AccountId}:parameter/logiwise-lambda/${Target}/TURSO_DATABASE_URL
+                  - !Sub arn:aws:ssm:${SettingsRegion}:${AWS::AccountId}:parameter/logiwise-lambda/${Target}/TURSO_AUTH_TOKEN
+              - Sid: WriteBackups
+                # Write only; the bucket's 30-day rule on backups/ removes old copies.
+                Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub arn:aws:s3:::${EvidenceBucket}/backups/turso-${Target}-*
+
+  # Copies the live Turso database to S3 every 6 hours (kept 30 days).
+  Backup:
+    Type: AWS::Serverless::Function
+    Condition: IsLive
+    Properties:
+      FunctionName: !Sub logiwise-${Target}-backup
+      Description: Backs up the LogiWise Turso database to S3 every 6 hours
+      CodeUri:
+        Bucket: !Ref CodeBucket
+        Key: !Ref CodeKey
+      Handler: backup.handler
+      MemorySize: 512
+      Timeout: 120
+      Role: !GetAtt BackupRole.Arn
+      LoggingConfig:
+        LogGroup: !Ref BackupLogs
+      Environment:
+        Variables:
+          BACKUP_TARGET: !Ref Target
+          BACKUP_BUCKET: !Ref EvidenceBucket
+          SSM_REGION: !Ref SettingsRegion
+      Events:
+        EverySixHours:
+          Type: Schedule
+          Properties:
+            Schedule: rate(6 hours)
+
   TestDistribution:
     Type: AWS::CloudFront::Distribution
     Condition: WithTestDistribution
