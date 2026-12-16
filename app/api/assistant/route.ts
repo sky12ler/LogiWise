@@ -2,6 +2,7 @@ import { z } from "zod";
 import { resolveAssistantContext } from "@/lib/assistant-context";
 import { answerAssistant, assistantProvider } from "@/lib/assistant-service";
 import { problemIdeas } from "@/lib/problem-ideas";
+import { clientKey, rateLimited, takeAiSlot } from "@/lib/ai/rate-limit";
 import type { ConditionId } from "@/lib/sme-conditions";
 
 const question = z.string().trim().min(2).max(1000);
@@ -22,6 +23,9 @@ export function GET() {
 export async function POST(request: Request) {
   const parsed = schema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return Response.json({ error: "Ask a question between 2 and 1,000 characters." }, { status: 400 });
+  // Same per-client limit as the AI analysis routes, with its own key, checked before any evidence lookup or Bedrock call.
+  const wait = takeAiSlot(`chat:${clientKey(request)}`);
+  if (wait) return rateLimited(wait);
   const { context, question, previousQuestions, selected, ideas } = parsed.data;
   try {
     const evidence = context === "LOGISTICS" && (selected?.orderId || selected?.quotationId)
