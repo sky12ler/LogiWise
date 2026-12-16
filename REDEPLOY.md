@@ -2,169 +2,136 @@
 
 **Live site: https://dwq7sfd64fy2i.cloudfront.net**
 
-HTTPS through CloudFront. `http://` redirects to `https://`. The server itself only accepts traffic from CloudFront, so the old `http://<ip>:3000` links no longer work. No sign-in; use synthetic demo data only.
+Since 2026-12-16 the site runs on AWS Lambda. HTTPS through CloudFront; `http://` redirects to `https://`. No sign-in; use synthetic demo data only. The EC2 server that ran it before is **stopped, not deleted**, so the site can be switched back (see [Switch back to EC2](#switch-back-to-ec2)).
 
 ## Resources (account 632759407074)
 
 | Resource | Name / ID | Region |
 |---|---|---|
-| CloudFront distribution (HTTPS, caching off) | `E2PFBBY6EEYF02` → `dwq7sfd64fy2i.cloudfront.net` | global |
-| EC2 instance (t4g.small, Amazon Linux 2023, 20 GB gp3) | `i-05e1a7e1f6abc68f3`, tag `Name=logiwise` | ap-southeast-5 |
-| Elastic IP (fixed address, survives stop/start) | `eipalloc-0f68c161acbd098ea` = `43.217.111.190` | ap-southeast-5 |
-| Security group: TCP 3000 from CloudFront prefix list `pl-09076f83e90b139d0` only, no SSH | `sg-04e465d60f344686e` (`logiwise-web`) | ap-southeast-5 |
-| Private S3 bucket: deploy packages and database backups | `logiwise-deploy-632759407074-aps5` | ap-southeast-5 |
-| Disk snapshot (full server restore point) | `snap-0ed1e27f3bb99ffa2` (2026-12-07, after Turso import) | ap-southeast-5 |
-| IAM role and instance profile | `logiwise-ec2-role` | global |
-| Bedrock Guardrail (Standard tier) | `logiwise-guardrail`, ID `i2oz93bjc0wg`, version `1`, cross-Region profile `apac.guardrail.v1:0` | ap-southeast-1 |
-| Cost budget with email alerts | `logiwise`, USD 20 per month, emails at 50% and 70% of actual cost | global (Billing) |
+| CloudFront distribution (the website link) | `E2PFBBY6EEYF02` → `dwq7sfd64fy2i.cloudfront.net` | global |
+| AWS WAF web ACL on CloudFront | `logiwise-waf`, rule `api-rate-limit` (300 requests per 5 minutes per IP) | global (us-east-1) |
+| 5xx alarm → email | `logiwise-5xx` → SNS `logiwise-alerts` | us-east-1 |
+| Live stack (CloudFormation / SAM) | `logiwise-lambda-live`: function `logiwise-live`, REST API `logiwise-live` (`dsx1vxv7db`), warmer `logiwise-live-warmer`, backup `logiwise-live-backup` | ap-southeast-5 |
+| Test stack (no website of its own) | `logiwise-lambda-test`: function `logiwise-test`, REST API `logiwise-test` | ap-southeast-5 |
+| Live database | Turso `logiwise-live` (group `logiwise`, AWS ap-southeast-1) | Singapore |
+| Test database | Turso `logiwise-test` (same group) | Singapore |
+| Private S3 bucket | `logiwise-deploy-632759407074-aps5`: `lambda/` code packages, `evidence/` live evidence files, `evidence-test/`, `backups/` (deleted after 30 days), `cloudfront/` saved CloudFront settings | ap-southeast-5 |
+| Secrets (SSM Parameter Store, SecureString) | `/logiwise-lambda/{live,test}/TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `ORIGIN_VERIFY_SECRET`; `/logiwise/GOOGLE_GMAIL_*` (7) | ap-southeast-5 |
+| Bedrock Guardrail (Standard tier) | `logiwise-guardrail`, ID `i2oz93bjc0wg`, version `1`, profile `apac.guardrail.v1:0` | ap-southeast-1 |
+| Cost budget with email alerts | `logiwise`, USD 20 per month, emails at 50% and 70% | global (Billing) |
+| Old EC2 server (**stopped**) | `i-05e1a7e1f6abc68f3`, disk `vol-017dbe4ee0ef0f6fe` (20 GB), Elastic IP `eipalloc-0f68c161acbd098ea` = `43.217.111.190`, security group `sg-04e465d60f344686e` | ap-southeast-5 |
+| EC2 disk snapshots | `snap-0121854068a006ba4` (final, 2026-12-16, taken with the server stopped), `snap-0ed1e27f3bb99ffa2` (2026-12-07) | ap-southeast-5 |
 
-The role allows: `bedrock:InvokeModel` on `global.amazon.nova-2-lite-v1:0` only, `bedrock:ApplyGuardrail` on the LogiWise Guardrail and its `apac.guardrail.v1:0` profile only, `s3:GetObject` on the bucket, `s3:PutObject` on `backups/*` only, reading SSM parameters under `/logiwise/` only, and `AmazonSSMManagedInstanceCore` for remote commands (no SSH key exists).
-
-**Sign-in is short-term.** The `logiwise-sandbox` profile uses AWS IAM Identity Center (SSO). Its credentials expire after a few hours; run `aws sso login --profile logiwise-sandbox` again when a command says the token has expired. No long-term access keys exist for this account. The server does not use SSO: it uses its instance role.
+**Sign-in is short-term.** The `logiwise-sandbox` profile uses AWS IAM Identity Center (SSO). Run `aws sso login --profile logiwise-sandbox` again when a command says the token has expired. The AWS CLI is at `C:\Program Files\Amazon\AWSCLIV2\aws.exe` if `aws` is not on PATH.
 
 **Planned deletion date:** [DELETE DATE]
 
-CloudFront settings: origin `ec2-43-217-111-190.ap-southeast-5.compute.amazonaws.com` port 3000 over HTTP, viewer `redirect-to-https`, all methods allowed, cache policy `CachingDisabled`, origin request policy `AllViewerAndCloudFrontHeaders-2022-06`, origin timeout 60 s. The AI rate limit (10 calls per minute per visitor) reads the `CloudFront-Viewer-Address` header.
+## How a request flows
 
-On the server: app in `/opt/logiwise`, data in `/opt/logiwise/prisma/dev.db`, service `logiwise` (systemd, starts on boot), setup log `/var/log/logiwise-setup.log`. Server `.env`:
+1. CloudFront (with the WAF) receives the request. `/_next/static/*` (build files with content-hashed names) is cached and compressed (`CachingOptimized`). Pages and `/api/*` are never cached (`CachingDisabled`).
+2. CloudFront forwards to API Gateway `https://dsx1vxv7db.execute-api.ap-southeast-5.amazonaws.com`, origin path `/prod`, HTTPS only, timeout 30 s, origin request policy `AllViewerExceptHostHeader` (API Gateway rejects a foreign `Host`). It adds the header `x-origin-verify` with the value from `/logiwise-lambda/live/ORIGIN_VERIFY_SECRET`.
+3. API Gateway (stage `prod`, throttling 50 requests/s with bursts of 100, all responses passed as binary) invokes the Lambda function.
+4. `logiwise-live` (Node 24, arm64, 2048 MB, timeout 30 s) runs the Next.js standalone server behind the Lambda Web Adapter layer. `proxy.ts` refuses any request without the right `x-origin-verify` header (403), so API Gateway can't be called directly. The AI rate limit (10 calls per minute per visitor) reads `CloudFront-Viewer-Address`, which CloudFront sets and visitors can't forge.
 
-```
-DATABASE_URL="file:./dev.db"
-AI_PROVIDER=bedrock
-AWS_REGION=ap-southeast-1
-BEDROCK_MODEL_ID=global.amazon.nova-2-lite-v1:0
-BEDROCK_GUARDRAIL_ID=i2oz93bjc0wg
-BEDROCK_GUARDRAIL_VERSION=1
-```
+Environment of the live function (no secrets): `AI_PROVIDER=bedrock`, `BEDROCK_REGION=ap-southeast-1`, `BEDROCK_MODEL_ID=global.amazon.nova-2-lite-v1:0`, `BEDROCK_GUARDRAIL_ID=i2oz93bjc0wg`, `BEDROCK_GUARDRAIL_VERSION=1`, `EVIDENCE_BUCKET`, `EVIDENCE_PREFIX=evidence/`, and `SSM_PARAMETERS`, the list of SecureString names that `lambda/start.mjs` loads into the environment when an environment starts. `BEDROCK_REGION` is needed because Lambda reserves `AWS_REGION` for its own region.
 
-There is no `AWS_PROFILE` on the server: the instance role supplies credentials.
+Limits that come from API Gateway and Lambda: a request ends after 29 s (the quotation reader stops at 25 s), and uploads are limited to 4 MB.
+
+### Permissions
+
+- `logiwise-lambda-live-ap-southeast-5` (the app): `bedrock:InvokeModel` on Nova 2 Lite only, `bedrock:ApplyGuardrail` on the LogiWise Guardrail and its `apac.guardrail.v1:0` profile only, `s3:GetObject/PutObject/DeleteObject` on `evidence/*` (and `ListBucket` for that prefix), `ssm:GetParameters` on its own 3 parameters and `/logiwise/GOOGLE_GMAIL_*`, and its own log group.
+- `logiwise-lambda-live-warmer-…`: its own logs only.
+- `logiwise-lambda-live-backup-…`: reads the 2 live Turso parameters, writes `backups/turso-live-*`, its own logs.
+- Logs: CloudWatch Logs `/aws/lambda/logiwise-live`, `-warmer` and `-backup`, kept 7 days. The app logs metadata only (agent, outcome, timings), never record text, AI replies or secrets.
 
 ### Bedrock Guardrail
 
 - Every Bedrock call from the app (chatbot, incident classification and analysis, quotation reading, customer email) passes `BEDROCK_GUARDRAIL_ID` and `BEDROCK_GUARDRAIL_VERSION` to the Converse API. The app needs both or neither; one alone stops AI with an error.
-- The Guardrail is in ap-southeast-1, the same region as `AWS_REGION`. Its Standard tier uses the `apac.guardrail.v1:0` cross-Region profile, which can run in ap-southeast-1, ap-southeast-2, ap-south-1, ap-northeast-1, ap-northeast-2 and ap-northeast-3. The role's `ApplyGuardrail` permission covers the profile in those regions.
-- Version 1 filters violence, misconduct, hate, sexual content and insults (input and output, medium), prompt attacks (input, medium) and profanity. It denies the topics "Illegal activities" and "Self-harm instructions", and blocks US social security and card numbers. It does not mask names, so driver and customer names appear normally. A blocked message gets "Sorry, I can't help with that request."
+- The Guardrail is in ap-southeast-1, the same region as `BEDROCK_REGION`. Its Standard tier uses the `apac.guardrail.v1:0` cross-Region profile (ap-southeast-1, ap-southeast-2, ap-south-1, ap-northeast-1, ap-northeast-2, ap-northeast-3); the role's `ApplyGuardrail` permission covers it in those regions.
+- Version 1 filters violence, misconduct, hate, sexual content and insults (input and output, medium), prompt attacks (input, medium) and profanity. It denies the topics "Illegal activities" and "Self-harm instructions", and blocks US social security and card numbers. A blocked message gets "Sorry, I can't help with that request."
 - Proof that it runs: CloudWatch, region ap-southeast-1, namespace `AWS/Bedrock/Guardrails`, metric `Invocations` with dimension `GuardrailArn`.
-- Turn it off: remove the two lines from `/opt/logiwise/.env` (a copy is kept as `.env.bak-before-guardrail`) and run `systemctl restart logiwise`.
 
-### Gmail settings (secrets)
+### Gmail settings
 
-The 7 `GOOGLE_GMAIL_*` settings are stored encrypted in SSM Parameter Store under `/logiwise/` (ap-southeast-5, `SecureString`). They are never in the code package or `.env` above.
+The 7 `GOOGLE_GMAIL_*` values are SecureString parameters under `/logiwise/` (ap-southeast-5), the same ones EC2 used, so the encryption key and `GOOGLE_GMAIL_APP_ORIGIN=https://dwq7sfd64fy2i.cloudfront.net` are unchanged. The Google OAuth client must list `https://dwq7sfd64fy2i.cloudfront.net/api/auth/callback/google` as a redirect URI. After changing a value with `aws ssm put-parameter --name /logiwise/<NAME> --type SecureString --value <value> --overwrite`, redeploy (or update the function's configuration) so new environments load it.
 
-- `/usr/local/bin/logiwise-env` reads `/logiwise/*` and writes `/opt/logiwise/.env.production.local` (mode 600). It runs before every app start (`ExecStartPre` in `logiwise.service`); if it fails, the app starts with the previous file.
-- On the server `GOOGLE_GMAIL_APP_ORIGIN` is `https://dwq7sfd64fy2i.cloudfront.net`, and `GOOGLE_GMAIL_ENCRYPTION_KEY` is a server-only key (different from the local one).
-- The Google OAuth client must list `https://dwq7sfd64fy2i.cloudfront.net/api/auth/callback/google` as an authorised redirect URI.
-- Change a setting: `aws ssm put-parameter --name /logiwise/<NAME> --type SecureString --value <value> --overwrite --profile logiwise-sandbox --region ap-southeast-5`, then `systemctl restart logiwise` on the server.
+## Data
 
-## Database
+- **Database:** Turso `logiwise-live`. It was copied from the final EC2 backup (`backups/dev-20261216-143201.db`) with `infra/copy-to-turso.ps1`, which checks every cell. EC2 stored dates as a mix of numbers and text; the copy wrote them all as ISO text (`2026-12-06T01:38:01.707+00:00`) with the same instant, so lists now sort by real time.
+- **Evidence files:** `s3://logiwise-deploy-632759407074-aps5/evidence/<evidence id>` (private, AES256). The 14 older evidence records have no file (those files were never on EC2), so their downloads return 404, as before.
+- **Backups:** `logiwise-live-backup` runs every 6 hours and writes `backups/turso-live-<UTC time>.json.gz` (every table's schema and rows, read in one read transaction). The bucket's rule on `backups/` deletes copies after 30 days. Run one now:
+  ```powershell
+  aws lambda invoke --function-name logiwise-live-backup --profile logiwise-sandbox --region ap-southeast-5 backup-result.json
+  ```
+- **Restore a backup** (tested on 2026-12-16 into `logiwise-test`, 0 differences):
+  ```powershell
+  aws s3 cp s3://logiwise-deploy-632759407074-aps5/backups/turso-live-<time>.json.gz . --profile logiwise-sandbox --region ap-southeast-5
+  node infra/restore-turso-backup.mjs --backup turso-live-<time>.json.gz --out restored.db
+  .\infra\copy-to-turso.ps1 -Source restored.db -Target test -Replace     # try it on test first
+  .\infra\copy-to-turso.ps1 -Source restored.db -Target live -Replace     # only to replace live data on purpose
+  ```
+  `copy-to-turso.ps1` refuses any database other than `logiwise-<target>`, refuses a database that already has tables unless `-Replace` is given, writes in one transaction, and reads every cell back.
 
-- The server's `prisma/dev.db` is a one-time copy of the Turso database (taken 2026-12-07: 26 incidents, 40 orders, 124 audit events). It does not sync with Turso or Vercel afterwards.
-- **Backups:** `logiwise-backup.timer` runs `/usr/local/bin/logiwise-backup` every 6 hours (00:00, 06:00, 12:00, 18:00 UTC). It takes a consistent snapshot (`VACUUM INTO`) and uploads it to `s3://logiwise-deploy-632759407074-aps5/backups/dev-<UTC time>.db`. Backups older than 30 days are deleted automatically.
-- Run a backup now: `systemctl start logiwise-backup.service` on the server.
-- Restore a backup: download it to `/tmp/restore.db`, then `systemctl stop logiwise`, copy the current `prisma/dev.db` aside, `install -o ec2-user -g ec2-user -m 664 /tmp/restore.db /opt/logiwise/prisma/dev.db`, `systemctl start logiwise`.
-- Older copies: `prisma/dev.db.bak-before-turso-20261207-143907` on the server (the data from local `dev.db`), and `prisma/turso-export.db` locally.
-- Evidence attachment **files** live in `/opt/logiwise/.logiwise-evidence/`, not in the database. The 10 evidence records copied from Turso have no files (those were on Vercel's disk), so their downloads return 404. They are also not in the 6-hourly backup; the disk snapshot covers them.
+## Scripts (run in PowerShell from the project folder)
 
-## Commands
+| Script | What it does |
+|---|---|
+| `infra\set-turso-secret.ps1 -Target live\|test` | Saves a Turso URL and token in SSM (the token is typed at a hidden prompt). |
+| `infra\new-origin-secret.ps1 -Target live\|test` | Creates a random `ORIGIN_VERIFY_SECRET` in SSM without showing it. `-Rotate` replaces it (then redeploy and update CloudFront's header). |
+| `infra\copy-to-turso.ps1 -Source <file.db> -Target live\|test [-Replace]` | Copies a SQLite file into a Turso database and checks every cell. |
+| `infra\deploy-lambda.ps1 -Target live -MemorySize 2048 -WarmUrl https://dwq7sfd64fy2i.cloudfront.net/` | Uploads the package and deploys the live stack. |
+| `infra\deploy-lambda.ps1 -Target test -MemorySize 2048 [-TestDistribution]` | Deploys the test stack; `-TestDistribution` adds a temporary CloudFront for testing. |
+| `infra\switch-back-to-ec2.ps1 -Saved <file> [-Ec2Domain <name>]` | Points the website back to EC2. |
 
-The AWS CLI is at `C:\Program Files\Amazon\AWSCLIV2\aws.exe` if `aws` is not on PATH. Add `--no-cli-pager` (or set `AWS_PAGER=""`) so commands do not wait in the pager. Sign in first:
+## Update the live app with new code
 
-```powershell
-aws sso login --profile logiwise-sandbox
-```
-
-Run a shell command on the server (no SSH):
-
-```powershell
-aws ssm send-command --profile logiwise-sandbox --region ap-southeast-5 --instance-ids i-05e1a7e1f6abc68f3 --document-name AWS-RunShellScript --parameters "commands=['systemctl status logiwise --no-pager']"
-aws ssm get-command-invocation --profile logiwise-sandbox --region ap-southeast-5 --instance-id i-05e1a7e1f6abc68f3 --command-id <id from above>
-```
-
-## Update the running app with new code
-
-Never include `prisma/dev.db` in the package: it would overwrite the live cases.
-
-1. Package and upload (from the project folder). Every package is also kept under `releases/` with its commit ID, so any earlier version can be restored:
+1. Check and build (Turso variables blank so the build does not touch a database):
    ```powershell
-   $commit = git rev-parse --short HEAD
-   tar -czf $env:TEMP\logiwise-code.tgz app components lib public scripts prisma/schema.prisma prisma/seed.ts package.json package-lock.json next.config.ts tsconfig.json next-env.d.ts postcss.config.mjs tailwind.config.ts eslint.config.mjs "MATERIALS/logo vertical.png"
-   aws s3 cp $env:TEMP\logiwise-code.tgz s3://logiwise-deploy-632759407074-aps5/logiwise-code.tgz --profile logiwise-sandbox --region ap-southeast-5
-   aws s3 cp $env:TEMP\logiwise-code.tgz s3://logiwise-deploy-632759407074-aps5/releases/logiwise-code-$commit.tgz --profile logiwise-sandbox --region ap-southeast-5
+   npx tsc --noEmit; npx eslint .; npx vitest run
+   $env:TURSO_DATABASE_URL=' '; $env:TURSO_AUTH_TOKEN=' '; npx next build
+   node lambda/package.mjs
    ```
-2. On the server (through `ssm send-command`):
-   ```bash
-   /usr/local/bin/logiwise-env
-   /usr/local/bin/logiwise-backup
-   aws s3 cp s3://logiwise-deploy-632759407074-aps5/logiwise-code.tgz /tmp/code.tgz --region ap-southeast-5
-   tar -xzf /tmp/code.tgz -C /opt/logiwise && chown -R ec2-user:ec2-user /opt/logiwise
-   sudo -u ec2-user bash -lc 'cd /opt/logiwise && export PATH=/usr/local/bin:$PATH && npm ci --no-audit --no-fund && npm run build'
-   systemctl restart logiwise
+   `lambda/package.mjs` builds `.lambda-build/logiwise-lambda.zip` from the standalone output: Linux arm64 Prisma engine and sharp, `run.sh`, the startup wrapper and the backup function. It removes `.env` files and local evidence and refuses to package secret-looking files.
+2. Try it on the test stack first: `.\infra\deploy-lambda.ps1 -Target test -MemorySize 2048 -TestDistribution`, test on the `TestUrl` it prints (it uses `logiwise-test`), then deploy again without `-TestDistribution` to delete the temporary CloudFront.
+3. Deploy live: `.\infra\deploy-lambda.ps1 -Target live -MemorySize 2048 -WarmUrl https://dwq7sfd64fy2i.cloudfront.net/`
+4. Check `https://dwq7sfd64fy2i.cloudfront.net/?role=sme` and `/api/orders`.
+
+**Roll back the code:** every package stays in `s3://logiwise-deploy-632759407074-aps5/lambda/` (named after the commit and a hash). Redeploy an earlier one by checking out that commit and repeating steps 1 and 3, or run `aws cloudformation deploy` with the earlier `CodeKey`. The database is not part of a code rollback.
+
+If the Prisma schema changes, apply the change to `logiwise-test` first, then to `logiwise-live`, before deploying the code that needs it.
+
+## Switch back to EC2
+
+The saved CloudFront settings from before the switch are in `cloudfront-E2PFBBY6EEYF02-ec2-20261216-223748.json` and in `s3://logiwise-deploy-632759407074-aps5/cloudfront/`.
+
+1. Start the server: `aws ec2 start-instances --instance-ids i-05e1a7e1f6abc68f3 --profile logiwise-sandbox --region ap-southeast-5`, then wait until `aws ec2 wait instance-running ...` returns. The app starts by itself (systemd).
+2. Point the website back:
+   ```powershell
+   .\infra\switch-back-to-ec2.ps1 -Saved cloudfront-E2PFBBY6EEYF02-ec2-20261216-223748.json
    ```
-   If the Prisma schema changed, run `npx prisma db push --skip-generate` before the build.
+   It waits until CloudFront reports `Deployed` (3 to 5 minutes) and prints the EC2 origin.
+3. EC2 has the data as it was at 2026-12-16 14:32 UTC. Anything saved on Lambda after the switch exists only in `logiwise-live`; to keep it, copy it back by hand (for example from a `turso-live` backup restored to a SQLite file and installed on the server as in the old restore steps).
 
-### Roll back to an earlier version
+**If the Elastic IP has been released:** after step 1 the server has a new public address. Read its name with `aws ec2 describe-instances --instance-ids i-05e1a7e1f6abc68f3 --profile logiwise-sandbox --region ap-southeast-5 --query "Reservations[0].Instances[0].PublicDnsName" --output text` and run step 2 with `-Ec2Domain <that name>`. The security group still only accepts CloudFront, and the website link does not change. The address changes again after every stop and start.
 
-The database is not part of a code rollback: cases, orders and history stay as they are.
+**If the server or its disk is gone:** create a volume from snapshot `snap-0121854068a006ba4`, attach it as the root disk of a new t4g.small in the same subnet with `logiwise-ec2-role` and security group `sg-04e465d60f344686e`, then use its public DNS name as above.
 
-1. Find the version to go back to: `aws s3 ls s3://logiwise-deploy-632759407074-aps5/releases/ --profile logiwise-sandbox --region ap-southeast-5` (or use the git tag `last-working-2026-12-17`).
-2. Copy it over the current package: `aws s3 cp s3://logiwise-deploy-632759407074-aps5/releases/logiwise-code-<commit>.tgz s3://logiwise-deploy-632759407074-aps5/logiwise-code.tgz --profile logiwise-sandbox --region ap-southeast-5`
-3. Run step 2 of **Update the running app with new code** again (backup, extract, `npm ci`, build, restart).
-4. Check that `https://dwq7sfd64fy2i.cloudfront.net/?role=sme` returns 200.
+## Old EC2 server (stopped)
 
-If a setting change broke the app instead, restore the saved `.env` copy (for example `.env.bak-before-guardrail`) and run `systemctl restart logiwise`.
-
-### Server logs
-
-The systemd journal keeps at most 7 days of logs (`/etc/systemd/journald.conf.d/logiwise.conf` sets `MaxRetentionSec=7day`). Read recent app logs with `journalctl -u logiwise --since "-1 hour" --no-pager`. The app logs metadata only (agent, outcome, timings), never record text or AI replies. No logs are sent to CloudWatch Logs.
-
-## Turn on Gmail sign-in (optional)
-
-The code needs no database change. CloudFront already passes cookies and query strings with caching disabled.
-
-1. In Google Cloud Console, open the VeriCargo **Web application** OAuth client and add `https://dwq7sfd64fy2i.cloudfront.net/api/auth/callback/google` under **Authorized redirect URIs**. Do not change the scope. If the consent screen is in testing mode, the sender mailbox must be listed as a test user.
-2. Add to the server `.env` (the same values as local `.env.local`, except the origin):
-   ```
-   GOOGLE_GMAIL_CLIENT_ID=...
-   GOOGLE_GMAIL_CLIENT_SECRET=...
-   GOOGLE_GMAIL_APP_ORIGIN=https://dwq7sfd64fy2i.cloudfront.net
-   GOOGLE_GMAIL_ENCRYPTION_KEY=...
-   GOOGLE_GMAIL_SME_SENDERS=...
-   GOOGLE_GMAIL_LOGISTICS_SENDERS=...
-   GOOGLE_GMAIL_DEMO_RECIPIENT=...
-   ```
-3. Deploy the code as in **Update the running app with new code**, then `systemctl restart logiwise` so the new settings load.
-4. Open the CloudFront address, sign in with the header **Sign in** button and send one approved draft. Check the demo receiver's inbox and spam folder.
-
-## How it was built (2026-12-07)
-
-1. Private S3 bucket with all public access blocked; deploy package uploaded.
-2. IAM role `logiwise-ec2-role` with the permissions above and an instance profile.
-3. `ap-southeast-1` has no VPC in this sandbox, so the server is in `ap-southeast-5`'s default VPC `vpc-06877952000bd360d`, subnet `subnet-0e28f3484bb731f3a`.
-4. `run-instances` with the `al2023-ami-kernel-default-arm64` AMI, IMDSv2 required, and a user-data script that installs Node 24.16.0, runs `npm ci` and `npm run build`, and installs the `logiwise` service. The first build failed because `components/logo.tsx` imports `MATERIALS/logo vertical.png`; the file was added to the package.
-5. Turso data exported table by table (row counts and integrity verified) and swapped in for `dev.db`.
-6. Elastic IP, 6-hourly S3 backups, disk snapshot, CloudFront, and the security group restricted to CloudFront.
-
-## Staying online until the program ends
-
-- The app restarts by itself if it crashes (systemd `Restart=always`) and starts on boot.
-- EC2 auto-recovery is on (`default`): AWS moves the instance to healthy hardware if the host fails. The Elastic IP and data stay.
-- CloudWatch alarm `logiwise-reboot-on-instance-check` reboots the server if the operating system stops responding for 3 minutes.
-- Termination protection is on. To delete the instance on purpose, first run `aws ec2 modify-instance-attribute --instance-id i-05e1a7e1f6abc68f3 --no-disable-api-termination`.
-- The sandbox lease and its USD 20 budget are the remaining limits: when either runs out, the site goes down. At about USD 0.70 per day, the budget lasts roughly 4 weeks from 2026-12-07.
-- **Budget alerts (exist):** the `logiwise` cost budget (USD 20) emails the sandbox owner (the address is set in AWS Budgets) when actual cost passes 50% and 70%. The sandbox also has its own Bedrock throttling alarms (`isb-myisb-bedrock-rpm-…` and `isb-myisb-bedrock-tpm-…` in ap-southeast-1); these are managed by the sandbox, not by LogiWise.
-
-### Not set up
-
-- **No email alarm for the server.** The reboot alarm (`logiwise-reboot-on-instance-check`) reboots the server but notifies nobody, and there is no SNS email subscription in ap-southeast-5. Nobody is told if the site goes down.
-- **No WAF.** CloudFront has no AWS WAF web ACL, so there is no rate limiting or bot blocking in front of the app. The app's own AI limit (10 calls per minute per visitor) is the only limit.
-- **No CloudWatch Logs.** Server logs stay on the server for 7 days.
+- Stopped on 2026-12-16 after the final backup and snapshot. Termination protection is on; nothing on its disk was changed or deleted.
+- While stopped it costs only its 20 GB disk, the snapshots and the Elastic IP (charged when not attached to a running server).
+- On the disk: app in `/opt/logiwise`, data in `/opt/logiwise/prisma/dev.db`, service `logiwise` (starts on boot), `/usr/local/bin/logiwise-env` writes the Gmail settings from SSM `/logiwise/*` before each start, `logiwise-backup.timer` uploads `backups/dev-<time>.db` every 6 hours while it runs.
+- Run a command on it when it is running (no SSH): `aws ssm send-command --profile logiwise-sandbox --region ap-southeast-5 --instance-ids i-05e1a7e1f6abc68f3 --document-name AWS-RunShellScript --parameters "commands=['systemctl status logiwise --no-pager']"`.
+- The alarm `logiwise-reboot-on-instance-check` only acts while the server runs.
 
 ## Costs and clean-up
 
-- Running: about $0.02/hour for the instance, plus the Elastic IP (about $0.005/hour, charged even while the instance is stopped), the 20 GB disk, the snapshot (a few cents), and CloudFront (pennies at demo traffic).
-- Pause: `aws ec2 stop-instances --instance-ids i-05e1a7e1f6abc68f3`. The data, the IP and the CloudFront link stay the same; the site is down until you start it again.
-- Remove everything: disable and delete the CloudFront distribution, terminate the instance (**deletes the disk and server data**), release the Elastic IP, delete the snapshot and the security group, empty and delete the bucket, remove the role from the instance profile, then delete both.
+- Lambda, API Gateway, the warmer and the backups cost cents per month at demo traffic. Bedrock is charged per request (about USD 0.21 for the first half of December). Turso is on its own plan.
+- The stopped EC2 server costs its disk (about USD 2 per month) and the idle Elastic IP (about USD 0.005 per hour).
+- Remove the Lambda hosting: disable CloudFront first (or switch back), then delete the stacks `logiwise-lambda-live` and `logiwise-lambda-test` (`aws cloudformation delete-stack`), the SSM parameters, and the Turso databases.
+- Remove EC2: release the Elastic IP, turn off termination protection (`aws ec2 modify-instance-attribute --instance-id i-05e1a7e1f6abc68f3 --no-disable-api-termination`), terminate the instance (**deletes the disk**), delete the snapshots and the security group, remove `logiwise-ec2-role` from its instance profile and delete both.
+- Remove everything else: disable and delete the CloudFront distribution, the WAF web ACL and the alarm, then empty and delete the bucket.
 
 ## New sandbox
 
-To redeploy in a new sandbox, repeat the steps above with the new account ID in the bucket name and IAM ARNs, or paste the deployment prompt again.
+Create the Turso databases (`logiwise-live`, `logiwise-test`) and save them with `set-turso-secret.ps1`, create the origin secrets, create the S3 bucket and the 7 Gmail parameters, then run `deploy-lambda.ps1` for test and live, and point a CloudFront distribution at the live API as described above. Change the account ID in the bucket name and in `infra/template.yaml` defaults.

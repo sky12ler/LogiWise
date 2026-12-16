@@ -6,7 +6,8 @@ export type BedrockConfig = { modelId: string; region: string };
 export function bedrockConfig(): BedrockConfig | null {
   if (process.env.AI_PROVIDER !== "bedrock") return null;
   const modelId = process.env.BEDROCK_MODEL_ID?.trim();
-  const region = process.env.AWS_REGION?.trim() || process.env.AWS_DEFAULT_REGION?.trim();
+  // BEDROCK_REGION first: on Lambda AWS_REGION is reserved and names the function's own region.
+  const region = process.env.BEDROCK_REGION?.trim() || process.env.AWS_REGION?.trim() || process.env.AWS_DEFAULT_REGION?.trim();
   return modelId && region ? { modelId, region } : null;
 }
 

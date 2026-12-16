@@ -1,6 +1,8 @@
 generator client {
   provider = "prisma-client-js"
   output   = "../node_modules/@logiwise/prisma"
+  // "native" for this machine; linux-arm64-openssl-3.0.x for the Lambda function (Node 24, arm64).
+  binaryTargets = ["native", "linux-arm64-openssl-3.0.x"]
 }
 
 datasource db {
