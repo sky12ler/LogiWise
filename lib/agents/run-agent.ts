@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { bedrockConfig, converse as liveConverse, type BedrockConfig, type Converse } from "../ai/bedrock";
+import { bedrockConfig, converse as liveConverse, type Attachment, type BedrockConfig, type Converse } from "../ai/bedrock";
 
 /**
  * A Nova agent: one prompt, one output schema, and a finalize step that removes anything the rules do not allow.
@@ -15,6 +15,8 @@ export type AgentDefinition<Input, Raw, Final> = {
   timeoutMs: number;
   system: (input: Input) => string;
   user: (input: Input) => string;
+  /** Files sent with the question, such as an uploaded quotation. */
+  attachments?: (input: Input) => Attachment[];
   finalize: (raw: Raw, input: Input) => Final;
 };
 
@@ -55,7 +57,7 @@ export async function runAgent<Input, Raw, Final>(
   let response;
   try {
     response = await call(config, {
-      system: agent.system(input), user: agent.user(input),
+      system: agent.system(input), user: agent.user(input), attachments: agent.attachments?.(input),
       maxTokens: agent.maxTokens, temperature: agent.temperature, timeoutMs: agent.timeoutMs, signal,
       tool: { name: agent.name, description: agent.description, schema: toolSchema(agent.schema) },
     });

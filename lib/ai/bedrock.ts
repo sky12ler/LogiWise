@@ -29,9 +29,15 @@ function client(region: string) {
   return existing;
 }
 
+/** A file the model reads with the question. PDFs are read as text plus their images; images are read visually. */
+export type Attachment =
+  | { kind: "document"; format: "pdf"; bytes: Uint8Array }
+  | { kind: "image"; format: "png" | "jpeg"; bytes: Uint8Array };
+
 export type ConverseRequest = {
   system: string;
   user: string;
+  attachments?: Attachment[];
   maxTokens: number;
   temperature: number;
   timeoutMs: number;
@@ -55,7 +61,13 @@ export const converse: Converse = async (config, request) => {
   const input: ConverseCommandInput = {
     modelId: config.modelId,
     system: [{ text: request.system }],
-    messages: [{ role: "user", content: [{ text: request.user }] }],
+    messages: [{ role: "user", content: [
+      // Bedrock requires a fixed, plain document name; the uploaded file name is never sent to the model.
+      ...(request.attachments ?? []).map((file, index) => file.kind === "document"
+        ? { document: { format: file.format, name: `document ${index + 1}`, source: { bytes: file.bytes } } }
+        : { image: { format: file.format, source: { bytes: file.bytes } } }),
+      { text: request.user },
+    ] }],
     inferenceConfig: { maxTokens: request.maxTokens, temperature: request.temperature },
     ...(request.tool ? {
       toolConfig: {

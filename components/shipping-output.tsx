@@ -4,8 +4,53 @@ import { moneyMYR } from "@/lib/order-business";
 import type { CourierSuitability } from "@/lib/analysis-output";
 import type { QuotationAnalysis } from "@/lib/quotation-analysis";
 import { quotationSummary } from "@/lib/quotation-analysis";
+import type { AiReading } from "@/lib/quotation-reviews";
 import type { ReactNode } from "react";
 import { Badge, Button } from "./ui";
+
+const readLabels: Record<string, string> = {
+  reference: "Reference", quotationDate: "Quotation date", validUntil: "Valid until", origin: "Origin", destination: "Destination",
+  shipmentType: "Parcel type", servicePreference: "Service preference", weightKg: "Weight (kg)", dimensionsCm: "Dimensions (cm)",
+  budgetRM: "Budget (RM)", deadlineDays: "Delivery deadline (days)",
+};
+
+/**
+ * An AI-read quotation before the seller accepts it: every value next to the text it came from.
+ * Nothing is recommended until the seller confirms.
+ */
+export function AiReadingReview({ reading, busy, confirm, discard, readOnly = false }: { reading: AiReading; busy: boolean; confirm?: () => void; discard?: () => void; readOnly?: boolean }) {
+  const fields = Object.entries(reading.fields);
+  return <section className="space-y-3 rounded-xl border border-purple-200 bg-purple-50 p-4" aria-labelledby={readOnly ? undefined : "ai-reading-title"}>
+    {!readOnly && <><div className="flex flex-wrap items-center justify-between gap-2">
+      <h4 id="ai-reading-title" className="font-black">Check what AI read from your {reading.fileKind === "image" ? "photo" : "PDF"}</h4>
+      <Badge tone="purple">Read by AI · not confirmed</Badge>
+    </div>
+    <p className="text-sm">Amazon Nova read this quotation. Compare each value with the quoted text and your document. Only confirm values you can see in the document yourself: hidden text can fool the AI. After you confirm, LogiWise rules check the totals, budget and deadline and compare the couriers.</p></>}
+    {reading.flagged.length > 0 && <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900">
+      <p className="font-bold">Suspicious text found. Check this document carefully, or discard it.</p>
+      <ul className="mt-1 list-disc pl-5">{reading.flagged.map((entry) => <li key={entry}>&ldquo;{entry}&rdquo;</li>)}</ul>
+    </div>}
+    {reading.warnings.length > 0 && <ul className="list-disc space-y-0.5 pl-5 text-sm text-orange-900">{reading.warnings.map((entry) => <li key={entry}>{entry}</li>)}</ul>}
+    {fields.length > 0 && <div className="overflow-x-auto"><table className="w-full text-left text-sm">
+      <thead><tr className="text-xs uppercase text-slate-600"><th className="py-1 pr-3">Detail</th><th className="py-1 pr-3">AI read</th><th className="py-1">From the document</th></tr></thead>
+      <tbody className="divide-y divide-purple-100">{fields.map(([key, { value, quote }]) => <tr key={key} className="align-top">
+        <td className="py-1.5 pr-3 font-semibold">{readLabels[key] ?? key}</td><td className="py-1.5 pr-3">{value}</td><td className="py-1.5 italic text-slate-700">&ldquo;{quote}&rdquo;</td>
+      </tr>)}</tbody></table></div>}
+    <div className="overflow-x-auto"><table className="w-full text-left text-sm">
+      <thead><tr className="text-xs uppercase text-slate-600"><th className="py-1 pr-3">Courier</th><th className="py-1 pr-3">Base</th><th className="py-1 pr-3">Fees</th><th className="py-1 pr-3">Total</th><th className="py-1 pr-3">Days</th><th className="py-1">From the document</th></tr></thead>
+      <tbody className="divide-y divide-purple-100">{reading.couriers.map((row) => <tr key={`${row.courier}-${row.quote}`} className="align-top">
+        <td className="py-1.5 pr-3 font-semibold">{row.courier}{row.restrictions && <span className="block text-xs font-normal text-slate-600">{row.restrictions}</span>}</td>
+        <td className="py-1.5 pr-3">{moneyMYR(Math.round(row.baseRM * 100))}</td><td className="py-1.5 pr-3">{moneyMYR(Math.round(row.feesRM * 100))}</td>
+        <td className="py-1.5 pr-3">{moneyMYR(Math.round(row.totalRM * 100))}</td><td className="py-1.5 pr-3">{row.minDays === row.maxDays ? row.maxDays : `${row.minDays}–${row.maxDays}`}</td>
+        <td className="py-1.5 italic text-slate-700">&ldquo;{row.quote}&rdquo;</td>
+      </tr>)}</tbody></table>
+      {!reading.couriers.length && <p className="text-sm">No courier prices were read.</p>}</div>
+    {!readOnly && <div className="flex flex-wrap gap-2">
+      <Button disabled={busy || !reading.couriers.length} onClick={confirm}>The values match my document</Button>
+      <Button variant="secondary" disabled={busy} onClick={discard}>Discard and upload again</Button>
+    </div>}
+  </section>;
+}
 
 export const verificationLabels = { VERIFIED: "Ready for Review", NEEDS_CLARIFICATION: "Needs Clarification", REQUIRES_REVIEW: "Requires Review" } as const;
 

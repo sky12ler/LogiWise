@@ -13,11 +13,12 @@ import { AiAnalysis, BusinessFields, CustomerDraftDialog, DecisionBrief, type Qu
 import { compareBusinessPriority } from "@/lib/business-priority";
 import { phaseLabels, sellerQueueRow, type QueuePhase } from "@/lib/seller-queue";
 import { Badge, Button, Empty, focusSection } from "./ui";
+import { formatDate } from "@/lib/utils";
 import { HeaderContext } from "./header-context";
 import { useAssistantRecord } from "./assistant-workspace";
 import type { OrderAnalysis } from "@/lib/sme-orders";
 import type { quotationReview } from "@/lib/quotation-reviews";
-import { EvidenceFields, QuotationOutput, verificationLabels } from "./shipping-output";
+import { AiReadingReview, EvidenceFields, QuotationOutput, verificationLabels } from "./shipping-output";
 import { ShipmentBoard } from "./shipment-lifecycle";
 import { NextStep } from "./next-step";
 import { AiCaseAnalysis } from "./ai-insight";
@@ -205,6 +206,17 @@ export function ShippingOperations({ navigation }: { navigation: WorkspaceNaviga
     showQuotation(await request("/api/upload/pdf", { method: "POST", body }));
     await loadQuotationHistory();
   });
+  // The seller accepts the AI-read values (they now go to the rules), or throws the reading away.
+  const confirmReading = () => run(async () => {
+    if (!pdf) return;
+    showQuotation(await request(`/api/upload/pdf?id=${encodeURIComponent(pdf.analysis.id)}&action=confirm`, { method: "PATCH" }));
+    await loadQuotationHistory();
+  });
+  const discardReading = () => run(async () => {
+    if (!pdf) return;
+    await request(`/api/upload/pdf?id=${encodeURIComponent(pdf.analysis.id)}`, { method: "DELETE" });
+    setPdf(null); navigate({ view: "orders" });
+  });
   const clarify = (fields: FormData) => run(async () => {
     if (!pdf) return;
     const data = Object.fromEntries([...fields].filter(([, value]) => typeof value === "string" && value.trim()));
@@ -307,7 +319,7 @@ export function ShippingOperations({ navigation }: { navigation: WorkspaceNaviga
       <div className="flex flex-wrap items-center gap-2">
         <Button disabled={busy} onClick={() => setAdding(!adding)}><Plus className="h-4 w-4" /> Quick order</Button>
         <label className="upload-control"><FileUp className="h-4 w-4" /> Upload order CSV<input className="sr-only" type="file" accept=".csv,text/csv" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; if (file) void previewCsv(file); event.target.value = ""; }} /></label>
-        <label className="upload-control"><FileUp className="h-4 w-4" /> Upload quotation PDF<input className="sr-only" type="file" accept=".pdf,application/pdf" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadPdf(file); event.target.value = ""; }} /></label>
+        <label className="upload-control"><FileUp className="h-4 w-4" /> Upload quotation (PDF or photo)<input className="sr-only" type="file" accept=".pdf,application/pdf,.png,.jpg,.jpeg,image/png,image/jpeg" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadPdf(file); event.target.value = ""; }} /></label>
       </div>
       <details className="text-sm"><summary className="cursor-pointer font-semibold">Developer / Demo Test Data</summary><div className="mt-2 flex flex-wrap gap-2">
         <Button disabled={busy} variant="secondary" onClick={() => importOrders("DEMO_API")}><RefreshCw className="h-4 w-4" /> Sync demo store orders</Button>
@@ -381,8 +393,12 @@ export function ShippingOperations({ navigation }: { navigation: WorkspaceNaviga
       importTracking={() => importTrackingDemo(order)} busy={busy} error={error} notice={notice} />}
     {shownPdf && <section id="shipping-decisions" className="card scroll-mt-24 space-y-3 p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="break-words text-xl font-black">Quotation analysis</h3><Button variant="ghost" onClick={() => { setPdf(null); navigate({ view: "shipping-decisions" }); }}>Close quotation</Button></div>
-      <QuotationOutput analysis={shownPdf.analysis} busy={busy} clarify={clarify} />
-      <details className="text-sm"><summary className="cursor-pointer font-bold">Extracted source text</summary><pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-words bg-slate-50 p-3">{shownPdf.text || "No selectable text found."}</pre></details>
+      {shownPdf.ai && !shownPdf.ai.confirmedAt ? <AiReadingReview reading={shownPdf.ai} busy={busy} confirm={confirmReading} discard={discardReading} /> : <>
+        {shownPdf.ai && <p className="text-sm text-slate-600"><Badge tone="purple">Read by AI</Badge> Values read by Amazon Nova and confirmed by you{shownPdf.ai.confirmedAt ? ` on ${formatDate(shownPdf.ai.confirmedAt)}` : ""}. The checks below are LogiWise rules.</p>}
+        <QuotationOutput analysis={shownPdf.analysis} busy={busy} clarify={clarify} />
+        {shownPdf.ai && <details className="text-sm"><summary className="cursor-pointer font-bold">Where each value came from</summary><div className="mt-2"><AiReadingReview reading={shownPdf.ai} busy readOnly /></div></details>}
+        <details className="text-sm"><summary className="cursor-pointer font-bold">{shownPdf.ai ? "Values passed to the rules" : "Extracted source text"}</summary><pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-words bg-slate-50 p-3">{shownPdf.text || "No selectable text found."}</pre></details>
+      </>}
     </section>}
     {route.view === "activity" && <>
     {quoteHistory.length > 0 && <details className="card p-5"><summary className="cursor-pointer font-black">Quotation history</summary><ul className="mt-2 divide-y">

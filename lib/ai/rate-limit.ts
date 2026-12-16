@@ -5,6 +5,8 @@
 const windows = new Map<string, number[]>();
 
 export const aiLimit = { requests: 10, windowMs: 60_000 };
+/** Quotation uploads per visitor, AI-read or not: each can cost a Bedrock call or a PDF parse. */
+export const uploadLimit = { requests: 6, windowMs: 60_000 };
 
 /**
  * The visitor's address. Behind CloudFront this is CloudFront-Viewer-Address ("ip:port"), which CloudFront sets itself;
