@@ -4,6 +4,16 @@ Ship Smarter. Resolve Faster. Grow Stronger.
 
 LogiWise runs two independent logistics workflows. HappyMart Store uses **Shipping Promise & Profit Protection** to check dispatch readiness, customer commitments and estimated order contribution. SwiftTrack Logistics manages its own incident queue and recovery actions. Admin can review summaries and audit activity for both demo organisations.
 
+## Why AI
+
+Shipping quotations, orders and incident reports arrive in different formats, with unclear, missing or conflicting information. Fixed rules can calculate profit and check deadlines, but they cannot read these well. So each part does what it is good at:
+
+- **AI (Amazon Bedrock)** reads PDF quotations, suggests an incident's category, explains cases in plain language, answers questions and drafts customer emails.
+- **Business rules** calculate profit, check deadlines, courier limits and vehicle capacity, set incident priority and rank couriers.
+- **A person** approves every important action.
+
+**Why Amazon Bedrock:** it gives us a choice of models and Guardrails without running our own AI servers, and it works with AWS permissions and monitoring.
+
 ## Run locally
 
 Use Node.js 20.9+ and npm. In PowerShell:
@@ -52,6 +62,7 @@ flowchart LR
 - The app's AWS role allows only Nova 2 Lite, the LogiWise Guardrail, the `evidence/` folder, its own SSM settings and its own logs (kept 7 days).
 - Limits on Lambda: uploads of 4 MB, and 29 s per request (the quotation reader stops at 25 s).
 - The app is an unauthenticated prototype: use synthetic demo records only.
+- Deployment uses temporary AWS SSO credentials, with no long-lived access keys. The AWS resources are planned for removal on 31 December 2026.
 
 How to deploy, back up, restore and switch back to EC2: [REDEPLOY.md](REDEPLOY.md).
 ## V6 workspace navigation
@@ -131,7 +142,7 @@ Set `AI_PROVIDER=bedrock`, `AWS_REGION`, and `BEDROCK_MODEL_ID` on the Next.js s
 
 When enabled, Bedrock receives the message, recent user questions for the same record or general topic, and the selected record's server-verified evidence summary. The assistant offers guidance. The existing workflow controls remain responsible for recording approvals and actions.
 
-Model: `global.amazon.nova-2-lite-v1:0`. Why: [one reason, from the five tests]. See [docs/model-choice.md](docs/model-choice.md).
+Model: `global.amazon.nova-2-lite-v1:0`. Why: good enough on our 5 inputs, faster on 4 of 5, and about one third of the cost of Claude Haiku 4.5, which gave the better answer on 3 of 5. See [docs/model-choice.md](docs/model-choice.md).
 
 ## Contribution and decision evidence
 
