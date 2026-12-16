@@ -31,26 +31,29 @@ V7 adds condition-based incident recovery, covering 18 categories, an action mat
 
 ## Run the demo on AWS
 
-The public demo runs at **https://dwq7sfd64fy2i.cloudfront.net**. It is one EC2 server behind CloudFront. The database is a SQLite file on the server, and AI features call Amazon Bedrock (Nova 2 Lite) through a Bedrock Guardrail.
+The public demo runs at **https://dwq7sfd64fy2i.cloudfront.net**. Since 2026-12-16 it runs on AWS Lambda behind CloudFront and API Gateway (ap-southeast-5, Malaysia). The data is in a Turso (libSQL) database in Singapore, evidence files are in a private S3 folder, and AI features call Amazon Bedrock (Nova 2 Lite) through a Bedrock Guardrail. The earlier EC2 server is stopped and kept for switching back.
 
 ```mermaid
 flowchart LR
-  user([User browser]) -->|HTTPS| cf[CloudFront]
-  cf -->|HTTP, port 3000 only from CloudFront| ec2["EC2 t4g.small<br/>Next.js app + SQLite (prisma/dev.db)"]
-  ec2 -->|Converse API| bedrock["Amazon Bedrock<br/>Nova 2 Lite + Guardrail"]
-  ec2 -->|backups every 6 hours| s3[(S3 bucket<br/>deploy packages and backups)]
-  ec2 -->|settings and secrets| ssm[SSM Parameter Store]
+  user([User browser]) -->|HTTPS| cf["CloudFront + WAF<br/>caches /_next/static/* only"]
+  cf -->|HTTPS + secret header| apigw["API Gateway REST API<br/>stage prod, 50 req/s"]
+  apigw --> lambda["Lambda logiwise-live<br/>Next.js, arm64, 2048 MB"]
+  lambda -->|libSQL over HTTPS| turso[("Turso logiwise-live<br/>Singapore")]
+  lambda -->|Converse API| bedrock["Amazon Bedrock<br/>Nova 2 Lite + Guardrail"]
+  lambda -->|evidence files| s3[(S3 bucket<br/>evidence/ and backups/)]
+  lambda -->|secrets at start| ssm[SSM Parameter Store]
+  backup["Lambda logiwise-live-backup<br/>every 6 hours"] -->|read| turso
+  backup -->|backups/turso-live-*.json.gz| s3
 ```
 
-- CloudFront gives HTTPS and is the only way in: the security group accepts port 3000 from CloudFront's address list only, and there is no SSH.
-- The server reads its Gmail settings from SSM Parameter Store and uploads a database backup to S3 every 6 hours.
-- The server's AWS role allows only Nova 2 Lite, the LogiWise Guardrail, the S3 bucket and the `/logiwise/` settings.
+- CloudFront gives HTTPS and keeps the WAF (`logiwise-waf`, 300 requests per 5 minutes per IP). It adds a secret `x-origin-verify` header; the app (`proxy.ts`) refuses requests without it, so calling API Gateway directly returns 403.
+- Secrets (Turso token, origin secret, Gmail settings) are SecureString parameters in SSM. `lambda/start.mjs` loads them when a Lambda environment starts; they are never in the code package or logs.
+- A small warmer calls the home page 3 times in parallel every 5 minutes so visitors rarely wait for a cold start.
+- The app's AWS role allows only Nova 2 Lite, the LogiWise Guardrail, the `evidence/` folder, its own SSM settings and its own logs (kept 7 days).
+- Limits on Lambda: uploads of 4 MB, and 29 s per request (the quotation reader stops at 25 s).
 - The app is an unauthenticated prototype: use synthetic demo records only.
 
-How to update, back up, restore and roll back the server: [REDEPLOY.md](REDEPLOY.md).
-
-The repository still supports a hosted libSQL (Turso) database through `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` and `npm run db:setup:hosted`, but the AWS demo does not use it.
-
+How to deploy, back up, restore and switch back to EC2: [REDEPLOY.md](REDEPLOY.md).
 ## V6 workspace navigation
 
 | Workspace | Destinations |
@@ -64,7 +67,7 @@ For a short walkthrough, try **Promise vs Profit** to compare the RM27 and RM20 
 
 Use **Help → Restart Guided Tour** to replay the six steps for the current role. [V6 team user manual (PDF)](public/docs/logiwise-v6-team-user-manual.pdf) · [Editable manual](docs/logiwise-v6-team-user-manual.html) · [V6 delivery report](docs/v6-delivery.md)
 
-Case evidence attachments support JPEG, PNG and PDF of up to 4 MB. Their metadata is saved in the database, and attachment bytes are stored under the ignored local `.logiwise-evidence/` directory. Keep that directory with the local database for a complete backup. Customer messages open as drafts. Claims actions produce review records.
+Case evidence attachments support JPEG, PNG and PDF of up to 4 MB. Their metadata is saved in the database. Locally the files are stored under the ignored `.logiwise-evidence/` directory (keep it with the local database for a complete backup); on AWS they are stored in the private S3 bucket when `EVIDENCE_BUCKET` is set. Customer messages open as drafts. Claims actions produce review records.
 
 ## CSV imports
 
