@@ -11,6 +11,7 @@ import { moneyMYR, readBusiness, type BusinessAssessment } from "@/lib/order-bus
 import { formatMoney } from "@/lib/utils";
 import { AiAnalysis, BusinessFields, CustomerDraftDialog, DecisionBrief, type QuoteOption, type SellerDecision } from "./promise-profit";
 import { compareBusinessPriority } from "@/lib/business-priority";
+import type { DraftNotice } from "@/lib/customer-email-draft";
 import { phaseLabels, sellerQueueRow, type QueuePhase } from "@/lib/seller-queue";
 import { Badge, Button, Empty, focusSection } from "./ui";
 import { formatDate } from "@/lib/utils";
@@ -239,10 +240,10 @@ export function ShippingOperations({ navigation }: { navigation: WorkspaceNaviga
     if (!order) return;
     const approved = ["SELECT_SERVICE", "REVISE_COMMITMENT", "ACCEPT_SOURCE_COMMITMENT", "HOLD", "RELEASE", "APPROVE_READINESS", "BOOK", "VERIFY_BOOKING", "REQUEST_COURIER", "ESCALATE", "APPROVE_BUDGET_EXCEPTION", "APPROVE_DECISION", "CANCEL_BOOKING"].includes(action) || Boolean(fields?.override);
     if (approved && !options.confirmed && !window.confirm(`Confirm ${label(action).toLowerCase()} for ${order.orderNumber}${action === "ACCEPT_SOURCE_COMMITMENT" ? ` using marketplace date ${value}` : ""}?`)) return;
-    let result: { order: Order; options?: QuoteOption[] } | undefined;
+    let result: { order: Order; options?: QuoteOption[]; draft?: DraftNotice } | undefined;
     await run(async () => {
       try {
-        const updated = await request<{ order: Order; options?: QuoteOption[] }>(`/api/orders/${order.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, value, fields, approved }) });
+        const updated = await request<{ order: Order; options?: QuoteOption[]; draft?: DraftNotice }>(`/api/orders/${order.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, value, fields, approved }) });
         result = updated;
         setOrders((current) => current.map((item) => item.id === order.id ? updated.order : item));
         if (action === "BOOK" || action === "CONFIRM_BOOKING") setStage(3);

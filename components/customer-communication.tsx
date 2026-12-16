@@ -3,6 +3,7 @@
 import { LoaderCircle, Mail, MessageCircle, Phone, Sparkles, CheckCircle2, CircleCheckBig, Copy } from "lucide-react";
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { communicationDetails, type Communication } from "@/lib/customer-communication";
+import type { DraftNotice } from "@/lib/customer-email-draft";
 import { markGmailSignedOut, requestGmailSignIn, useGmailStatus } from "./gmail-sign-in";
 import { Badge, Button } from "./ui";
 
@@ -23,6 +24,16 @@ export function DraftWorkspace({ children }: { children: ReactNode }) {
   return <DraftCache.Provider value={drafts}>{children}</DraftCache.Provider>;
 }
 
+/** "AI draft: check before sending" or "Standard template used", with the reason the AI draft was not used. */
+export function DraftSourceNote({ draft }: { draft: DraftNotice }) {
+  const reason = draft.reason === "REJECTED" ? `The AI draft failed a safety check: ${draft.detail?.[0] ?? ""}`
+    : draft.reason === "AI_OFF" ? "Live AI is off." : draft.reason === "RATE_LIMITED" ? draft.detail?.[0]
+      : draft.reason === "TIMEOUT" ? "The AI draft took too long." : draft.reason ? "The AI draft was unavailable." : "";
+  return <div role="status" className={`rounded-lg border p-2 text-sm ${draft.source === "AI" ? "border-amber-300 bg-amber-50 text-amber-900" : "border-slate-200 bg-slate-50 text-slate-700"}`}>
+    <b>{draft.notice}</b>{reason ? <span className="block text-xs">{reason}</span> : null}
+  </div>;
+}
+
 const time = (value: string) => new Date(value).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
 /**
@@ -31,7 +42,7 @@ const time = (value: string) => new Date(value).toLocaleString([], { day: "numer
  */
 export function CustomerCommunicationPanel({ workspace, id, initialDetails, initialMessage, subject, busy, readonly, generate, onChanged, finish }: {
   workspace: "SME" | "LOGISTICS"; id: string; initialDetails: unknown; initialMessage: string; subject: string;
-  busy: boolean; readonly?: boolean; generate: (clarification?: boolean) => Promise<{ details: unknown; message: string } | undefined>; onChanged?: () => Promise<unknown>;
+  busy: boolean; readonly?: boolean; generate: (clarification?: boolean) => Promise<{ details: unknown; message: string; draft?: DraftNotice } | undefined>; onChanged?: () => Promise<unknown>;
   finish?: FinishStep;
 }) {
   const cache = useContext(DraftCache);
@@ -45,6 +56,8 @@ export function CustomerCommunicationPanel({ workspace, id, initialDetails, init
   const [fields, setFields] = useState(() => cache?.get(cacheKey) ?? toFields(incoming, initialMessage));
   const [status, setStatus] = useState<{ error?: string; message?: string }>({});
   const [running, setRunning] = useState<Running | null>(null);
+  // Where the last generated reply came from: an AI draft to check, or the standard template.
+  const [draftSource, setDraftSource] = useState<DraftNotice | null>(null);
   const gmail = useGmailStatus();
   const dirty = JSON.stringify(fields) !== JSON.stringify(toFields(details, saved));
   if (source !== incomingKey) {
@@ -100,6 +113,7 @@ export function CustomerCommunicationPanel({ workspace, id, initialDetails, init
       setFields({ ...toFields(generated, current.message), email: fields.email, phone: fields.phone, verified: fields.verified });
       setSaved(current.message);
       setDetails(generated);
+      setDraftSource(current.draft ?? null);
       setStatus({ message: "Reply generated. Edit it if needed, then save & approve or send." });
     });
   };
@@ -185,6 +199,7 @@ export function CustomerCommunicationPanel({ workspace, id, initialDetails, init
         {sentNow ? "Sent via Gmail" : details.approvedFingerprint && !dirty ? "Approved" : dirty ? "Unsaved changes" : "Draft"}
       </Badge>
     </div>
+    {draftSource && <DraftSourceNote draft={draftSource} />}
     <label className="block"><span className="label">Subject</span><input className="field" maxLength={140} value={fields.subject} readOnly={readonly} onChange={(event) => patch("subject", event.target.value)} /></label>
     <label className="block"><span className="label">Message</span><textarea className="field min-h-40" value={fields.message} maxLength={4000} readOnly={readonly} onChange={(event) => patch("message", event.target.value)} /></label>
     <div className="grid gap-2 sm:grid-cols-2">

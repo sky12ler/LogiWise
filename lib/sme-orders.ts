@@ -12,6 +12,8 @@ import { rateBenchmark } from "./rate-benchmark";
 import { orderSourceInput, readOrderSources, sourceIdentity, verifyOrderSources } from "./order-source-verification";
 import { businessPriority } from "./business-priority";
 import { communicationDetails, customerUpdateState } from "./customer-communication";
+import { smeEmailFacts, withSignOff } from "./agents/customer-email";
+import { draftNotice, sameFacts, templateDraft, type DraftNotice, type EmailDraftOutcome } from "./customer-email-draft";
 
 const actor = "HappyMart Store demo seller";
 export const orderInclude = {
@@ -464,9 +466,23 @@ export const orderActionSchema = z.object({
   value: z.string().trim().max(4000).optional(), fields: z.unknown().optional(),
 });
 
-export async function applyOrderAction(id: string, input: z.infer<typeof orderActionSchema>) {
+/** The customer-safe facts for the AI email about this order (no costs, profit or notes). */
+export function orderEmailFacts(order: SavedOrder, now: Date) {
+  const promise = verifiedBusiness(order, now).promise;
+  const decision = order.decisions.find(({ state, kind }) => state === "CONFIRMED" && ["KEEP_SERVICE", "SELECT_SERVICE"].includes(kind)) ?? null;
+  return smeEmailFacts({ orderNumber: order.orderNumber, bookingState: order.bookingState, lifecycle: shipmentLifecycle(order, promise, now), promise, decision, now });
+}
+
+export async function loadOrderEmailFacts(id: string) {
+  const org = await smeOrganisation();
+  const order = await db.smeOrder.findFirst({ where: { id, organisationId: org.id }, include: orderInclude });
+  return order ? orderEmailFacts(order, new Date()) : null;
+}
+
+export async function applyOrderAction(id: string, input: z.infer<typeof orderActionSchema>, extra: { emailDraft?: EmailDraftOutcome | null } = {}) {
   const org = await smeOrganisation();
   const { action, approved, value, fields } = input;
+  let draft: DraftNotice | null = null;
   return db.$transaction(async (tx) => {
     const order = await tx.smeOrder.findFirstOrThrow({ where: { id, organisationId: org.id }, include: orderInclude });
     const actorApproval = ["SELECT_SERVICE", "REVISE_COMMITMENT", "ACCEPT_SOURCE_COMMITMENT", "HOLD", "RELEASE", "APPROVE_READINESS", "BOOK", "VERIFY_BOOKING", "REQUEST_COURIER", "ESCALATE", "APPROVE_BUDGET_EXCEPTION", "APPROVE_DECISION", "CANCEL_BOOKING"].includes(action);
@@ -631,7 +647,17 @@ export async function applyOrderAction(id: string, input: z.infer<typeof orderAc
       });
       detail = `Revision requested for manual review: ${value}`;
     }
-    if (action === "DRAFT_CUSTOMER") {
+    if (action === "DRAFT_CUSTOMER" && value !== "CLARIFICATION") {
+      draft = draftNotice(extra.emailDraft ?? templateDraft("MODEL_ERROR", ["The order could not be loaded for an AI draft."]));
+    }
+    if (action === "DRAFT_CUSTOMER" && value !== "CLARIFICATION" && extra.emailDraft?.source === "AI") {
+      // The AI body was written before this transaction. Save it only if the facts it was written from are unchanged.
+      if (!sameFacts(orderEmailFacts(order, now), extra.emailDraft.facts)) {
+        return fail("The order changed while the AI draft was being written. Nothing was saved. Click Generate reply again.");
+      }
+      next.customerDraft = withSignOff(extra.emailDraft.body, "HappyMart Store");
+      detail = "Generated customer draft with AI. It has not been sent.";
+    } else if (action === "DRAFT_CUSTOMER") {
       const promise = beforeBusiness.promise;
       const tracking = shipmentLifecycle(order, promise, now);
       // Same email layout as the logistics customer draft: greeting, short paragraphs, sign-off.
@@ -848,6 +874,6 @@ export async function applyOrderAction(id: string, input: z.infer<typeof orderAc
         newState: JSON.stringify({ ...check, bookingState, courier, detail, business: businessAssessment, financialReview: next.financialReview, previousShippingCents: oldQuote.success ? Math.round(oldQuote.data.total * 100) : null, currentShippingCents: newQuote.success ? Math.round(newQuote.data.total * 100) : null }),
       },
     });
-    return { order: { ...updated, analysis: orderAnalysis(updated, now, action === "COMPARE") }, options } as const;
+    return { order: { ...updated, analysis: orderAnalysis(updated, now, action === "COMPARE") }, options, ...(draft ? { draft } : {}) } as const;
   });
 }

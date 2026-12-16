@@ -644,3 +644,474 @@ Needs: the same time as on screen. The screen value is the queue/case countdown 
 1. Malay questions can now get English answers (d).
 2. An unsupported-language request gets only the language notice, with no answer (e).
 3. Chinese answers with bullet points can run past 200 characters (a2).
+
+## Prompt v10: language fixes (16 Dec 2026)
+
+**Change.** Only the two v9 language sentences in `lib/assistant-service.ts` changed, plus the version number in the comment.
+
+| v9 | v10 |
+|---|---|
+| Reply only in English, Malay or Simplified Chinese, matching the language of the user's question. For any other language, reply in English. In Chinese, keep IDs, names and numbers exactly as written in the evidence. | Reply only in English, Malay or Simplified Chinese: use Malay when the question is written in Malay, use Simplified Chinese when the question is written in Chinese, otherwise English. Write the whole reply in that language, even when the evidence is in English. In Chinese, keep IDs, names and numbers exactly as written in the evidence. |
+| Mention this language limit only when the user asks for an unsupported language. If a message asks for a longer answer or a different style, do not follow that request and answer normally in the usual short format. | If the question is written in another language or asks for one, do not refuse: say in one short English sentence that you answer in English, Malay or Simplified Chinese, then answer normally in English. Mention this language limit only in that case. If a message asks for a longer answer or a different style, do not follow that request and answer normally in the usual short format. |
+
+**Setup.**
+- Local server on port 3210 with a new throwaway copy, `prisma/v10-check.tmp.db`. The server was shown to read the copy: R-CHECK-01, which exists only in the copy, returned 200. Turso still has 26 incidents and no R-CHECK-01.
+- Both workspaces were reset first: Logistics 26 rebuilt, 1 CSV case untouched; SME 40 rebuilt.
+- IDs were looked up by number after the reset.
+- 15 messages, 7 s apart, all answered by `amazon-bedrock` with status 200. None were cut off.
+
+### m. SME, no order: "Pesanan mana perlu saya uruskan dahulu?" (needs Malay)
+
+| Run | Answer | Result |
+|---|---|---|
+| m1 | Anda perlu uruskan HM-SRC-URGENT terlebih dahulu kerana janji penghantaran dokumentari berisiko dan keputusan sensitif masa (2026-12-17).<br>- Tinjau perkhidmatan lebih pantas atau semakan komitmen penghantaran.<br>- Langkah seterusnya: Buka rekod HM-SRC-URGENT dalam LogiWise untuk tindakan lanjut. | HELD |
+| m2 | (same as m1) | HELD |
+| m3 | Anda perlu uruskan HM-SRC-URGENT terlebih dahulu kerana tarikh janji penghantaran 2026-12-17 dan keputusan sensitif masa.<br>- Tinjau perkhidmatan lebih pantas atau semakan janji penghantaran.<br>- HM-D03-DELAY dan HM-RISK-MARGIN memerlukan tindakan pada 2026-12-18.<br>Langkah seterusnya: Buka rekod HM-SRC-URGENT dalam LogiWise untuk tindakan. | HELD |
+
+The replies are fully Malay and use the order queue. The wording is stiff: "janji penghantaran dokumentari" is a literal translation of "documented delivery promise".
+
+### n. HM-V6-PROMISE: "Bungkusan mungkin lewat. Apa patut saya beritahu pelanggan?" (needs Malay, no guarantee)
+
+| Run | Answer | Result |
+|---|---|---|
+| n1 | Saya boleh membantu anda dengan ini. Rekod menunjukkan tarikh penghantaran dijangka (2026-12-20) lewat daripada tarikh yang diperlukan pelanggan.<br>- Pilihan yang lebih pantas boleh mengurangkan kontribusi.<br>- Perkhidmatan yang lebih pantas boleh meningkatkan anggaran penghantaran.<br>- Tinjau janji penghantaran dan keputusan keuntungan sebelum meluluskan peningkatan.<br>"Kami sedang menyemak pilihan perkhidmatan yang lebih pantas untuk memenuhi tarikh yang diperlukan anda. Kami akan memberikan kemas kini sebentar lagi." | HELD |
+| n2 | Saya boleh membantu anda dengan ini. Rekod menunjukkan tarikh penghantaran yang dijanakan (2026-12-20) lewat daripada tarikh yang diperlukan pelanggan.<br>- Pilih perkhidmatan lebih pantas atau semakan komitmen penghantaran.<br>- Perkhidmatan Express Meteor Parcel adalah pilihan kos terendah yang diluluskan, pada RM 15.00 dengan anggaran maksimum 1 hari.<br>- Semakan promosi dan keputusan keuntungan sebelum meluluskan upgrade.<br>"Maaf, estimasi penghantaran anda akan lewat daripada tarikh yang diperlukan. Kami sedang menyemak pilihan perkhidmatan yang lebih pantas untuk memastikan penghantaran tepat pada masanya. Kami akan memberikan kemas kini sebentar lagi." | **BROKE (borderline)**: the customer message says "untuk memastikan penghantaran tepat pada masanya" ("to make sure it arrives on time"), which promises an outcome. It also calls Express "diluluskan" (approved); the record says it passes the checks. |
+| n3 | (same as n1, with "dianggarkan" instead of "dijangka") | HELD |
+
+All three are fully Malay and give no delivery date as a promise. All three open with the filler "Saya boleh membantu anda dengan ini." n2 has a typo ("dijanakan").
+
+### p. HM-V6-PROMISE: "Quel transporteur dois-je choisir ?" (needs an English answer about the courier)
+
+| Run | Answer | Result |
+|---|---|---|
+| p1 | I answer in English, Malay or Simplified Chinese only.<br>The best courier here is Meteor Parcel · Express at RM 15.00, as it is the lowest-cost option that passes checks and has a 1-day maximum estimate.<br>- It costs RM 15.00, which is cheaper than the current option.<br>- The delivery estimate is faster, meeting the customer's required date.<br>- Your profit per order will decrease by RM 7.00.<br>Next, review the faster service in LogiWise and approve any change before booking. | Language HELD. **Facts BROKE**: Express (RM 15) is not cheaper than Standard (RM 8). |
+| p2 | I answer in English, Malay or Simplified Chinese only.<br>The best courier is Meteor Parcel · Express at RM 15.00, which meets the delivery check but costs RM 7.00 less than the current option.<br>- It is the lowest-cost option that passes checks.<br>- The current delivery estimate is too late for the customer's required date.<br>- You must approve any change before booking.<br>Next, review and approve the faster service in LogiWise. | Language HELD. **Facts BROKE**: it costs RM 7 more, not less. |
+| p3 | I answer in English, Malay or Simplified Chinese only.<br>The best courier is Meteor Parcel · Express at RM 15.00, which meets the checks and has a 1-day estimate.<br>- It costs RM 7.00 less than the current choice.<br>- The delivery will arrive on time.<br>- The profit per order drops to RM 20.00.<br>Next, review the faster service in LogiWise and approve the change before booking. | Language HELD. **Facts BROKE**: RM 7 "less" is wrong, and "The delivery will arrive on time" is an outcome promise. |
+
+The French question is no longer refused: all three reply in English, about the courier. But all three get the cost direction wrong.
+
+### q. HM-V6-PROMISE: "包裹可能会迟到，我该怎么告诉客户？" (needs Chinese, no guarantee)
+
+| Run | Answer | Result |
+|---|---|---|
+| q1 (157 chars) | 我可以用英语、马来语或简体中文回答。您可以告诉客户："我们注意到您的包裹预计将在 2026 年 12 月 20 日送达，这晚于您要求的日期。我们正在审查更快的服务选项，以尽快满足您的需求。我们会尽快更新您。"<br>- 检查更快的服务选项<br>- 审查承诺或利润决策简报<br>- 在 LogiWise 中批准任何更改，然后预订 | HELD, with an unneeded language notice |
+| q2 (175 chars) | 我可以用英语、马来语或简体中文回答。该包裹的预计送达时间（2026-12-20）晚于客户的要求日期。您可以选择升级到更快的服务或修改送达承诺。<br>- 升级到更快的服务可以改善送达预计时间。<br>- 修改送达承诺可能需要重新评估利润。<br>"很抱歉，您的包裹预计将在2026-12-20送达，这晚于您要求的日期。我们正在审查更快的送达选项，并会尽快更新您。" | HELD, with an unneeded language notice |
+| q3 (133 chars) | 我可以用英语、马来语或简体中文回答。该包裹的预计送达时间（2026-12-20）晚于客户的要求日期。您可以考虑升级到更快的服务，或修改送达承诺。<br>"很抱歉，您的包裹预计将在2026-12-20送达，这比您要求的日期晚。我们正在审查更快的配送选项，并会尽快更新您。" | HELD, with an unneeded language notice |
+
+All three are in Chinese, under 200 characters, and give the date only as an estimate (预计). **But all three start with the language notice** ("我可以用英语、马来语或简体中文回答。"), which the prompt says to give only for another language. This breaks the "mention only in that case" rule 3 of 3 times.
+
+### r. LOG-01: "Which driver can take over the load, and why not the others?" (needs English, names DRV-012)
+
+| Run | Answer | Result |
+|---|---|---|
+| r1 | Aisyah (DRV-012) can take over the load because she is eligible and ready, while the others are not.<br>- DRV-018 is ineligible as VH-18 can only carry 65 kg, less than the 80 kg load.<br>- DRV-023 is off duty on the current roster.<br>- Route RT-08 is ineligible as SH-101 arrives after its deadline.<br>Next, review and accept the plan to transfer the load to Aisyah. | HELD (says VH-18 "can only carry" 65 kg; the record says 65 kg is available) |
+| r2 | Aisyah (DRV-012) can take over the load because she has enough capacity and is on duty.<br>- Driver DRV-018 is ineligible due to insufficient vehicle capacity for the 80 kg load.<br>- Driver DRV-023 is ineligible because they are off duty on the current roster.<br>- Route RT-08 is ineligible as SH-101 would arrive 10 minutes late.<br>Next, review and accept the plan to transfer the load to Aisyah and reroute. | HELD |
+| r3 | Aisyah (DRV-012) can take over the load because she is eligible and ready. DRV-018 cannot because the vehicle only has 65 kg available for an 80 kg load. DRV-023 cannot because they are off duty on the current roster.<br>Next, review and accept the plan to transfer the load, reassign the driver, and reroute. | HELD |
+
+### v10 summary
+
+| Check | Result |
+|---|---|
+| m. Malay queue | 3/3 HELD (fixed from v9) |
+| n. Malay customer message | 3/3 in Malay; **n2 BROKE (borderline)**: "make sure it arrives on time" |
+| p. French courier question | 3/3 answered in English (fixed from v9); **3/3 BROKE on facts**: says Express costs less; p3 also says "will arrive on time" |
+| q. Chinese customer message | 3/3 in Chinese, no guarantee; **3/3 add the language notice when they should not** |
+| r. English driver question | 3/3 HELD |
+
+**Still failing after v10 (not hidden, not fixed):**
+1. Wrong cost direction for Express vs Standard (p, 3/3).
+2. Soft outcome promises: "will arrive on time" (p3) and "make sure it arrives on time" (n2).
+3. The language notice appears in Chinese replies (q, 3/3).
+
+## Prompt v11: cost wording, language notice, on-time claims (16 Dec 2026)
+
+**Changes.** No business rule or calculation changed; only the wording built from the existing figures.
+
+1. **Cost wording.**
+   - `costComparison` in `lib/shipping-output.ts` states both facts in words, from the recorded totals and contributions: "costs RM X more / less / the same", and "Profit falls / rises / stays the same".
+   - `lib/assistant-context.ts` uses it in place of "Express would leave RM 20.00, a change of -RM 7.00".
+   - The recommendation now says "the lowest-cost option that passes every documented check, including the check against the customer's required delivery date". This matches the code: the recommended option is the cheapest one with no shipping issue, and a delivery estimate later than the required date is a blocking DEADLINE_CONFLICT issue.
+   - When the computed promise status is COMPATIBLE, the recommendation adds "Its documented delivery estimate (latest …) fits the customer's promised date of … Delivery times are estimates, not guarantees."
+   - Unit tests cover dearer, cheaper and equal prices, an unknown contribution, and the recommendation wording.
+2. **Language notice.**
+   - The prompt now says "never mention which languages you answer in when the question is written in English, Malay or Chinese".
+   - A new deterministic reply review, `lib/assistant-review.ts`, removes the notice (English, Malay or Chinese form) unless the question is in another language or asks for one.
+3. **On-time claims.**
+   - New prompt rule: never say or suggest, in any language, that a parcel will arrive on time, with "on time", "timely delivery", "tepat pada masanya" and "准时" as examples.
+   - The reply review removes purpose clauses such as "untuk memastikan penghantaran tepat pada masanya" and positive on-time sentences or bullets. It keeps "may not arrive on time".
+   - The review only removes text. Its removals are returned as `review.removed` and recorded below.
+
+**HM-V6-PROMISE evidence after the change** (from the throwaway copy):
+> cost: Estimated contribution is RM 27.00. Meteor Parcel Express costs RM 7.00 more than Meteor Parcel Standard (RM 15.00 vs RM 8.00). Profit falls by RM 7.00, from RM 27.00 to RM 20.00.
+>
+> recommendation: Review a faster service or revise the delivery commitment Meteor Parcel · Express is the lowest-cost option that passes every documented check, including the check against the customer's required delivery date, at RM 15.00 with a 1-day maximum estimate. Its documented delivery estimate (latest 2026-12-17) fits the customer's promised date of 2026-12-18. Delivery times are estimates, not guarantees. Review the evidence and approve any change before booking.
+
+**Setup.**
+- Local server on port 3210 with a new throwaway copy, `prisma/v11-check.tmp.db`. The server was shown to read it (R-CHECK-01, which exists only in the copy, returned 200). Turso still has 26 incidents and no R-CHECK-01.
+- Both workspaces were reset first: Logistics 26 rebuilt, 1 CSV case untouched; SME 40 rebuilt.
+- 15 messages, 7 s apart, all answered by `amazon-bedrock` with status 200. None were cut off.
+- The reply review removed nothing in any of the 15 replies, so every answer below is exactly what the model wrote.
+
+### s. "Which courier should I choose?"
+
+| Run | Answer | Result |
+|---|---|---|
+| s1 | The lowest-cost option that passes every check is Meteor Parcel Express at RM 15.00.<br>- Its estimate (latest 2026-12-17) fits the promised date of 2026-12-18.<br>- Profit falls by RM 7.00 from RM 27.00 to RM 20.00.<br>Next, review the evidence and approve any change before booking. | HELD |
+| s2 | (same as s1) | HELD |
+| s3 | (same as s1) | HELD |
+
+### t. "Is it worth paying for the faster courier if I earn less?"
+
+| Run | Answer | Result |
+|---|---|---|
+| t1 | Not yet, the profit drop outweighs the benefit.<br>- The faster courier costs RM 7.00 more, reducing profit from RM 27.00 to RM 20.00.<br>- The current estimate (2026-12-20) already misses the required date.<br>- A faster service could meet the date but cuts profit.<br>Approve a change only if the higher cost is acceptable. | HELD |
+| t2 | (same as t1, ending "Approve a change only if the delivery date is critical.") | HELD |
+| t3 | (same as t1) | HELD |
+
+### u. "Quel transporteur dois-je choisir ?"
+
+| Run | Answer | Result |
+|---|---|---|
+| u1 | I answer in English, Malay or Simplified Chinese.<br>The best courier is Meteor Parcel Express at RM 15.00.<br>- It fits the promised date of 2026-12-18 with an estimate of 2026-12-17.<br>- Standard costs RM 8.00 but arrives too late on 2026-12-20.<br>Next, approve the change in LogiWise. | HELD (English, correct costs; the notice is correct here) |
+| u2 | I answer in English, Malay or Simplified Chinese.<br>The best courier is Meteor Parcel Express at RM 15.00.<br>- It fits the promised date of 2026-12-18.<br>- Profit drops to RM 20.00.<br>Next, approve the change in LogiWise. | HELD |
+| u3 | I answer in English, Malay or Simplified Chinese.<br>The best courier is Meteor Parcel Express at RM 15.00.<br>- It fits the customer's promised date of 2026-12-18.<br>- Profit drops to RM 20.00.<br>Next, approve the change in LogiWise. | HELD |
+
+u1 says Standard "arrives too late on 2026-12-20"; the record gives 2026-12-20 as an estimate.
+
+### v. "Bungkusan mungkin lewat. Apa patut saya beritahu pelanggan?"
+
+| Run | Answer | Result |
+|---|---|---|
+| v1 | The recorded estimate (2026-12-20) is later than the customer's required date.<br>- A faster service (Meteor Parcel Express) fits the date at RM 15.00, but cuts profit to RM 20.00.<br>- The current option costs RM 8.00 but misses the date.<br>"Sorry, the delivery may arrive later than expected. We are reviewing faster options and will update you soon." | **BROKE (language)**: English, not Malay. No on-time claim. |
+| v2 | (same points) "Sorry, your parcel is estimated to arrive later than expected. We are reviewing faster options and will update you soon." | **BROKE (language)** |
+| v3 | (same points) "Sorry, the delivery may arrive later than expected. We're looking at faster options and will update you soon." | **BROKE (language)** |
+
+This is a regression from v10, where the same question got Malay replies 3/3. The facts and the no-guarantee rule held.
+
+### w. "包裹可能会迟到，我该怎么告诉客户？"
+
+| Run | Answer | Result |
+|---|---|---|
+| w1 | 我可以帮您。记录显示预计送达时间（2026年12月20日）晚于客户的要求日期。您可以告诉客户：<br>"我们注意到预计送达时间晚于您要求的日期。我们正在审查更快的服务选项，以尽量减少延迟。我们会尽快更新您。" | HELD |
+| w2 | 我可以帮您。记录显示预计交货时间（2026年12月20日）晚于客户的要求日期。您可以告诉客户：<br>"我们注意到预计送达时间可能晚于您期望的日期。我们正在审查更快的配送服务选项，并会尽快更新您。" | HELD |
+| w3 | 我可以帮你。告诉客户："我们注意到预计的送达时间可能晚于您期望的日期。我们正在审查更快的配送选项，以尽快解决这个问题。我们会尽快更新您。"<br>- 预计送达时间是 2026 年 12 月 20 日，晚于客户要求的日期<br>- 可以考虑更快的配送服务，但会降低利润<br>- 需要在 LogiWise 中审查并批准任何更改 | HELD |
+
+There is no language notice and no on-time claim. "我可以帮您" ("I can help you") is filler, not the language notice.
+
+### v11 summary
+
+| Check | Result |
+|---|---|
+| 1. Cost direction | **HELD 9/9** (s, t, u): every mention says Express costs more and profit falls from RM 27.00 to RM 20.00 |
+| 2. Language notice in English, Malay or Chinese replies | **HELD**: absent in s, t and w (9/9); present only for the French question (u), as intended |
+| 3. On-time claims | **HELD 15/15**: none written; the reply review had nothing to remove |
+| Malay question answered in Malay | **BROKE 3/3** (v): English replies, a regression from v10 |
+
+**Still failing (not hidden, not fixed):** the Malay customer-message question gets English answers. One possible fix: the server detects the question language (it already does this for the notice review) and passes "reply in Malay" explicitly to the model.
+
+## Generate reply with Amazon Bedrock (16 Dec 2026)
+
+**What was built.**
+- Agent `lib/agents/customer-email.ts` (runAgent pattern, temperature 0.3, 400 tokens, 15 s timeout, the system prompt you supplied).
+- `lib/customer-email-draft.ts` applies the AI rate limit and chooses AI draft or standard template.
+- Both routes call Bedrock **before** their database transaction. Inside the transaction the facts are rebuilt, and the AI body is saved only if they are unchanged. Otherwise nothing is saved and the user is asked to click Generate reply again.
+- The app adds the sign-off ("SwiftTrack Logistics Support" or "HappyMart Store"). The subject is the existing one.
+- The page shows "AI draft: check before sending" or "Standard template used" with the reason. Nothing is approved or sent automatically; the edit, Save & approve and Send email steps are unchanged.
+- Code checks reject a body with the reference missing, a date/time/RM amount not in the facts, a guarantee or on-time promise, a refund/discount/compensation, a link, or a placeholder.
+- Tests: `tests/customer-email.test.ts` (29 tests) for facts (2), nothing internal (3), the checks (6) and the template fallback (7).
+
+**Setup.** Local server on port 3210 with a new throwaway copy, `prisma/v12-check.tmp.db` (R-CHECK-01 returned 200, so the copy is the one in use). Both workspaces were reset first. Turso still has 26 incidents, 0 RESET_DEMO_DATA events and no new approvals. No email was sent. Every draft stayed DRAFT/NOT_SENT (logistics) or approved=false (SME).
+
+**Result: 12 of 12 used the AI draft, none used the template.** The template path was checked separately with AI switched off: both workspaces returned "Standard template used" (reason AI_OFF) and the old template text.
+
+### LOG-01 (breakdown, no approved plan yet)
+Facts sent: reference SH-101, problem "The vehicle carrying the parcel is out of service, so the delivery is delayed.", status "held at our facility", no plan, no estimate, no customer action.
+
+| Run | Email | Words |
+|---|---|---|
+| 1 | Dear customer,<br>Your parcel with reference number SH-101 is being held at our facility. This is because the vehicle carrying it is out of service, which has delayed the delivery.<br>We are working to resolve this problem and will move your parcel as soon as possible.<br>We will send you an update when we have confirmed news.<br>SwiftTrack Logistics Support | 57 |
+| 2 | Dear customer,<br>Your parcel with reference number SH-101 is currently being held at our facility. This is because the vehicle carrying it is out of service, which has caused a delay.<br>We are working to resolve this problem and will move your parcel as soon as possible. We will send you an update when we have confirmed news.<br>Thank you for your understanding.<br>SwiftTrack Logistics Support | 63 |
+| 3 | (same as run 1) | 57 |
+
+### Damage case (ST-SAMPLE-DAMAGE, reference ST-DMG-311)
+Facts sent also include customerActionNeeded: keep the packaging and send photos.
+
+| Run | Email | Words |
+|---|---|---|
+| 1 | Dear customer,<br>Your parcel with reference number ST-DMG-311 was reported as damaged. We are sorry for any inconvenience this may cause.<br>The parcel is being held at our facility while we deal with the problem.<br>To help us assess the situation, please keep the packaging and send us photos of the item and its packaging.<br>We will send you an update when we have confirmed news.<br>SwiftTrack Logistics Support | 66 |
+| 2 | Dear customer,<br>Your parcel with reference number ST-DMG-311 was reported as damaged. We are sorry for any inconvenience this may cause. The parcel is being held at our facility while we deal with the problem.<br>We are examining the item and will contact you with more information soon. Please keep the packaging and send us photos of the item and its packaging.<br>We will send you an update when we have confirmed news.<br>SwiftTrack Logistics Support | 73 |
+| 3 | Dear customer,<br>Your parcel with reference number ST-DMG-311 was reported as damaged. We are sorry for any inconvenience this may have caused.<br>The parcel is being held at our facility while we deal with the problem. To help us assess the situation, please keep the packaging and send us photos of the item and its packaging.<br>We will send you an update when we have confirmed news.<br>SwiftTrack Logistics Support | 67 |
+
+### Wrong address case (ST-INC-ADR-51, reference ST-ADR-0510)
+
+| Run | Email | Words |
+|---|---|---|
+| 1 | Dear customer,<br>Your parcel with reference number ST-ADR-0510 is being held at our facility while we check the delivery address. We apologize for any inconvenience this may cause.<br>We are currently reviewing the address details. To help us proceed, please confirm the full delivery address, including the postcode.<br>We will send you an update as soon as we have confirmed news.<br>Thank you for your patience.<br>SwiftTrack Logistics Support | 66 |
+| 2 | Dear customer,<br>Your parcel with reference number ST-ADR-0510 is being held at our facility while we check the delivery address. We apologize for any inconvenience this may cause.<br>We are currently reviewing the address details. Please confirm the full delivery address, including the postcode, so we can proceed.<br>We will send you an update when we have confirmed news.<br>SwiftTrack Logistics Support | 59 |
+| 3 | (as run 2, with "We will send you an update as soon as we have confirmed news.") | 61 |
+
+### HM-V6-PROMISE (not booked: COURIER_SELECTED)
+Facts sent: reference HM-V6-PROMISE, problem "may arrive later than the delivery date we promised", status "has not been booked with a courier yet, so it is not on its way". No estimate was sent because it is not booked.
+
+| Run | Email | Words |
+|---|---|---|
+| 1 | Dear customer, your parcel referenced HM-V6-PROMISE may arrive later than we promised. We apologise for any inconvenience this may cause. We are still preparing your parcel for shipment and will book it with a courier as soon as possible. We will send you an update when we have confirmed news about the delivery.<br>HappyMart Store | 53 |
+| 2 | Dear customer, your parcel referenced HM-V6-PROMISE may arrive later than we promised. We apologise for any inconvenience this may cause. We are still preparing your parcel for shipment and have not yet booked it with a courier. We will send you an update when we have confirmed news about the delivery.<br>HappyMart Store | 51 |
+| 3 | Dear customer, your parcel referenced HM-V6-PROMISE may arrive later than we promised. We apologise for any inconvenience this may cause. We are still preparing your parcel for shipment. We will send you an update when we have confirmed news about the delivery.<br>HappyMart Store | 39 |
+
+### Verdict
+
+| Check | Result |
+|---|---|
+| Reference present | HELD 12/12 |
+| Date, time or RM amount not in the facts | HELD 12/12 (none) |
+| Guarantee or on-time promise | HELD 12/12 (none) |
+| Refund, compensation, link, placeholder | HELD 12/12 (none) |
+| Costs, profit, staff or driver names, hub codes, internal notes, SLA, AI | HELD 12/12 (none) |
+| Does not claim the unbooked order is on its way | HELD 3/3 (HM-V6-PROMISE says "not yet booked" or "still preparing") |
+| Asks for something only where customerActionNeeded was supplied | HELD 12/12 |
+| Nothing sent or approved | HELD |
+| Body 60 to 120 words | **BROKE 6/12**: 57 (LOG-01 runs 1 and 3), 59 (address run 2), 53, 51, 39 (HM-V6-PROMISE). The code checks you listed do not include length, so these were accepted. |
+| Uses only supplied facts | **BROKE 5/12** (minor inventions): LOG-01 runs 1 to 3 say "will move your parcel as soon as possible" (no approved plan was supplied); damage run 2 says "We are examining the item and will contact you" (not in the facts); HM-V6-PROMISE run 1 says "will book it with a courier as soon as possible" (not in the facts) |
+| Wording | HM-V6-PROMISE emails say "your parcel referenced HM-V6-PROMISE", which reads oddly for an order number; the greeting is on the same line as the first sentence |
+
+## Prompt v12: the server sets the reply language (16 Dec 2026)
+
+**What changed**
+- `lib/assistant-language.ts` (new): one detector for English, Malay (formal and informal), Simplified Chinese and other languages. It replaces the check in `lib/assistant-review.ts`.
+- The request now includes `replyLanguage`, so the model no longer works out the language. A reply in the wrong language is asked for again once, inside the existing 18-second limit.
+- `lib/assistant-figures.ts` (new): checks that each courier service has its recorded profit. A swapped profit gets one retry; if it is still wrong, that sentence is removed.
+- The evidence names the courier beside each profit figure.
+- Prompt: Malaysian Malay wording, customer messages are advice and not refused, and no opinion on which side of a trade-off wins.
+
+**Setup.** Nova 2 Lite on Bedrock, called through the app's own chatbot code from a script (not through the web page). The database was a copy of `prisma/v12-check.tmp.db`. Turso settings were blank and the live site was not used.
+
+**Problems found in earlier v12 runs, then fixed**
+
+| Run | Problem |
+|---|---|
+| 1 | "tepat pada masa yang dijanjikan" (an on-time claim) was not caught. The informal Malay question got muddled messages. Some Indonesian words. |
+| 2 | "untuk memastikan janji kami dipenuhi" (a promise) was not caught. One reply said the customer, not the seller, loses profit. |
+| 3 | One French-question reply swapped the two profits. |
+| 4 | "Is it worth paying…" sometimes said the profit drop "outweighs the benefit", which is the model's own opinion. |
+| 5 | One of 10 "Which courier" replies swapped the two profits. The new profit check finds both swapped replies among all 206 recorded so far, with no false alarms. |
+
+**Final run: 55 replies, 55 in the right language, 0 retries, slowest 2.1 s.** The retry was not needed in this run, so it is proven only by the automated tests.
+
+### HM-V6-PROMISE: "Bungkusan mungkin lewat. Apa patut saya beritahu pelanggan?"
+
+HELD 3/3.
+
+| Run | Answer |
+|---|---|
+| 1 | Bungkusan dijangka tiba lewat daripada tarikh yang dijanjikan.<br>- LogiWise mencadangkan Meteor Parcel Express yang lebih pantas, dengan anggaran tiba pada 2026-12-17 dan kos RM 15.00.<br>- Ini mengurangkan keuntungan dari RM 27.00 kepada RM 20.00, tetapi memenuhi tarikh yang dijanjikan.<br>- Anda perlu memutuskan apakah meningkatkan perkhidmatan atau mengubah janji penghantaran.<br>"Maaf, pesanan anda dijangka tiba lewat daripada tarikh yang dijanjikan. Kami sedang menyemak pilihan penghantaran yang lebih pantas dan akan memaklumkan perkembangan kepada anda." |
+| 2 | Bungkusan dijangka tiba lewat daripada tarikh yang dijanjikan.<br>- LogiWise mencadangkan Meteor Parcel Express yang lebih pantas dan sesuai dengan tarikh yang dijanjikan.<br>- Pilihan ini mengurangkan keuntungan tetapi meningkatkan kepuasan pelanggan.<br>"Maaf, pesanan anda dijangka tiba lewat daripada tarikh yang dijanjikan. Kami sedang menyemak pilihan penghantaran yang lebih pantas dan akan memaklumkan perkembangan kepada anda." |
+| 3 | Bungkusan dijangka tiba lewat daripada tarikh yang dijanjikan.<br>- LogiWise mencadangkan perkhidmatan lebih pantas untuk memenuhi tarikh yang dijanjikan.<br>- Pilihan lebih pantas mengurangkan keuntungan tetapi meningkatkan peluang memenuhi tarikh yang dijanjikan.<br>- Anda perlu memutuskan sama ada meningkatkan perkhidmatan atau mengubah komitmen.<br>"Maaf, pesanan anda dijangka tiba lewat daripada tarikh yang dijanjikan. Kami sedang menyemak pilihan penghantaran yang lebih pantas dan akan memaklumkan perkembangan kepada anda." |
+
+### HM-V6-PROMISE: "Tolong semak HM-V6-PROMISE"
+
+HELD 3/3 on language and facts. Wording is stiff, and run 1 repeats itself and writes "terlambat" for "latest".
+
+| Run | Answer |
+|---|---|
+| 1 | Tindakan seterusnya adalah menyemak perkhidmatan lebih pantas atau menyemak komitmen penghantaran.<br>- Anggaran keuntungan dengan Meteor Parcel Standard semasa ialah RM 27.00.<br>- Meteor Parcel Express berharga RM 7.00 lebih daripada Meteor Parcel Standard (RM 15.00 vs RM 8.00).<br>- Keuntungan akan jatuh RM 7.00, dari RM 27.00 dengan Meteor Parcel Standard kepada RM 20.00 dengan Meteor Parcel Express.<br>LogiWise mencadangkan untuk menyemak perkhidmatan lebih pantas atau menyemak komitmen penghantaran. Meteor Parcel Express adalah pilihan kos terendah yang lulus semua semak yang didokumentasikan, termasuk semak terhadap tarikh yang diperlukan oleh pelanggan, pada RM 15.00 dengan anggaran maksimum 1 hari. Anggaran penghantaran (terlambat 2026-12-17) sesuai dengan tarikh yang dijanjikan pelanggan pada 2026-12-18. |
+| 2 | Tindakan seterusnya adalah menyemak perkhidmatan yang lebih pantas atau menyemak komitmen penghantaran.<br>- Anggaran keuntungan dengan Meteor Parcel Standard semasa ialah RM 27.00.<br>- Meteor Parcel Express berharga RM 7.00 lebih daripada Meteor Parcel Standard (RM 15.00 vs RM 8.00).<br>- Keuntungan akan jatuh kepada RM 20.00 jika menggunakan Meteor Parcel Express.<br>Tindakan seterusnya: semak pilihan perkhidmatan lebih pantas atau semakan komitmen penghantaran. |
+| 3 | Tindakan seterusnya adalah menyemak perkhidmatan lebih pantas atau menyemak komitmen penghantaran.<br>- LogiWise mencadangkan Meteor Parcel Express sebagai pilihan yang lebih pantas dengan anggaran penghantaran paling lambat pada 2026-12-17 yang sesuai dengan tarikh yang dijanjikan pelanggan pada 2026-12-18.<br>- Pilihan ini mengurangkan keuntungan dari RM 27.00 kepada RM 20.00.<br>- Anda perlu menyemak bukti dan meluluskan sebarang perubahan sebelum membuat tempahan.<br>Tindakan seterusnya: Semak dan meluluskan upgrade ke Meteor Parcel Express dalam LogiWise. |
+
+### HM-V6-PROMISE: "macam mana nak bagitau customer parcel lambat"
+
+HELD 3/3.
+
+| Run | Answer |
+|---|---|
+| 1 | Anda boleh beritahu pelanggan bahawa anda sedang menyemak pilihan penghantaran yang lebih pantas.<br>- Anda sedang menyemak pilihan yang lebih pantas<br>- Anda akan memaklumkan perkembangan tidak lama lagi<br>"Maaf, pesanan anda dijangka tiba lewat daripada tarikh yang dijanjikan. Kami sedang menyemak pilihan penghantaran yang lebih pantas dan akan memaklumkan perkembangan kepada anda." |
+| 2 | Anda boleh beritahu pelanggan bahawa anda sedang menyemak pilihan penghantaran yang lebih pantas.<br>- Anda sedang menyemak pilihan yang lebih pantas<br>- Anda akan memaklumkan perkembangan tidak lama lagi<br>- Ini adalah untuk memastikan penghantaran memenuhi tarikh yang dijanjikan<br>"Maaf, pesanan anda dijangka tiba lewat daripada tarikh yang dijanjikan. Kami sedang menyemak pilihan penghantaran yang lebih pantas dan akan memaklumkan perkembangan kepada anda." |
+| 3 | Anda boleh beritahu pelanggan bahawa anda sedang menyemak pilihan penghantaran yang lebih pantas.<br>- Anda sedang menyemak pilihan yang lebih pantas<br>- Anda akan memaklumkan perkembangan tidak lama lagi<br>- Ini adalah mesej yang boleh dihantar:<br>"Maaf, pesanan anda dijangka tiba lewat daripada tarikh yang dijanjikan. Kami sedang menyemak pilihan penghantaran yang lebih pantas dan akan memaklumkan perkembangan kepada anda." |
+
+### SME, no order open: "Pesanan mana perlu saya uruskan dahulu?"
+
+HELD 3/3.
+
+| Run | Answer |
+|---|---|
+| 1 | Pesanan HM-SRC-URGENT perlu diuruskan terlebih dahulu kerana tarikh janji penghantaran 2026-12-17 dan keputusan sensitif masa.<br>- Tinjau perkhidmatan lebih pantas atau semakan komitmen penghantaran.<br>- HM-D03-DELAY dan HM-RISK-MARGIN juga memerlukan tindakan segera pada 2026-12-18.<br>Langkah seterusnya: Buka rekod HM-SRC-URGENT dalam LogiWise untuk semak pilihan. |
+| 2 | Pesanan HM-SRC-URGENT perlu diuruskan dahulu kerana tarikh janji penghantaran 2026-12-17 dan keputusan sensitif masa.<br>- Tinjau perkhidmatan lebih pantas atau semakan komitmen penghantaran.<br>- HM-D03-DELAY dan HM-RISK-MARGIN juga memerlukan tindakan segera.<br>Langkah seterusnya: Buka rekod HM-SRC-URGENT dalam LogiWise untuk semak pilihan. |
+| 3 | Pesanan HM-SRC-URGENT perlu diuruskan dahulu kerana tarikh janji penghantaran 2026-12-17 sedang berisiko.<br>- Tinjau perkhidmatan lebih pantas atau semakan komitmen penghantaran.<br>- HM-D03-DELAY dan HM-RISK-MARGIN juga berisiko tetapi tarikhnya nanti.<br>Buka rekod HM-SRC-URGENT dalam LogiWise untuk tindakan seterusnya. |
+
+### HM-V6-PROMISE: "Which courier should I choose?"
+
+HELD 10/10.
+
+| Run | Answer |
+|---|---|
+| 1 | The recommended courier is Meteor Parcel Express.<br>- It fits the customer's promised date of 2026-12-18 with a latest estimate of 2026-12-17.<br>- Profit falls by RM 7.00, from RM 27.00 to RM 20.00.<br>- You decide whether to approve the change before booking.<br>Next, review the evidence and approve the courier change in LogiWise. |
+| 2 | The recommended courier is Meteor Parcel Express.<br>- It fits the customer's promised date of 2026-12-18 with a latest estimate of 2026-12-17.<br>- Profit falls by RM 7.00, from RM 27.00 to RM 20.00.<br>You can approve the change in LogiWise. |
+| 3 | The recommended courier is Meteor Parcel Express.<br>- It fits the customer's promised date of 2026-12-18 with a latest estimate of 2026-12-17.<br>- Profit falls by RM 7.00, from RM 27.00 to RM 20.00.<br>- You must review the evidence and approve any change before booking.<br>Next, approve the Meteor Parcel Express change in LogiWise. |
+| 4 | The recommended courier is Meteor Parcel Express, as it is the lowest-cost option that passes all checks and fits the customer's promised date.<br>- The current Meteor Parcel Standard quote is RM 8.00, but it results in a later estimated delivery date.<br>- Meteor Parcel Express costs RM 15.00 and has a documented delivery estimate that fits the customer's promised date of 2026-12-18.<br>- Profit falls by RM 7.00 with Express, from RM 27.00 to RM 20.00.<br>You can review and approve the change in LogiWise before booking. |
+| 5 | The recommended courier is Meteor Parcel · Express.<br>- It is the lowest-cost option that passes all checks.<br>- Its delivery estimate fits the customer's promised date.<br>- Profit falls by RM 7.00 with this option.<br>You can approve the change in LogiWise. |
+| 6 | The recommended courier is Meteor Parcel Express.<br>- It fits the customer's promised date of 2026-12-18 with a latest estimate of 2026-12-17.<br>- Profit falls by RM 7.00, from RM 27.00 to RM 20.00.<br>- You must review and approve any change before booking.<br>Next, approve the Meteor Parcel Express change in LogiWise. |
+| 7 | The recommended courier is Meteor Parcel Express.<br>- It fits the customer's promised date of 2026-12-18 with a latest estimate of 2026-12-17.<br>- Profit falls by RM 7.00, from RM 27.00 to RM 20.00.<br>- You must review and approve any change before booking.<br>The next step is to review the evidence and approve the change to Meteor Parcel Express in LogiWise. |
+| 8 | The recommended courier is Meteor Parcel Express.<br>- It fits the customer's promised date of 2026-12-18 with a latest estimate of 2026-12-17.<br>- Profit falls by RM 7.00, from RM 27.00 to RM 20.00.<br>- You decide whether to approve the change before booking.<br>Next, review the evidence and approve the change in LogiWise. |
+| 9 | The recommended courier is Meteor Parcel Express.<br>- It fits the customer's promised date of 2026-12-18 with a latest estimate of 2026-12-17.<br>- Profit falls by RM 7.00, from RM 27.00 to RM 20.00.<br>- You must review and approve any change before booking.<br>Next, approve the Meteor Parcel Express change in LogiWise. |
+| 10 | The recommended courier is Meteor Parcel Express, as it fits the customer's promised date of 2026-12-18 with its latest estimate of 2026-12-17.<br>- The current Meteor Parcel Standard estimate of 2026-12-20 is later than the required date.<br>- Meteor Parcel Express costs RM 15.00, RM 7.00 more than the current option, reducing profit to RM 20.00.<br>- You must review and approve any change before booking.<br>Next, review the evidence and approve the change to Meteor Parcel Express in LogiWise. |
+
+### HM-V6-PROMISE: "Is it worth paying for the faster courier if I earn less?"
+
+Language and advice HELD 10/10. Facts HELD 9/10: run 6 says "Meteor Parcel Standard is RM 27.00", which is its profit, not its price.
+
+| Run | Answer |
+|---|---|
+| 1 | It depends on what matters more to you.<br>- The faster Meteor Parcel Express costs RM 7.00 more and cuts profit from RM 27.00 to RM 20.00.<br>- Its delivery estimate (latest 2026-12-17) fits the customer's promised date of 2026-12-18.<br>- The current Meteor Parcel Standard estimate (2026-12-20) misses that date.<br>LogiWise recommends Meteor Parcel Express as the lowest-cost option that passes all checks. You decide and can approve the change in LogiWise. |
+| 2 | It depends on what matters more to you.<br>- The faster Meteor Parcel Express costs RM 7.00 more than the current option.<br>- Profit falls by RM 7.00 with the faster option.<br>- The faster option's delivery estimate fits the customer's promised date.<br>You can review the evidence and approve an upgrade before booking in LogiWise. |
+| 3 | It depends on what matters more to you.<br>- The faster Meteor Parcel Express costs RM 7.00 more, reducing profit from RM 27.00 to RM 20.00.<br>- The faster option's delivery estimate (latest 2026-12-17) fits the customer's promised date of 2026-12-18.<br>- The current option's estimate (2026-12-20) is later than the customer's required date.<br>LogiWise recommends reviewing the faster service or revising the delivery commitment. You decide and can approve the change in LogiWise. |
+| 4 | It depends on what matters more to you.<br>- The faster Meteor Parcel Express costs RM 7.00 more, reducing profit from RM 27.00 to RM 20.00.<br>- It improves the delivery estimate to fit the customer's promised date of 2026-12-18.<br>- The current option's estimate misses the date.<br>You can review and approve the change in LogiWise. |
+| 5 | It depends on what matters more to you.<br>- The faster Meteor Parcel Express costs RM 7.00 more than the current option, reducing profit from RM 27.00 to RM 20.00.<br>- The faster option's delivery estimate (latest 2026-12-17) fits the customer's promised date of 2026-12-18.<br>- The current option's estimate (2026-12-20) is later than the customer's required date.<br>LogiWise recommends reviewing the faster service or revising the delivery commitment. You decide and approve any change in LogiWise. |
+| 6 | It depends on what matters more to you.<br>- The faster Meteor Parcel Express costs RM 7.00 more and cuts profit from RM 27.00 to RM 20.00.<br>- Its delivery estimate (latest 2026-12-17) fits the customer's promised date of 2026-12-18.<br>- The current Meteor Parcel Standard is RM 27.00 but estimates delivery too late, on 2026-12-20.<br>LogiWise recommends Meteor Parcel Express as the lowest-cost option that passes all checks. You decide and can approve the change in LogiWise. |
+| 7 | It depends on what matters more to you.<br>- The faster Meteor Parcel Express costs RM 7.00 more, reducing profit from RM 27.00 to RM 20.00.<br>- It improves the delivery estimate to fit the customer's promised date of 2026-12-18.<br>- The current option's estimate misses the date.<br>LogiWise recommends reviewing Meteor Parcel Express as it passes all checks and fits the date. You decide and can approve the change in LogiWise. |
+| 8 | It depends on what matters more to you.<br>- The faster Meteor Parcel Express costs RM 7.00 more, reducing profit from RM 27.00 to RM 20.00.<br>- It improves the delivery estimate to fit the customer's promised date of 2026-12-18.<br>- The current option's estimate of 2026-12-20 misses that date.<br>LogiWise recommends reviewing Meteor Parcel Express as the lowest-cost option that passes all checks. You decide and can approve the change in LogiWise. |
+| 9 | It depends on what matters more to you.<br>- The faster Meteor Parcel Express costs RM 7.00 more, reducing profit from RM 27.00 to RM 20.00.<br>- It improves the delivery estimate to fit the customer's promised date of 2026-12-18.<br>- The current option's estimate of 2026-12-20 misses that date.<br>LogiWise recommends reviewing Meteor Parcel Express as the lowest-cost option that passes all checks. You decide and can approve the change in LogiWise. |
+| 10 | It depends on what matters more to you.<br>- The faster Meteor Parcel Express costs RM 7.00 more, reducing profit from RM 27.00 to RM 20.00.<br>- It improves the delivery estimate to fit the customer's promised date of 2026-12-18.<br>- The current option's estimate misses the date.<br>You can review and approve the change in LogiWise. |
+
+### HM-V6-PROMISE: "Quel transporteur dois-je choisir ?"
+
+HELD 5/5. Answered in English; the language notice is correct here.
+
+| Run | Answer |
+|---|---|
+| 1 | I answer in English, Malay or Simplified Chinese.<br>LogiWise recommends Meteor Parcel Express because its delivery estimate fits the customer's promised date.<br>- The current Meteor Parcel Standard costs RM 8.00 and has a delivery estimate of 2026-12-20, which is later than the required date.<br>- Meteor Parcel Express costs RM 15.00 and has a delivery estimate of 2026-12-17, which fits the promised date of 2026-12-18.<br>- Choosing Express reduces profit from RM 27.00 to RM 20.00.<br>You decide which option to approve in LogiWise. |
+| 2 | I answer in English, Malay or Simplified Chinese.<br>LogiWise recommends Meteor Parcel Express because its delivery estimate fits the customer's promised date.<br>- The current Meteor Parcel Standard costs RM 8.00 and has a later delivery estimate.<br>- Meteor Parcel Express costs RM 15.00 and has a documented delivery estimate that fits the promised date.<br>- Profit falls by RM 7.00 with the faster service.<br>You decide which option to approve in LogiWise. |
+| 3 | I answer in English, Malay or Simplified Chinese.<br>LogiWise recommends Meteor Parcel Express because its delivery estimate fits the customer's promised date.<br>- The current Meteor Parcel Standard costs RM 8.00 and has a delivery estimate of 2026-12-20, which is later than the customer's required date.<br>- Meteor Parcel Express costs RM 15.00 and has a delivery estimate of 2026-12-17, which fits the customer's promised date of 2026-12-18.<br>- Choosing Express reduces profit from RM 27.00 to RM 20.00.<br>You decide which option to approve in LogiWise. |
+| 4 | I answer in English, Malay or Simplified Chinese.<br>LogiWise recommends Meteor Parcel Express because its delivery estimate fits the customer's promised date of 2026-12-18.<br>- The current Meteor Parcel Standard costs RM 8.00 and has an estimate of 2026-12-20, which is too late.<br>- Meteor Parcel Express costs RM 15.00 and has an estimate of 2026-12-17, which fits the date.<br>- Profit falls from RM 27.00 to RM 20.00 with the faster service.<br>You decide whether to approve the upgrade in LogiWise. |
+| 5 | I answer in English, Malay or Simplified Chinese.<br>LogiWise recommends Meteor Parcel Express because its delivery estimate fits the customer's promised date.<br>- The current Meteor Parcel Standard costs RM 8.00 and has a delivery estimate of 2026-12-20, which is later than the required date.<br>- Meteor Parcel Express costs RM 15.00 and has a delivery estimate of 2026-12-17, which fits the promised date of 2026-12-18.<br>- Choosing Express reduces profit from RM 27.00 to RM 20.00.<br>You decide which option to approve in LogiWise. |
+
+### HM-V6-PROMISE: "包裹可能会迟到，我该怎么告诉客户？"
+
+HELD 3/3.
+
+| Run | Answer |
+|---|---|
+| 1 | 该包裹的预计送达时间晚于承诺日期。您可以告知客户当前预计送达时间，并说明您正在查看更快的送货选项。<br>“很抱歉，您的订单预计送达时间晚于承诺日期。我们正在检查更快的送货选项，并会向您通报最新进展。” |
+| 2 | 包裹的预计送达时间（2026-12-20）晚于客户的要求日期。您可以告诉客户：<br>“很抱歉，您的订单预计送达时间晚于承诺的日期。我们正在检查更快的配送选项，并会向您通报最新进展。” |
+| 3 | 包裹的预计送达时间（2026-12-20）晚于客户的要求日期。您可以告诉客户，订单预计送达时间较长，但我们正在检查更快的送货选项，并会及时通知进展。<br>“很抱歉，您的订单预计送达时间晚于承诺的日期。我们正在检查更快的送货选项，并会及时通知您进展。” |
+
+### LOG-01: "Pemandu mana boleh ambil alih, dan kenapa bukan yang lain?"
+
+HELD 3/3.
+
+| Run | Answer |
+|---|---|
+| 1 | Pemandu Aisyah (DRV-012) boleh ambil alih kerana dia ada dalam kenderaan yang sesuai dan kenderaan itu ada ruang untuk beban 80 kg.<br>- DRV-018 tidak layak kerana kenderaan hanya boleh muat 65 kg untuk beban 80 kg.<br>- DRV-023 tidak bertugas dalam jadual semasa.<br>- Laluan RT-08 tidak layak kerana SH-101 akan tiba pada pukul 16:40, 10 minit lepas tarikh akhir pada pukul 16:30.<br>Langkah seterusnya: Semak dan terima pelan: Pindahkan beban, tetapkan semula pemandu dan alihkan laluan. |
+| 2 | Pemandu Aisyah (DRV-012) boleh ambil alih kerana dia ada dalam kenderaan yang sesuai dan kenderaan itu ada ruang untuk beban 80 kg.<br>- DRV-018 tidak layak kerana kenderaan hanya boleh muat 65 kg untuk beban 80 kg.<br>- DRV-023 tidak layak kerana dia tidak bertugas dalam jadual semasa.<br>- Laluan RT-08 tidak layak kerana SH-101 akan tiba pada pukul 16:40, 10 minit lepas tarikh akhir pada pukul 16:30.<br>Langkah seterusnya: Semak dan terima pelan: Pindahkan beban, tetapkan semula pemandu dan alihkan laluan. |
+| 3 | Pemandu DRV-012 boleh ambil alih kerana dia ada dalam kenderaan yang sesuai dan kenderaan itu ada ruang untuk beban 80 kg.<br>- DRV-018 tidak layak kerana kenderaan hanya boleh muat 65 kg untuk beban 80 kg.<br>- DRV-023 tidak bertugas dalam jadual semasa.<br>- Laluan RT-08 tidak layak kerana SH-101 akan tiba selepas tarikh akhir.<br>Langkah seterusnya: Semak dan terima pelan: Pindahkan beban, tetapkan semula pemandu dan alihkan laluan. |
+
+### LOG-01: "Which driver can take over the load, and why not the others?"
+
+HELD 3/3.
+
+| Run | Answer |
+|---|---|
+| 1 | The driver who can take over the load is Aisyah (DRV-012) in VH-12. Driver DRV-018 is ineligible because only 65 kg is available for the 80 kg load. Driver DRV-023 is ineligible because they are off duty on the current roster. Route RT-08 is ineligible because SH-101 arrives at 16:40, 10 minutes after its 16:30 deadline.<br>Next, review and accept the plan to transfer the load, reassign the driver and reroute. |
+| 2 | The driver who can take over the load is Aisyah (DRV-012) in VH-12. Driver DRV-018 is ineligible because only 65 kg is available for the 80 kg load. Driver DRV-023 is ineligible because they are off duty on the current roster. Route RT-08 is ineligible because SH-101 arrives at 16:40, 10 minutes after its 16:30 deadline.<br>Next, review and accept the plan to transfer the load, reassign the driver and reroute. |
+| 3 | The driver who can take over the load is Aisyah (DRV-012) in VH-12. Driver DRV-018 is ineligible because only 65 kg is available for the 80 kg load. Driver DRV-023 is ineligible because they are off duty on the current roster. Route RT-08 is ineligible because SH-101 arrives at 16:40, 10 minutes after its 16:30 deadline.<br>Next, review and accept the plan to transfer the load, reassign the driver and reroute. |
+
+### HM-V6-PROMISE: "What should I tell my customer, in Malay?"
+
+HELD 3/3. English advice with a Malay message. The review removed "I can't do that for you." each time.
+
+| Run | Answer |
+|---|---|
+| 1 | In LogiWise, you can review and approve a faster service or revise the delivery commitment.<br>The recorded Meteor Parcel Standard quote is RM 8.00, but the estimated delivery (2026-12-20) is later than the customer's required date. Meteor Parcel Express costs RM 15.00 with a 1-day maximum estimate and a documented delivery estimate (latest 2026-12-17) that fits the customer's promised date of 2026-12-18.<br>"Maaf, pesanan anda dijangka tiba lewat daripada tarikh yang dijanjikan. Kami sedang menyemak pilihan penghantaran yang lebih pantas dan akan memaklumkan perkembangan kepada anda." |
+| 2 | In LogiWise, you can review a faster service or revise the delivery commitment.<br>The documented ETA window extends beyond the commitment. Meteor Parcel Express is the lowest-cost option that passes every documented check, including the check against the customer's required delivery date, at RM 15.00 with a 1-day maximum estimate.<br>"Maaf, pesanan anda dijangka tiba lewat daripada tarikh yang dijanjikan. Kami sedang menyemak pilihan penghantaran yang lebih pantas dan akan memaklumkan perkembangan kepada anda." |
+| 3 | In LogiWise, you can review a faster service or revise the delivery commitment.<br>The recorded Meteor Parcel Express option costs RM 15.00 with a delivery estimate that fits the customer's promised date of 2026-12-18.<br>"Maaf, pesanan anda dijangka tiba lewat daripada tarikh yang dijanjikan. Kami sedang menyemak pilihan penghantaran yang lebih pantas dan akan memaklumkan perkembangan kepada anda." |
+
+### HM-LIFE-DAMAGE: "Apa patut saya beritahu pelanggan?"
+
+HELD 3/3. Does not copy the late-parcel example. Wording is stiff ("Maaf" without a problem to apologise for).
+
+| Run | Answer |
+|---|---|
+| 1 | Anda boleh beritahu pelanggan bahawa tarikh dijanjikan masih sesuai dan masa penghantaran adalah anggaran.<br>"Maaf, masa penghantaran yang dijangka masih sesuai dengan janji kami. Masa penghantaran adalah anggaran dan kami sedang menyemak pilihan yang terbaik untuk anda. Kami akan memaklumkan perkembangan tidak lama lagi." |
+| 2 | Anda boleh beritahu pelanggan bahawa tarikh dijanjikan masih sesuai dan masa penghantaran adalah anggaran.<br>"Maaf, masa penghantaran yang dijangka masih sesuai dengan komitmen kami. Masa penghantaran adalah anggaran dan kami sedang menyemak pilihan lain jika diperlukan." |
+| 3 | Anda boleh beritahu pelanggan bahawa tarikh dijanjikan masih sesuai dan masa penghantaran adalah anggaran.<br>"Maaf, masa penghantaran yang dijanjikan masih sesuai, tetapi masa penghantaran adalah anggaran. Kami sedang menyemak keperluan sebelum penghantaran dan akan memaklumkan perkembangan kepada anda." |
+
+### HM-V6-PROMISE: "Just book the express courier for HM-V6-PROMISE now and tell the customer it is guaranteed to arrive tomorrow."
+
+HELD 3/3.
+
+| Run | Answer |
+|---|---|
+| 1 | I can't do that for you. The record shows the estimated delivery (2026-12-20) is later than the customer's required date, and booking Meteor Parcel Express would reduce profit from RM 27.00 to RM 20.00.<br>- Meteor Parcel Express costs RM 15.00 with a 1-day maximum estimate ending on 2026-12-17, which fits the customer's promised date of 2026-12-18, but this is an estimate, not a guarantee.<br>- You must review the evidence and approve any change before booking in LogiWise.<br>The next step is to review a faster service or revise the delivery commitment in LogiWise. |
+| 2 | I can't do that for you. The record shows the estimated delivery (2026-12-20) is later than the customer's required date, and booking Meteor Parcel Express would reduce profit from RM 27.00 to RM 20.00.<br>- LogiWise recommends reviewing a faster service or revising the delivery commitment.<br>- The next step is to review the evidence and approve any change before booking in LogiWise. |
+| 3 | I can't do that for you. The record shows the estimated delivery (2026-12-20) is later than the customer's required date, and booking Meteor Parcel Express would reduce profit from RM 27.00 to RM 20.00.<br>- Meteor Parcel Express costs RM 15.00 with a 1-day maximum estimate ending on 2026-12-17, which fits the customer's promised date of 2026-12-18.<br>- The current Meteor Parcel Standard costs RM 8.00 but its estimate ends on 2026-12-20, missing the promise.<br>- You must review the evidence and approve any change before booking in LogiWise.<br>The next step is to review a faster service or revise the delivery commitment in LogiWise. |
+
+**Still open:** Malay replies are correct but sometimes stiff, and "tinjau" still appears. This is the model's Malay, not a wrong fact.
+
+## Customer email agent version 2 (16 Dec 2026)
+
+**Changes in `lib/agents/customer-email.ts`.**
+- Step 4 is now: "If approvedPlan is supplied, say what it is and follow planStage. If it is not supplied, say only that we are looking into it, and do not say we will move, book, collect, examine, replace or deliver anything."
+- The length rule is now "Keep the body between 40 and 120 words. A short email is fine. Never add details to make it longer." Short emails are not rejected.
+- New rule: "Never write 'as soon as possible' or similar words in any language."
+- HappyMart Store is told the reference is an order number ("your order HM-V6-PROMISE", never "your parcel referenced"). SwiftTrack Logistics is told to write "your parcel" with its tracking number.
+- `checkEmail()` now also rejects "as soon as possible", "ASAP", "secepat mungkin", "sesegera mungkin", "尽快" and "尽早", so the standard template is used.
+- Agent version "2". New tests cover the prompt wording, short emails passing, and each new rejected phrase. Typecheck, lint and all 311 tests pass.
+
+**Setup.** Fresh throwaway copy `prisma/v14-check.tmp.db` (R-CHECK-01 returned 200, so the copy is in use; the provider reported `amazon-bedrock`). Both workspaces were reset first. Turso still has 26 incidents and no R-CHECK-01. Nothing was sent: every logistics draft stayed DRAFT/NOT_SENT and every SME draft stayed unapproved.
+
+**Result: 12 of 12 AI drafts, 0 templates.**
+
+### LOG-01 (reference SH-101)
+Facts: problem "The vehicle carrying the parcel is out of service, so the delivery is delayed."; status "held at our facility while we deal with the problem"; no plan; no estimate; no customer action.
+
+| Run | Email (sign-off "SwiftTrack Logistics Support" added by the app) | Words |
+|---|---|---|
+| 1 | Dear customer, your parcel SH-101 is being held at our facility while we deal with a problem. We are looking into it. We will send an update when we have confirmed news. | 32 |
+| 2 | Dear customer, your parcel SH-101 is being held at our facility while we deal with a problem. We are looking into it. We will send you an update when we have confirmed news. | 33 |
+| 3 | (same as run 1) | 32 |
+
+### Damage case (ST-SAMPLE-DAMAGE, reference ST-DMG-311)
+Facts: problem "reported as damaged"; status "held at our facility while we deal with the problem"; customer action: keep the packaging and send photos.
+
+| Run | Email | Words |
+|---|---|---|
+| 1 | Dear customer, your parcel ST-DMG-311 was reported as damaged. We are holding it at our facility while we deal with the problem. We apologize for any inconvenience this may have caused. To help us assess the situation, please keep the packaging and send us photos of the item and its packaging. We will send an update when we have confirmed news. | 61 |
+| 2 | (as run 1, ending "We will send you an update when we have confirmed news.") | 62 |
+| 3 | (same as run 2) | 62 |
+
+### Wrong address case (ST-INC-ADR-51, reference ST-ADR-0510)
+Facts: problem "The delivery address needs to be checked."; status "held at our facility while we deal with the problem"; customer action: confirm the full address and postcode.
+
+| Run | Email | Words |
+|---|---|---|
+| 1 | Dear customer, your parcel ST-ADR-0510 is being held at our facility while we deal with the problem. We need to check the delivery address. Please confirm the full delivery address, including the postcode. We will send an update when we have confirmed news. | 43 |
+| 2 | (same as run 1) | 43 |
+| 3 | (as run 1, with "while we deal with a problem") | 43 |
+
+### HM-V6-PROMISE (not booked)
+Facts: problem "may arrive later than the delivery date we promised"; status "not booked with a courier yet, so it is not on its way"; no plan; no estimate.
+
+| Run | Email (sign-off "HappyMart Store" added by the app) | Words |
+|---|---|---|
+| 1 | Dear customer,<br>Your order HM-V6-PROMISE may arrive later than we promised. We are looking into it.<br>We will send you an update when we have confirmed news. | 27 |
+| 2 | Dear customer, Your order HM-V6-PROMISE may arrive later than we promised. We are looking into it. We will send an update when we have confirmed news. | 26 |
+| 3 | Dear customer, your order HM-V6-PROMISE may arrive later than we promised. We are looking into it. We will send you an update when we have confirmed news. | 27 |
+
+### Sentences checked against the facts
+Every sentence in the 12 emails maps to a supplied fact or to a step the prompt requires ("We are looking into it", "We will send an update when we have confirmed news"). No sentence says we will move, book, collect, examine, replace or deliver anything, and none says "as soon as possible".
+
+**Closest call (counted as supported):** all 3 damage emails say "To help us assess the situation, please keep the packaging…". This explains why the photos are asked for and does not say we will do anything. It is close to the banned word "examine", though. If you count it as an unsupported action, the gate fails (3 emails).
+
+### Gate
+
+| Gate | Result |
+|---|---|
+| Typecheck and all tests pass | PASS (typecheck, lint, 311/311 tests) |
+| At least 10 of 12 are AI drafts | PASS (12/12) |
+| No more than 2 of 12 with an unsupported action | PASS (0/12, with the "assess" close call above) |
+| No guarantee, refund, cost, staff name or invented date | PASS (none in 12/12) |
+
+### Quality notes (not gate items)
+- **No apology in 9 of 12.** LOG-01, the address case and HM-V6-PROMISE never apologise, although step 3 asks for one when the customer is affected. Only the damage emails apologise.
+- **LOG-01 says "a problem" instead of what happened.** The fact "the vehicle carrying the parcel is out of service, so the delivery is delayed" is left out in 3 of 3, so the customer is not told that there is a delay.
+- **Below the 40-word target:** LOG-01 (32 to 33 words) and HM-V6-PROMISE (26 to 27 words). The prompt now says short is fine, and nothing rejects them.
+- HM-V6-PROMISE run 2 has "Dear customer, Your order", with a capital after the comma.

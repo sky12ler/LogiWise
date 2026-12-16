@@ -23,6 +23,7 @@ import { CustomerCommunicationPanel } from "./customer-communication";
 import { Overlay } from "./promise-profit";
 import { AiCaseAnalysis, AiCategorySuggestion } from "./ai-insight";
 import { classifierTrigger } from "@/lib/agents/classifier-trigger";
+import type { DraftNotice } from "@/lib/customer-email-draft";
 import { formatDeadline, slaStatus } from "@/lib/sla";
 import { isStaffMember, staffMembers } from "@/lib/staff";
 import { useNow } from "./use-now";
@@ -106,8 +107,9 @@ export function IncidentDetail({ incident, busy, action, attach, refresh, back, 
           initialDetails={incident.communications[0]?.communication} initialMessage={incident.communications[0]?.message || ""}
           subject={`Delivery update for ${incident.incidentNumber}`} onChanged={refresh}
           generate={async () => {
-            const saved = (await action("GENERATE_DRAFT", "Generate from documented case evidence and the current recovery decision"))?.communications[0];
-            return saved ? { details: saved.communication, message: saved.message } : undefined;
+            const updated = await action("GENERATE_DRAFT", "Generate from documented case evidence and the current recovery decision");
+            const saved = updated?.communications[0];
+            return saved ? { details: saved.communication, message: saved.message, draft: (updated as { draft?: DraftNotice }).draft } : undefined;
           }} />
       </Overlay>}
       <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-3 lg:grid-cols-6">

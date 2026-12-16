@@ -12,6 +12,10 @@ import { evaluateIncident, persistEvaluation } from "@/lib/recovery-evaluation";
 import { acceptPlan, approvePlan, closeActivePlan, rejectPlan, replanPlan } from "@/lib/plan-lifecycle";
 import { slaMinutesRemaining, slaThresholdMinutes } from "@/lib/sla";
 import { parseApproval } from "@/lib/staff";
+import { clientKey } from "@/lib/ai/rate-limit";
+import { logisticsEmailFacts, withSignOff } from "@/lib/agents/customer-email";
+import { draftCustomerEmail, draftNotice, sameFacts, templateDraft, type EmailDraftOutcome } from "@/lib/customer-email-draft";
+import { categoryDefinition } from "@/lib/incident-taxonomy";
 
 const lifecycleActions = ["ACCEPT_PLAN", "APPROVE_PLAN", "REJECT_PLAN", "REPLAN"];
 const caseActions = ["ASSIGN", "STATUS", "ESCALATE", "RESOLVE", "NOTES", "RECLASSIFY", "PRIORITY", "DRAFT_MESSAGE", "EDIT_CASE", "REOPEN", "GENERATE_DRAFT", "APPROVE_DRAFT", ...lifecycleActions];
@@ -50,6 +54,18 @@ function recoveryDecision(evaluation: Awaited<ReturnType<typeof evaluateIncident
   return stage ? { stage, strategy: option.customer } : null;
 }
 
+/** The customer-safe facts for the AI email. Built the same way before and inside the transaction, so a change is detected. */
+async function incidentEmailFacts(client: Prisma.TransactionClient, incident: { organisationId: string; category: string; trackingId: string; incidentNumber: string; shipmentStatus: string },
+  evaluation: Awaited<ReturnType<typeof evaluateIncident>>) {
+  const shipment = incident.trackingId ? await client.logisticsShipment.findFirst({
+    where: { trackingId: incident.trackingId, organisationId: incident.organisationId, estimatedArrival: { gt: new Date() } }, select: { estimatedArrival: true },
+  }) : null;
+  return logisticsEmailFacts({
+    categoryKey: categoryDefinition(incident.category)?.key, trackingId: incident.trackingId, incidentNumber: incident.incidentNumber,
+    shipmentStatus: incident.shipmentStatus, decision: recoveryDecision(evaluation), estimate: shipment?.estimatedArrival ?? null,
+  });
+}
+
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const parsed = actionSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: "Choose a valid action and supply the required details." }, { status: 400 });
@@ -64,6 +80,15 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
   await ensureSeeded();
   await ensureDemoFleet();
+  // Generate reply: Bedrock writes the email before the transaction starts. Inside it, the facts are rebuilt and the
+  // AI body is saved only if they are unchanged. Off, slow, failed, rate-limited or rejected drafts use the template.
+  let emailDraft: EmailDraftOutcome | null = null;
+  if (action === "GENERATE_DRAFT") {
+    const current = await db.incident.findFirst({ where: { id, organisation: { type: "LOGISTICS", name: "SwiftTrack Logistics" } }, include });
+    if (current && current.status !== "RESOLVED") {
+      emailDraft = await draftCustomerEmail(await incidentEmailFacts(db, current, await evaluateIncident(db, current)), clientKey(request), request.signal);
+    }
+  }
   const result = await db.$transaction(async (tx) => {
     const stored = await tx.incident.findFirst({ where: { id, organisation: { type: "LOGISTICS", name: "SwiftTrack Logistics" } }, include });
     if (!stored) return { status: 404, error: "Incident not found." } as const;
@@ -107,6 +132,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     const data: Prisma.IncidentUpdateInput = { updatedAt: new Date() };
     let actionDetail = value;
     let planVersion = evaluation.active?.version ?? null;
+    const draft = action === "GENERATE_DRAFT" ? draftNotice(emailDraft ?? templateDraft("MODEL_ERROR", ["The case could not be loaded for an AI draft."])) : null;
     const failed = async (error: string) => {
       await tx.incidentAction.create({ data: { incidentId: id, actionType: `${action}_FAILED`, details: error, simulated: true, approvalState: "APPROVED" } });
       await tx.approvalRecord.create({ data: { entityType: "INCIDENT", entityId: id, action, approvedBy: "Logistics demo dispatcher", state: "APPROVED" } });
@@ -286,10 +312,16 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       const shipment = action === "GENERATE_DRAFT" && previous.trackingId ? await tx.logisticsShipment.findFirst({
         where: { trackingId: previous.trackingId, organisationId: previous.organisationId, estimatedArrival: { gt: new Date() } }, select: { estimatedArrival: true },
       }) : null;
-      const message = action === "GENERATE_DRAFT" ? customerReply(previous.category, previous.trackingId || previous.incidentNumber, {
+      let message = action === "GENERATE_DRAFT" ? customerReply(previous.category, previous.trackingId || previous.incidentNumber, {
         shipmentStatus: previous.shipmentStatus, trackingSupplied: Boolean(previous.trackingId), eta: shipment?.estimatedArrival, synthetic: true,
         decision: recoveryDecision(evaluation),
       }) : value;
+      if (action === "GENERATE_DRAFT" && emailDraft?.source === "AI") {
+        if (!sameFacts(await incidentEmailFacts(tx, previous, evaluation), emailDraft.facts)) {
+          return { status: 409, error: "The case changed while the AI draft was being written. Nothing was saved. Click Generate reply again." } as const;
+        }
+        message = withSignOff(emailDraft.body, "SwiftTrack Logistics");
+      }
       actionDetail = message;
       const draft = previous.communications[0];
       if (draft) {
@@ -331,12 +363,13 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       data: {
         action, demoRole: "LOGISTICS", entityType: "INCIDENT", entityId: id,
         previousState: JSON.stringify({ status: previous.status, assignedStaff: previous.assignedStaff, priority: previous.priority }),
-        newState: JSON.stringify({ status: incident.status, assignedStaff: incident.assignedStaff, priority: incident.priority, details, analysis: incidentAnalysis(incident) }),
+        newState: JSON.stringify({ status: incident.status, assignedStaff: incident.assignedStaff, priority: incident.priority, details, analysis: incidentAnalysis(incident),
+          ...(draft ? { draftSource: draft.source, draftReason: draft.reason ?? null } : {}) }),
         outcome: simulated ? "SIMULATED_SUCCESS" : ["APPROVE_MESSAGE", "APPROVE_DRAFT"].includes(action) ? "APPROVED_NOT_SENT" : "SUCCESS",
       },
     });
-    return { incident: { ...incident, analysis: incidentAnalysis(incident) } } as const;
+    return { incident: { ...incident, analysis: incidentAnalysis(incident) }, draft } as const;
   });
   if ("error" in result) return NextResponse.json({ error: result.error }, { status: result.status });
-  return NextResponse.json(result.incident);
+  return NextResponse.json(result.draft ? { ...result.incident, draft: result.draft } : result.incident);
 }

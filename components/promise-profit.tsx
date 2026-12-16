@@ -7,6 +7,7 @@ import { canChangeService, quoteSchema, type ShippingQuote } from "@/lib/shippin
 import { customerUpdateState } from "@/lib/customer-communication";
 import { z } from "zod";
 import type { OrderAnalysis, OrderQuoteOption } from "@/lib/sme-orders";
+import type { DraftNotice } from "@/lib/customer-email-draft";
 import { CourierComparison, EvidenceFields } from "./shipping-output";
 import { ContextHelp } from "./context-help";
 import { CustomerCommunicationPanel, type FinishStep } from "./customer-communication";
@@ -80,7 +81,7 @@ export function Overlay({ title, labelId, close, children }: { title: ReactNode;
   </dialog>;
 }
 
-type DraftAction = (action: string, value?: string) => Promise<{ order: { communication: unknown; customerDraft: string | null } } | undefined>;
+type DraftAction = (action: string, value?: string) => Promise<{ order: { communication: unknown; customerDraft: string | null }; draft?: DraftNotice } | undefined>;
 
 export function CustomerDraftDialog({ order, busy, act, onCommunicationChange, choosing, label = "Customer draft", tour = true }: {
   order: DecisionOrder; busy: boolean; act: DraftAction; onCommunicationChange?: () => Promise<unknown>; choosing: boolean; label?: string; tour?: boolean;
@@ -110,8 +111,9 @@ export function CustomerDraftDialog({ order, busy, act, onCommunicationChange, c
       <div className="space-y-3"><CustomerCommunicationPanel workspace="SME" id={order.id} busy={busy} initialDetails={order.communication}
         initialMessage={order.customerDraft || ""} subject={`Shipping update for ${order.orderNumber}`} onChanged={onCommunicationChange} finish={finish}
         generate={async (clarify) => {
-          const saved = (await act("DRAFT_CUSTOMER", clarify ? "CLARIFICATION" : undefined))?.order;
-          return saved?.customerDraft ? { details: saved.communication, message: saved.customerDraft } : undefined;
+          const result = await act("DRAFT_CUSTOMER", clarify ? "CLARIFICATION" : undefined);
+          const saved = result?.order;
+          return saved?.customerDraft ? { details: saved.communication, message: saved.customerDraft, draft: result?.draft } : undefined;
         }} />
       {choosing && (promiseNeedsReview(promise) || promise.type === "MARKETPLACE") && <div className="rounded-xl border bg-surface p-3">
         <label className="block"><span className="label">Proposed commitment revision and reason</span><textarea className="field" value={revision} onChange={(event) => setRevision(event.target.value)} /></label>

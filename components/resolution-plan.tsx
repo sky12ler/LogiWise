@@ -9,6 +9,8 @@ import { buildResolutionPlan, manualReviewSteps, resolutionProgress, type Recove
 import { Badge, Button } from "./ui";
 import type { IncidentAnalysis } from "@/lib/incident-analysis";
 import type { DetailedRecovery } from "@/lib/detailed-recovery";
+import type { DraftNotice } from "@/lib/customer-email-draft";
+import { DraftSourceNote } from "./customer-communication";
 
 export type PlanIncident = Omit<Parameters<typeof buildResolutionPlan>[0], "evidences"> & {
   incidentNumber: string;
@@ -175,7 +177,12 @@ function DraftStepActions({ incident, stepId, message, busy, onAction, reset }: 
       .finally(() => setRunning(null));
   };
   const empty = () => { if (message.trim()) return false; setStatus({ error: "Write or generate a message first." }); return true; };
-  const generate = () => start("generate", async () => { reset(); await onAction("GENERATE_DRAFT", "Generate from case evidence"); });
+  const [draftSource, setDraftSource] = useState<DraftNotice | null>(null);
+  const generate = () => start("generate", async () => {
+    reset();
+    const updated = await onAction("GENERATE_DRAFT", "Generate from case evidence") as { draft?: DraftNotice } | undefined;
+    setDraftSource(updated?.draft ?? null);
+  });
   const saveApprove = () => { if (!empty()) start("approve", async () => { await onAction(stepId, message, true, true); }); };
   const post = async (resend?: boolean) => {
     const response = await fetch("/api/communications", { method: "POST", headers: { "Content-Type": "application/json" },
@@ -219,6 +226,7 @@ function DraftStepActions({ incident, stepId, message, busy, onAction, reset }: 
   const label = (kind: Running, active: string, idle: ReactNode) => running === kind
     ? <><LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />{active}</> : idle;
   return <div className="mt-2 space-y-2" aria-busy={Boolean(running)}>
+    {draftSource && <DraftSourceNote draft={draftSource} />}
     <div className="flex flex-wrap items-center gap-2">
       <Button variant="secondary" onClick={generate}>{label("generate", "Generating…", <><Sparkles aria-hidden="true" size={17} /> Generate reply</>)}</Button>
       <Button variant="secondary" onClick={saveApprove}>{label("approve", "Saving…", <><CheckCircle2 aria-hidden="true" size={17} /> Save &amp; approve</>)}</Button>

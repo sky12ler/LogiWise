@@ -4,7 +4,8 @@ import { moneyMYR } from "./order-business";
 import { quoteSchema } from "./shipping-readiness";
 import { orderAnalysis, orderInclude, ordersWithAnalysis } from "./sme-orders";
 import { compareBusinessPriority } from "./business-priority";
-import { orderRecommendation } from "./shipping-output";
+import { costComparison, orderRecommendation } from "./shipping-output";
+import type { ProfitFacts } from "./assistant-figures";
 import { incidentAnalysis, rankIncidents } from "./incident-analysis";
 import { findQuotationReview } from "./quotation-reviews";
 import { quotationSummary } from "./quotation-analysis";
@@ -19,6 +20,8 @@ export type AssistantContext = {
   previousQuestions: string[];
   reference?: string;
   evidence?: Record<string, string>;
+  /** Set when the order has a current and a recommended service with different profits, so the reply can be checked. */
+  profitFacts?: ProfitFacts;
   demoAnswer: string;
 };
 
@@ -94,7 +97,7 @@ export async function resolveAssistantContext(
       && !analysis.unresolvedQuote ? quote.data : null;
     const cost = assessment.financial.contribution === null
       ? `Estimated contribution cannot be verified.${assessment.financial.missing.length ? ` Missing ${assessment.financial.missing.join(", ")}.` : ""}`
-      : `Estimated contribution is ${moneyMYR(assessment.financial.contribution)}${assessment.financial.belowThreshold ? ", below the seller’s threshold" : ""}.`;
+      : `Estimated contribution${verifiedQuote ? ` with the current ${verifiedQuote.courier} ${verifiedQuote.service}` : ""} is ${moneyMYR(assessment.financial.contribution)}${assessment.financial.belowThreshold ? ", below the seller’s threshold" : ""}.`;
     const courier = verifiedQuote
       ? `The recorded ${verifiedQuote.courier} ${verifiedQuote.service} quote is ${moneyMYR(Math.round(verifiedQuote.total * 100))}.`
       : "There is no verified current courier quotation.";
@@ -106,9 +109,18 @@ export async function resolveAssistantContext(
     const tracking = `${lifecycle.status}.${lifecycle.events[0] ? ` Latest event: ${lifecycle.events[0].description} (${lifecycle.events[0].occurredAt}).` : ""}${lifecycle.expectedDelivery ? ` Mock ETA ${lifecycle.expectedDelivery}.` : ""}`;
     const benchmarkSummary = benchmark ? `${benchmark.count} like-for-like synthetic samples range from ${moneyMYR(benchmark.lowest)} to ${moneyMYR(benchmark.highest)}, with a median of ${moneyMYR(benchmark.median)}. Quote difference from median: ${moneyMYR(benchmark.difference)}.` : "Insufficient Comparable Market Data.";
     const lifecycleRisks = lifecycle.issues.slice(0, 3).map(({ title, evidence, impact }) => `${title}: ${evidence} ${impact}`).join(" ");
-    const alternativeContribution = analysis.best?.business.financial.contribution;
-    const contribution = analysis.best && alternativeContribution != null && assessment.financial.contribution !== null
-      ? ` ${analysis.best.quote.service} would leave ${moneyMYR(alternativeContribution)}, a change of ${moneyMYR(alternativeContribution - assessment.financial.contribution)}.` : "";
+    // The recommended option against the current service, in full words (never a signed "change of -RM7.00").
+    const currentQuote = quote.success ? quote.data : null;
+    const best = analysis.best;
+    const contribution = best && currentQuote && best.code !== currentQuote.code && assessment.financial.shipping !== null
+      ? ` ${costComparison(
+        { name: `${currentQuote.courier} ${currentQuote.service}`, cost: assessment.financial.shipping, contribution: assessment.financial.contribution },
+        { name: `${best.quote.courier} ${best.quote.service}`, cost: best.cost, contribution: best.business.financial.contribution ?? null },
+      )}` : "";
+    const bestProfit = best?.business.financial.contribution ?? null;
+    const profitFacts: ProfitFacts | undefined = best && currentQuote && best.quote.service !== currentQuote.service && bestProfit !== null
+      && assessment.financial.contribution !== null && bestProfit !== assessment.financial.contribution
+      ? { current: { service: currentQuote.service, profit: moneyMYR(assessment.financial.contribution) }, alternative: { service: best.quote.service, profit: moneyMYR(bestProfit) } } : undefined;
     const recommendation = [decision.summary, decision.alternative, decision.next].filter(Boolean).join(" ");
     const risks = analysis.problems.slice(0, 3).map(({ title, evidence, correction }) => `${title}: ${evidence} ${correction}.`).join(" ");
     const sourceConflicts = analysis.sourceVerification.findings.map(({ source, timestamp, evidence, recommendation }) => `${source}${timestamp ? ` (${timestamp})` : ""}: ${evidence} ${recommendation}`).join(" ");
@@ -122,7 +134,7 @@ export async function resolveAssistantContext(
       : assistantTopics.orderCourier.test(topic) ? recommendation
       : `${promise} ${cost} ${next}`;
     return {
-      ...input, reference: order.orderNumber, evidence: { promise, cost: cost + contribution, courier, next, booking, recommendation, risks, tracking, lifecycleRisks, benchmark: benchmarkSummary, sourceConflicts },
+      ...input, reference: order.orderNumber, profitFacts, evidence: { promise, cost: cost + contribution, courier, next, booking, recommendation, risks, tracking, lifecycleRisks, benchmark: benchmarkSummary, sourceConflicts },
       demoAnswer: `${order.orderNumber}. ${guidance}`,
     };
   }
