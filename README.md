@@ -64,7 +64,10 @@ flowchart LR
 - The app is an unauthenticated prototype: use synthetic demo records only.
 - Deployment uses temporary AWS SSO credentials, with no long-lived access keys. The AWS resources are planned for removal on 31 December 2026.
 
+**Last working version:** Git tag `lambda-live-2026-12-16`. To roll back, check out that tag and deploy it again with the steps in [REDEPLOY.md](REDEPLOY.md); the database is not changed.
+
 How to deploy, back up, restore and switch back to EC2: [REDEPLOY.md](REDEPLOY.md).
+
 ## V6 workspace navigation
 
 | Workspace | Destinations |
@@ -143,6 +146,8 @@ Set `AI_PROVIDER=bedrock`, `AWS_REGION`, and `BEDROCK_MODEL_ID` on the Next.js s
 When enabled, Bedrock receives the message, recent user questions for the same record or general topic, and the selected record's server-verified evidence summary. The assistant offers guidance. The existing workflow controls remain responsible for recording approvals and actions.
 
 Model: `global.amazon.nova-2-lite-v1:0`. Why: good enough on our 5 inputs, faster on 4 of 5, and about one third of the cost of Claude Haiku 4.5, which gave the better answer on 3 of 5. See [docs/model-choice.md](docs/model-choice.md).
+
+All AI prompts and their settings: [docs/prompts.md](docs/prompts.md).
 
 ## Contribution and decision evidence
 

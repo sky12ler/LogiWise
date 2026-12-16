@@ -14,7 +14,7 @@ inclusion: always
 | `prisma/` | Database schema and seed data |
 | `infra/`, `lambda/` | AWS template, deploy scripts and Lambda start-up |
 | `tests/` | Vitest tests |
-| `docs/` | `prompt-before.md` and `prompt-tests.md` (prompts and tests), `model-choice.md` |
+| `docs/` | `prompts.md` (all current AI prompts), `prompt-before.md` and `prompt-tests.md` (older prompts and tests), `model-choice.md` |
 
 ## Rules
 
