@@ -1,0 +1,333 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >-
+  LogiWise on AWS Lambda. CloudFront -> API Gateway REST API (stage prod) -> one Lambda function
+  running the Next.js standalone server behind the Lambda Web Adapter. Data is in Turso (libSQL),
+  evidence files in a private S3 folder, secrets in SSM Parameter Store (SecureString).
+  Deploy once per target: logiwise-lambda-test (Target=test) and logiwise-lambda-live (Target=live).
+
+Parameters:
+  Target:
+    Type: String
+    AllowedValues: [test, live]
+    Description: Which Turso database, SSM folder and evidence folder this stack uses.
+  CodeBucket:
+    Type: String
+    Default: logiwise-deploy-632759407074-aps5
+    Description: Bucket holding the code package. It must be in the stack's region.
+  EvidenceBucket:
+    Type: String
+    Default: logiwise-deploy-632759407074-aps5
+    Description: Private bucket for evidence files (one copy, in ap-southeast-5).
+  SettingsRegion:
+    Type: String
+    Default: ap-southeast-5
+    Description: Region of the SSM parameters and the evidence bucket. Secrets are kept in one place.
+  CodeKey:
+    Type: String
+    Description: S3 key of the zip built by lambda/package.mjs.
+  OriginVerifySecret:
+    Type: String
+    NoEcho: true
+    MinLength: 32
+    Description: >-
+      Value of the x-origin-verify header CloudFront sends. Read from SSM
+      /logiwise-lambda/<Target>/ORIGIN_VERIFY_SECRET at deploy time; never stored in Git.
+  CreateTestDistribution:
+    Type: String
+    AllowedValues: ["true", "false"]
+    Default: "false"
+    Description: Adds a temporary CloudFront distribution for testing. Only allowed with Target=test.
+  GuardrailId:
+    Type: String
+    Default: i2oz93bjc0wg
+  GuardrailVersion:
+    Type: String
+    Default: "1"
+  MemorySize:
+    Type: Number
+    Default: 1024
+    AllowedValues: [1024, 2048]
+  WarmUrl:
+    Type: String
+    Default: ""
+    Description: >-
+      Page the warmer calls every 5 minutes (through CloudFront, so the secret header is added there).
+      Empty: the test distribution's home page when it exists, otherwise no warmer.
+  WebAdapterLayerVersion:
+    Type: String
+    Default: "30"
+
+Rules:
+  TestDistributionOnlyForTest:
+    RuleCondition: !Equals [!Ref CreateTestDistribution, "true"]
+    Assertions:
+      - Assert: !Equals [!Ref Target, test]
+        AssertDescription: The temporary test distribution may only front the test stack (logiwise-test).
+
+Conditions:
+  WithTestDistribution: !Equals [!Ref CreateTestDistribution, "true"]
+  IsLive: !Equals [!Ref Target, live]
+  HasWarmUrl: !Not [!Equals [!Ref WarmUrl, ""]]
+  WithWarmer: !Or [!Condition HasWarmUrl, !Condition WithTestDistribution]
+
+Globals:
+  Function:
+    Runtime: nodejs24.x
+    Architectures: [arm64]
+
+Resources:
+  AppLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/logiwise-${Target}
+      RetentionInDays: 7
+
+  AppRole:
+    Type: AWS::IAM::Role
+    Properties:
+      # IAM names are global: the region keeps a stack in another region from colliding.
+      RoleName: !Sub logiwise-lambda-${Target}-${AWS::Region}
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: logiwise-app
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: OwnLogs
+                Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub ${AppLogs.Arn}:*
+              - Sid: Nova2Lite
+                Effect: Allow
+                Action: bedrock:InvokeModel
+                Resource:
+                  - !Sub arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/global.amazon.nova-2-lite-v1:0
+                  - arn:aws:bedrock:*::foundation-model/amazon.nova-2-lite-v1:0
+                  - arn:aws:bedrock:::foundation-model/amazon.nova-2-lite-v1:0
+              - Sid: Guardrail
+                Effect: Allow
+                Action: bedrock:ApplyGuardrail
+                Resource:
+                  - !Sub arn:aws:bedrock:ap-southeast-1:${AWS::AccountId}:guardrail/${GuardrailId}
+                  - !Sub arn:aws:bedrock:ap-southeast-1:${AWS::AccountId}:guardrail-profile/apac.guardrail.v1:0
+                  - !Sub arn:aws:bedrock:ap-southeast-2:${AWS::AccountId}:guardrail-profile/apac.guardrail.v1:0
+                  - !Sub arn:aws:bedrock:ap-south-1:${AWS::AccountId}:guardrail-profile/apac.guardrail.v1:0
+                  - !Sub arn:aws:bedrock:ap-northeast-1:${AWS::AccountId}:guardrail-profile/apac.guardrail.v1:0
+                  - !Sub arn:aws:bedrock:ap-northeast-2:${AWS::AccountId}:guardrail-profile/apac.guardrail.v1:0
+                  - !Sub arn:aws:bedrock:ap-northeast-3:${AWS::AccountId}:guardrail-profile/apac.guardrail.v1:0
+              - Sid: EvidenceFiles
+                Effect: Allow
+                Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]
+                Resource: !Sub
+                  - arn:aws:s3:::${EvidenceBucket}/${Prefix}*
+                  - Prefix: !If [IsLive, evidence/, evidence-test/]
+              - Sid: EvidenceList
+                # Lets S3 answer "not found" (instead of "access denied") for a record without a file.
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub arn:aws:s3:::${EvidenceBucket}
+                Condition:
+                  StringLike:
+                    s3:prefix: !If [IsLive, evidence/*, evidence-test/*]
+              - Sid: AppSettings
+                Effect: Allow
+                Action: ssm:GetParameters
+                Resource:
+                  - !Sub arn:aws:ssm:${SettingsRegion}:${AWS::AccountId}:parameter/logiwise-lambda/${Target}/TURSO_DATABASE_URL
+                  - !Sub arn:aws:ssm:${SettingsRegion}:${AWS::AccountId}:parameter/logiwise-lambda/${Target}/TURSO_AUTH_TOKEN
+                  - !Sub arn:aws:ssm:${SettingsRegion}:${AWS::AccountId}:parameter/logiwise-lambda/${Target}/ORIGIN_VERIFY_SECRET
+                  - !Sub arn:aws:ssm:${SettingsRegion}:${AWS::AccountId}:parameter/logiwise/GOOGLE_GMAIL_*
+
+  App:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub logiwise-${Target}
+      Description: LogiWise Next.js server (Lambda Web Adapter)
+      CodeUri:
+        Bucket: !Ref CodeBucket
+        Key: !Ref CodeKey
+      Handler: run.sh
+      MemorySize: !Ref MemorySize
+      # API Gateway ends every request at 29 s.
+      Timeout: 30
+      Role: !GetAtt AppRole.Arn
+      LoggingConfig:
+        LogGroup: !Ref AppLogs
+      Layers: [!Sub "arn:aws:lambda:${AWS::Region}:753240598075:layer:LambdaAdapterLayerArm64:${WebAdapterLayerVersion}"]
+      Environment:
+        Variables:
+          AWS_LAMBDA_EXEC_WRAPPER: /opt/bootstrap
+          AWS_LWA_PORT: "8080"
+          PORT: "8080"
+          NODE_ENV: production
+          NEXT_TELEMETRY_DISABLED: "1"
+          # Not used: the app talks to Turso. Prisma's schema still names this variable.
+          DATABASE_URL: file:/tmp/unused.db
+          AI_PROVIDER: bedrock
+          BEDROCK_REGION: ap-southeast-1
+          BEDROCK_MODEL_ID: global.amazon.nova-2-lite-v1:0
+          BEDROCK_GUARDRAIL_ID: !Ref GuardrailId
+          BEDROCK_GUARDRAIL_VERSION: !Ref GuardrailVersion
+          EVIDENCE_BUCKET: !Ref EvidenceBucket
+          EVIDENCE_REGION: !Ref SettingsRegion
+          SSM_REGION: !Ref SettingsRegion
+          EVIDENCE_PREFIX: !If [IsLive, evidence/, evidence-test/]
+          # Secrets: start.mjs loads these SecureString parameters at cold start. The last part of each name is the variable.
+          SSM_PARAMETERS: !Sub >-
+            /logiwise-lambda/${Target}/TURSO_DATABASE_URL,/logiwise-lambda/${Target}/TURSO_AUTH_TOKEN,/logiwise-lambda/${Target}/ORIGIN_VERIFY_SECRET,/logiwise/GOOGLE_GMAIL_CLIENT_ID,/logiwise/GOOGLE_GMAIL_CLIENT_SECRET,/logiwise/GOOGLE_GMAIL_ENCRYPTION_KEY,/logiwise/GOOGLE_GMAIL_APP_ORIGIN,/logiwise/GOOGLE_GMAIL_SME_SENDERS,/logiwise/GOOGLE_GMAIL_LOGISTICS_SENDERS,/logiwise/GOOGLE_GMAIL_DEMO_RECIPIENT
+      Events:
+        Root:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /
+            Method: ANY
+        Everything:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: "/{proxy+}"
+            Method: ANY
+
+  Api:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: !Sub logiwise-${Target}
+      StageName: prod
+      OpenApiVersion: "3.0.1"
+      EndpointConfiguration: { Type: REGIONAL }
+      # Every response is passed through as bytes (PDF labels, evidence files, images).
+      BinaryMediaTypes: ["*~1*"]
+      MethodSettings:
+        - ResourcePath: /*
+          HttpMethod: "*"
+          ThrottlingRateLimit: 50
+          ThrottlingBurstLimit: 100
+
+  WarmerLogs:
+    Type: AWS::Logs::LogGroup
+    Condition: WithWarmer
+    Properties:
+      LogGroupName: !Sub /aws/lambda/logiwise-${Target}-warmer
+      RetentionInDays: 7
+
+  WarmerRole:
+    Type: AWS::IAM::Role
+    Condition: WithWarmer
+    Properties:
+      RoleName: !Sub logiwise-lambda-${Target}-warmer-${AWS::Region}
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: own-logs
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub ${WarmerLogs.Arn}:*
+
+  # Keeps about 3 app environments ready: every 5 minutes, 3 requests at the same time to the home page,
+  # a static page that doesn't read or change the database. No provisioned concurrency.
+  Warmer:
+    Type: AWS::Serverless::Function
+    Condition: WithWarmer
+    Properties:
+      FunctionName: !Sub logiwise-${Target}-warmer
+      Description: Sends 3 parallel requests to the LogiWise home page every 5 minutes
+      Handler: index.handler
+      MemorySize: 128
+      Timeout: 20
+      Role: !GetAtt WarmerRole.Arn
+      LoggingConfig:
+        LogGroup: !Ref WarmerLogs
+      Environment:
+        Variables:
+          WARM_URL: !If [HasWarmUrl, !Ref WarmUrl, !If [WithTestDistribution, !Sub "https://${TestDistribution.DomainName}/", !Ref AWS::NoValue]]
+      InlineCode: |
+        exports.handler = async () => {
+          const url = process.env.WARM_URL;
+          const results = await Promise.all([1, 2, 3].map(async () => {
+            const started = Date.now();
+            try {
+              const response = await fetch(url, { headers: { "user-agent": "logiwise-warmer" }, signal: AbortSignal.timeout(15000) });
+              await response.arrayBuffer();
+              return { status: response.status, ms: Date.now() - started };
+            } catch (error) {
+              return { error: error.name, ms: Date.now() - started };
+            }
+          }));
+          console.log(JSON.stringify(results));
+          return results;
+        };
+      Events:
+        EveryFiveMinutes:
+          Type: Schedule
+          Properties:
+            Schedule: rate(5 minutes)
+
+  TestDistribution:
+    Type: AWS::CloudFront::Distribution
+    Condition: WithTestDistribution
+    Properties:
+      DistributionConfig:
+        Comment: !Sub Temporary LogiWise Lambda test (logiwise-${Target}). Delete after the switch.
+        Enabled: true
+        PriceClass: PriceClass_200
+        HttpVersion: http2
+        Origins:
+          - Id: logiwise-api
+            DomainName: !Sub ${Api}.execute-api.${AWS::Region}.amazonaws.com
+            OriginPath: /prod
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+              OriginSSLProtocols: [TLSv1.2]
+              OriginReadTimeout: 30
+            OriginCustomHeaders:
+              - HeaderName: x-origin-verify
+                HeaderValue: !Ref OriginVerifySecret
+        # Next.js build files have content-hashed names, so they can be cached and compressed at the edge.
+        # Pages and /api/* stay uncached (default behaviour below).
+        CacheBehaviors:
+          - PathPattern: /_next/static/*
+            TargetOriginId: logiwise-api
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD]
+            CachedMethods: [GET, HEAD]
+            Compress: true
+            # Managed CachingOptimized. No origin request policy: nothing from the viewer is needed.
+            CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+        DefaultCacheBehavior:
+          TargetOriginId: logiwise-api
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+          CachedMethods: [GET, HEAD]
+          Compress: true
+          # Managed CachingDisabled, and AllViewerExceptHostHeader (API Gateway rejects a foreign Host).
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+          OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
+
+Outputs:
+  ApiUrl:
+    Value: !Sub https://${Api}.execute-api.${AWS::Region}.amazonaws.com/prod
+  ApiDomain:
+    Description: Origin domain for CloudFront (origin path /prod).
+    Value: !Sub ${Api}.execute-api.${AWS::Region}.amazonaws.com
+  FunctionName:
+    Value: !Ref App
+  TestUrl:
+    Condition: WithTestDistribution
+    Value: !Sub https://${TestDistribution.DomainName}
+  TestDistributionId:
+    Condition: WithTestDistribution
+    Value: !Ref TestDistribution

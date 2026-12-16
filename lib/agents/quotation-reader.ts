@@ -72,7 +72,7 @@ export const quotationReader: AgentDefinition<QuotationReaderInput, Raw, Quotati
   schema,
   maxTokens: 2000,
   temperature: 0,
-  timeoutMs: 45000,
+  timeoutMs: 25000, // API Gateway ends every request at 29 s.
   system: () => [
     "You read courier quotations for LogiWise, a shipping tool for Malaysian online sellers.",
     "Record only what is printed in the attached document. Never guess, convert or calculate a value; leave a field out when the document does not show it.",

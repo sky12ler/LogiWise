@@ -9,6 +9,7 @@ coverage
 *.tsbuildinfo
 /next-env.d.ts
 /generated/
+/.lambda-build/
 /.logiwise-evidence/
 /.aws/
 /.codex/
@@ -25,3 +26,5 @@ coverage
 /pitching 1.12/
 /MATERIALS/*
 !/MATERIALS/logo vertical.png
+/.speed-before/
+/.speed-after/

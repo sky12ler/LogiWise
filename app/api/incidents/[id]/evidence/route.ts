@@ -1,9 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { db } from "@/lib/db";
+import { evidenceStore } from "@/lib/evidence-storage";
 
-const storage = () => join(process.cwd(), ".logiwise-evidence");
 const scope = (id: string) => ({ id, organisation: { type: "LOGISTICS" } });
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -23,9 +21,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (!mimeType) return Response.json({ error: "The file is not a supported JPEG, PNG or PDF." }, { status: 400 });
   const evidenceId = randomUUID();
   const name = file.name.replace(/[^a-zA-Z0-9._ -]/g, "_").slice(0, 120) || "evidence";
-  const path = join(storage(), evidenceId);
-  await mkdir(storage(), { recursive: true });
-  await writeFile(path, bytes, { flag: "wx" });
+  const store = evidenceStore();
+  try {
+    await store.save(evidenceId, bytes, mimeType);
+  } catch {
+    return Response.json({ error: "The attachment could not be saved." }, { status: 503 });
+  }
   try {
     const saved = await db.$transaction(async (tx) => {
       const active = await tx.incident.findFirst({ where: { ...scope(id), status: { not: "RESOLVED" } }, select: { id: true } });
@@ -36,10 +37,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       return evidence;
     });
     if (saved) return Response.json(saved, { status: 201 });
-    await unlink(path);
+    await store.remove(evidenceId);
     return Response.json({ error: "The case is no longer open." }, { status: 409 });
   } catch {
-    await unlink(path).catch(() => undefined);
+    await store.remove(evidenceId);
     return Response.json({ error: "The attachment could not be saved." }, { status: 503 });
   }
 }
@@ -50,7 +51,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   if (!fileId || !/^[0-9a-f-]{36}$/i.test(fileId)) return new Response(null, { status: 404 });
   const evidence = await db.incidentEvidence.findFirst({ where: { id: fileId, incident: scope(id) } });
   if (!evidence) return new Response(null, { status: 404 });
-  const bytes = await readFile(join(storage(), evidence.id)).catch(() => null);
+  const bytes = await evidenceStore().open(evidence.id).catch(() => null);
   if (!bytes) return new Response(null, { status: 404 });
   return new Response(new Uint8Array(bytes), { headers: { "Content-Type": evidence.mimeType, "Content-Disposition": `attachment; filename="${evidence.fileName}"`, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
 }
