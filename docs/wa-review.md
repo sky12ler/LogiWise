@@ -1,6 +1,6 @@
 # Well-Architected review: Team Mavbesa, LogiWise
 
-Date: 2026-12-17 13:52 (UTC+8) · Commit: 35f4ec5 · Account: 632759407074 · Region: ap-southeast-5 (app), ap-southeast-1 (Bedrock), us-east-1 (WAF, alarm, budget)
+Date: 2026-12-17 13:49 (UTC+8) · Commit: 35f4ec5 · Account: 632759407074 · Region: ap-southeast-5 (app), ap-southeast-1 (Bedrock), us-east-1 (WAF, alarm, budget)
 
 ## Summary
 
@@ -80,6 +80,6 @@ Also needed to pass: none
 
 | Date | Commit | Must Met | Should Met |
 |---|---|---|---|
-| 2026-12-17 13:52 | 35f4ec5 | 12/12 | 7/7 |
+| 2026-12-17 13:49 | 35f4ec5 | 12/12 | 7/7 |
 | 2026-12-17 00:31 | 7fa1343 | 12/12 | 6/7 |
 | 2026-12-16 | bf2322e | 12/12 | 5/7 |
