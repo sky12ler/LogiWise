@@ -12,7 +12,7 @@ Date: 2026-12-17 13:49 (UTC+8) · Commit: 35f4ec5 · Account: 632759407074 · Re
 ## Top 5 fixes
 
 1. **T4: Repeat the three uses after any later update** (Should already Met, effort S)
-   - Problem: the recorded uses (13:44-13:48) prove only the version live since 13:27.
+   - Problem: the recorded uses (13:44-13:57) prove only the version live since 13:27.
    - Fix: if anything is deployed before the 16.30 lock, record the three uses again with the time.
 2. **O1: Alarm when the 6-hourly backup fails** (Should-level hardening, effort S)
    - Problem: `logiwise-5xx` watches website errors only. A failed `logiwise-live-backup` run tells nobody.
@@ -48,7 +48,7 @@ Also needed to pass: none
 | T1 | Must | Met | `bedrock.ts:109` timeout, `:49` maxAttempts 2; `run-agent.ts:38-42` messages | - | same |
 | T2 | Must | Met | dsx1vxv7db stage prod 50 req/s, burst 100; Lambda allows API Gateway only | - | same |
 | T3 | Must | Met | Stack logiwise-lambda-live runs 602066c; tag lambda-live-2026-12-17-confidence; README.md:67 | Fix 5 | same |
-| T4 | Should | Met | `docs/t4/LogiWise-T4-and-Day2-improvements.pdf`: 3 uses, 13:44-13:48 | Fix 1 | improved |
+| T4 | Should | Met | `docs/t4/LogiWise-T4-and-Day2-improvements.pdf`: 3 uses, 13:44-13:57 | Fix 1 | improved |
 
 ## Cost-controlled
 
@@ -71,10 +71,6 @@ Also needed to pass: none
 ## Unknown items: what to show us
 
 - None.
-
-## Questions for the team
-
-- C3, C5: 15 of 19 Regions deny `ec2:Describe*` and `logs:DescribeLogGroups` by the sandbox's organization policy, so nothing can run there. Bedrock throughput listing is denied in ap-southeast-5.
 
 ## History
 
