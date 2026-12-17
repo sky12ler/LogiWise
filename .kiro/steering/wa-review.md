@@ -17,7 +17,7 @@ Our application (fill in, or leave the brackets and work it out from the reposit
 - Team name: Team Mavbesa
 - App name: LogiWise
 - What it does: helps online sellers choose couriers and logistics teams recover delivery incidents; rules decide, AI explains and a person approves
-- Bedrock model(s): global.amazon.nova-2-lite-v1:0
+- Bedrock model(s): global.amazon.nova-2-lite-v1:0 (all AI features); global.anthropic.claude-haiku-4-5-20251001-v1:0 (backup when Nova fails, and the AI Confidence checker)
 - AWS Region: ap-southeast-5 (app), ap-southeast-1 (Amazon Bedrock), us-east-1 (WAF and alarm)
 - Lambda function URL: none. The app uses API Gateway (T2)
 - Old EC2 server: stopped. Its disk and snapshots are kept until judging ends on 18 December 2026, then deleted (C3)

@@ -41,7 +41,7 @@ V7 adds condition-based incident recovery, covering 18 categories, an action mat
 
 ## Run the demo on AWS
 
-The public demo runs at **https://dwq7sfd64fy2i.cloudfront.net**. Since 2026-12-16 it runs on AWS Lambda behind CloudFront and API Gateway (ap-southeast-5, Malaysia). The data is in a Turso (libSQL) database in Singapore, evidence files are in a private S3 folder, and AI features call Amazon Bedrock (Nova 2 Lite) through a Bedrock Guardrail. The earlier EC2 server is stopped and kept for switching back.
+The public demo runs at **https://dwq7sfd64fy2i.cloudfront.net**. Since 2026-12-16 it runs on AWS Lambda behind CloudFront and API Gateway (ap-southeast-5, Malaysia). The data is in a Turso (libSQL) database in Singapore, evidence files are in a private S3 folder, and AI features call Amazon Bedrock (Nova 2 Lite, with Claude Haiku 4.5 as backup and as the AI Confidence checker) through a Bedrock Guardrail. The earlier EC2 server is stopped and kept for switching back.
 
 ```mermaid
 flowchart LR
@@ -49,7 +49,7 @@ flowchart LR
   cf -->|HTTPS + secret header| apigw["API Gateway REST API<br/>stage prod, 50 req/s"]
   apigw --> lambda["Lambda logiwise-live<br/>Next.js, arm64, 2048 MB"]
   lambda -->|libSQL over HTTPS| turso[("Turso logiwise-live<br/>Singapore")]
-  lambda -->|Converse API| bedrock["Amazon Bedrock<br/>Nova 2 Lite + Guardrail"]
+  lambda -->|Converse API| bedrock["Amazon Bedrock<br/>Nova 2 Lite, Claude Haiku 4.5<br/>+ Guardrail"]
   lambda -->|evidence files| s3[(S3 bucket<br/>evidence/ and backups/)]
   lambda -->|secrets at start| ssm[SSM Parameter Store]
   backup["Lambda logiwise-live-backup<br/>every 6 hours"] -->|read| turso
@@ -59,12 +59,12 @@ flowchart LR
 - CloudFront gives HTTPS and keeps the WAF (`logiwise-waf`, 300 requests per 5 minutes per IP). It adds a secret `x-origin-verify` header; the app (`proxy.ts`) refuses requests without it, so calling API Gateway directly returns 403.
 - Secrets (Turso token, origin secret, Gmail settings) are SecureString parameters in SSM. `lambda/start.mjs` loads them when a Lambda environment starts; they are never in the code package or logs.
 - A small warmer calls the home page 3 times in parallel every 5 minutes so visitors rarely wait for a cold start.
-- The app's AWS role allows only Nova 2 Lite, the LogiWise Guardrail, the `evidence/` folder, its own SSM settings and its own logs (kept 7 days).
+- The app's AWS role allows only Nova 2 Lite, Claude Haiku 4.5, the LogiWise Guardrail, the `evidence/` folder, its own SSM settings and its own logs (kept 7 days).
 - Limits on Lambda: uploads of 4 MB, and 29 s per request (the quotation reader stops at 25 s).
 - The app is an unauthenticated prototype: use synthetic demo records only.
 - Deployment uses temporary AWS SSO credentials, with no long-lived access keys. The AWS resources are planned for removal on 31 December 2026.
 
-**Last working version:** Git tag `lambda-live-2026-12-17-v13` (the version before it is `lambda-live-2026-12-16`). To roll back, check out that tag and deploy it again with the steps in [REDEPLOY.md](REDEPLOY.md); the database is not changed.
+**Last working version:** Git tag `lambda-live-2026-12-17-chatfix` (the version before it is `lambda-live-2026-12-17-v13`). To roll back, check out that tag and deploy it again with the steps in [REDEPLOY.md](REDEPLOY.md); the database is not changed.
 
 How to deploy, back up, restore and switch back to EC2: [REDEPLOY.md](REDEPLOY.md).
 
@@ -146,6 +146,10 @@ Set `AI_PROVIDER=bedrock`, `AWS_REGION`, and `BEDROCK_MODEL_ID` on the Next.js s
 When enabled, Bedrock receives the message, recent user questions for the same record or general topic, and the selected record's server-verified evidence summary. The assistant offers guidance. The existing workflow controls remain responsible for recording approvals and actions.
 
 Model: `global.amazon.nova-2-lite-v1:0`. Why: good enough on our 5 inputs, faster on 4 of 5, and about one third of the cost of Claude Haiku 4.5, which gave the better answer on 3 of 5. See [docs/model-choice.md](docs/model-choice.md).
+
+Backup: if Nova is down, refuses access, is rate limited or takes too long, the same request goes to `global.anthropic.claude-haiku-4-5-20251001-v1:0` (`BEDROCK_BACKUP_MODEL_ID`), with the same Guardrail. After a switch, Nova is skipped for 60 seconds. The screens and logs show which model answered.
+
+AI Confidence: a second model (`BEDROCK_CHECKER_MODEL_ID`, Claude Haiku 4.5) compares the recommended recovery option with the incident report, tracking record, fleet records and delivery deadline, and shows High, Medium or Low with the reason for each source. Code works out the level from the AI's quoted sentences. It never changes the recommendation, its Readiness score (the rule-based score, formerly called confidence) or the approval. Nova is not used here: it gave false alarms in testing.
 
 All AI prompts and their settings: [docs/prompts.md](docs/prompts.md).
 

@@ -2,7 +2,7 @@
 
 Last updated: 17 December 2026
 
-LogiWise is **Scope 3** in the AWS Generative AI Security Scoping Matrix: our app calls a ready-made model, Amazon Nova 2 Lite, on Amazon Bedrock. We own the app, the prompts, the data and the Guardrail settings. AWS owns the model.
+LogiWise is **Scope 3** in the AWS Generative AI Security Scoping Matrix: our app calls ready-made models on Amazon Bedrock. Amazon Nova 2 Lite runs every AI feature. Anthropic Claude Haiku 4.5 takes over when Nova is down or too slow, and it runs the AI Confidence check, which compares the recommended option with the records. We own the app, the prompts, the data and the Guardrail settings. AWS and Anthropic own the models.
 
 **Use made-up demo records only.** The app has no user login yet (see "Known gaps").
 
@@ -16,6 +16,7 @@ LogiWise is **Scope 3** in the AWS Generative AI Security Scoping Matrix: our ap
 | Customer emails and receiver addresses | High | Turso database, Singapore | The AI gets only a short list of customer-safe facts, with no receiver address, costs or staff names |
 | Quotation PDFs and photos | Medium | The text read from them is in the database | Yes, the file is sent to be read |
 | Evidence files | Medium to high | Private S3 bucket | No |
+| AI Confidence check | Same as incidents | Not stored. The result is kept in the server's memory for 10 minutes | Yes: the incident description, status and customer impact, the tracking record, the recommended option's resources and the delivery deadline |
 | Chat messages | Depends on what the user types | Not written to our logs | Yes, as typed |
 | Keys and tokens | Very high | AWS SSM Parameter Store, encrypted | No |
 
@@ -44,7 +45,9 @@ Logs are kept for 7 days. AI log entries hold only details such as the model, ti
 | [AWS Service Terms](https://aws.amazon.com/service-terms/), Amazon Bedrock section | Team Mavbesa | 17 December 2026, 9:00 am (Malaysia time) |
 | [AWS Responsible AI Policy](https://aws.amazon.com/ai/responsible-ai/policy/) | Team Mavbesa | 17 December 2026, 9:00 am (Malaysia time) |
 
-Nova is Amazon's own model, so AWS provides both the service and the model.
+| Anthropic's terms for Claude Haiku 4.5 on Amazon Bedrock (Bedrock console: Model catalog, Claude Haiku 4.5, the EULA link), and [Anthropic's Usage Policy](https://www.anthropic.com/legal/aup) | **Not yet checked.** The team must read them before the release | Before the release |
+
+Nova is Amazon's own model, so AWS provides both the service and the model. Claude Haiku 4.5 is made by Anthropic and provided through Amazon Bedrock: AWS runs it, and Anthropic's terms apply too. Bedrock does not share our prompts or answers with Anthropic.
 
 ## 5. Known gaps
 

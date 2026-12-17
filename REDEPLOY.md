@@ -33,13 +33,13 @@ Since 2026-12-16 the site runs on AWS Lambda. HTTPS through CloudFront; `http://
 3. API Gateway (stage `prod`, throttling 50 requests/s with bursts of 100, all responses passed as binary) invokes the Lambda function.
 4. `logiwise-live` (Node 24, arm64, 2048 MB, timeout 30 s) runs the Next.js standalone server behind the Lambda Web Adapter layer. `proxy.ts` refuses any request without the right `x-origin-verify` header (403), so API Gateway can't be called directly. The AI rate limit (10 calls per minute per visitor) reads `CloudFront-Viewer-Address`, which CloudFront sets and visitors can't forge.
 
-Environment of the live function (no secrets): `AI_PROVIDER=bedrock`, `BEDROCK_REGION=ap-southeast-1`, `BEDROCK_MODEL_ID=global.amazon.nova-2-lite-v1:0`, `BEDROCK_GUARDRAIL_ID=i2oz93bjc0wg`, `BEDROCK_GUARDRAIL_VERSION=1`, `EVIDENCE_BUCKET`, `EVIDENCE_PREFIX=evidence/`, and `SSM_PARAMETERS`, the list of SecureString names that `lambda/start.mjs` loads into the environment when an environment starts. `BEDROCK_REGION` is needed because Lambda reserves `AWS_REGION` for its own region.
+Environment of the live function (no secrets): `AI_PROVIDER=bedrock`, `BEDROCK_REGION=ap-southeast-1`, `BEDROCK_MODEL_ID=global.amazon.nova-2-lite-v1:0`, `BEDROCK_BACKUP_MODEL_ID` and `BEDROCK_CHECKER_MODEL_ID` (both `global.anthropic.claude-haiku-4-5-20251001-v1:0`), `BEDROCK_GUARDRAIL_ID=i2oz93bjc0wg`, `BEDROCK_GUARDRAIL_VERSION=1`, `EVIDENCE_BUCKET`, `EVIDENCE_PREFIX=evidence/`, and `SSM_PARAMETERS`, the list of SecureString names that `lambda/start.mjs` loads into the environment when an environment starts. `BEDROCK_REGION` is needed because Lambda reserves `AWS_REGION` for its own region.
 
 Limits that come from API Gateway and Lambda: a request ends after 29 s (the quotation reader stops at 25 s), and uploads are limited to 4 MB.
 
 ### Permissions
 
-- `logiwise-lambda-live-ap-southeast-5` (the app): `bedrock:InvokeModel` on Nova 2 Lite only, `bedrock:ApplyGuardrail` on the LogiWise Guardrail and its `apac.guardrail.v1:0` profile only, `s3:GetObject/PutObject/DeleteObject` on `evidence/*` (and `ListBucket` for that prefix), `ssm:GetParameters` on its own 3 parameters and `/logiwise/GOOGLE_GMAIL_*`, and its own log group.
+- `logiwise-lambda-live-ap-southeast-5` (the app): `bedrock:InvokeModel` on Nova 2 Lite and Claude Haiku 4.5 only, `bedrock:ApplyGuardrail` on the LogiWise Guardrail and its `apac.guardrail.v1:0` profile only, `s3:GetObject/PutObject/DeleteObject` on `evidence/*` (and `ListBucket` for that prefix), `ssm:GetParameters` on its own 3 parameters and `/logiwise/GOOGLE_GMAIL_*`, and its own log group.
 - `logiwise-lambda-live-warmer-…`: its own logs only.
 - `logiwise-lambda-live-backup-…`: reads the 2 live Turso parameters, writes `backups/turso-live-*`, its own logs.
 - Logs: CloudWatch Logs `/aws/lambda/logiwise-live`, `-warmer` and `-backup`, kept 7 days. The app logs metadata only (agent, outcome, timings), never record text, AI replies or secrets.

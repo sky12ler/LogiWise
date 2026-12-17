@@ -110,6 +110,14 @@ Resources:
                   - !Sub arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/global.amazon.nova-2-lite-v1:0
                   - arn:aws:bedrock:*::foundation-model/amazon.nova-2-lite-v1:0
                   - arn:aws:bedrock:::foundation-model/amazon.nova-2-lite-v1:0
+              - Sid: Haiku45
+                # Backup model when Nova is down or too slow, and the AI Confidence checker.
+                Effect: Allow
+                Action: bedrock:InvokeModel
+                Resource:
+                  - !Sub arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/global.anthropic.claude-haiku-4-5-20251001-v1:0
+                  - arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0
+                  - arn:aws:bedrock:::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0
               - Sid: Guardrail
                 Effect: Allow
                 Action: bedrock:ApplyGuardrail
@@ -172,6 +180,8 @@ Resources:
           AI_PROVIDER: bedrock
           BEDROCK_REGION: ap-southeast-1
           BEDROCK_MODEL_ID: global.amazon.nova-2-lite-v1:0
+          BEDROCK_BACKUP_MODEL_ID: global.anthropic.claude-haiku-4-5-20251001-v1:0
+          BEDROCK_CHECKER_MODEL_ID: global.anthropic.claude-haiku-4-5-20251001-v1:0
           BEDROCK_GUARDRAIL_ID: !Ref GuardrailId
           BEDROCK_GUARDRAIL_VERSION: !Ref GuardrailVersion
           EVIDENCE_BUCKET: !Ref EvidenceBucket
