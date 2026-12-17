@@ -61,7 +61,7 @@ export function shipmentLifecycle(order: LifecycleOrder, promise: { date: string
   });
   if (!settled && status !== "Returned to sender" && booking?.expectedDelivery && promise.date
     && booking.expectedDelivery > new Date(`${promise.date}T23:59:59+08:00`)) issues.push({ code: "DELIVERY_PROMISE", title: "Expected arrival misses the commitment", severity: "HIGH",
-      evidence: `Mock carrier estimate ${booking.expectedDelivery.toISOString()} falls after ${promise.date}.`, impact: "Prepare a customer update based on the verified estimate.", kind: "eta" });
+      evidence: `Courier estimate ${booking.expectedDelivery.toISOString()} falls after ${promise.date}.`, impact: "Prepare a customer update based on the verified estimate.", kind: "eta" });
   if (!settled && status !== "Returned to sender" && booking?.expectedDelivery && now > booking.expectedDelivery && current?.kind !== "DELAY") issues.push({
     code: "ETA_PASSED", title: "Expected delivery passed", severity: "HIGH", evidence: `The recorded estimate ended at ${booking.expectedDelivery.toISOString()} without a confirmed delivery event.`,
     impact: "Verify the latest delivery state and a replacement estimate with the courier.", kind: "eta",

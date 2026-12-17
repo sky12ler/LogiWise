@@ -20,7 +20,10 @@ export default {
       },
       borderColor: { DEFAULT: variable("slate-200") },
       boxShadow: { soft: "0 12px 32px rgba(10, 23, 67, 0.08)" },
-      borderRadius: { xl2: "1.25rem" }
+      borderRadius: { xl2: "1.25rem" },
+      // Inter at 900 is heavy enough to blur at small sizes; 800 keeps headings strong but readable.
+      fontWeight: { black: "800" },
+      fontFamily: { sans: ["var(--font-inter)", "ui-sans-serif", "system-ui", "-apple-system", "Segoe UI", "sans-serif"] }
     }
   },
   plugins: []

@@ -123,7 +123,7 @@ function ClosureReport({ entry, close }: { entry: AuditEntry; close: () => void 
       </div>
       <dl className="grid gap-2 rounded-xl bg-slate-50 p-3 text-sm sm:grid-cols-2">
         <div><dt className="text-xs font-bold uppercase text-slate-500">Closed by</dt><dd>{entry.closure?.by}</dd></div>
-        <div><dt className="text-xs font-bold uppercase text-slate-500">Owner</dt><dd>{entry.owner || "Unassigned"}</dd></div>
+        <div><dt className="text-xs font-bold uppercase text-slate-500">Person responsible</dt><dd>{entry.owner || "Not assigned yet"}</dd></div>
         <div><dt className="text-xs font-bold uppercase text-slate-500">Final approved plan</dt><dd>v{entry.plan.version} · {entry.plan.strategy}</dd></div>
         <div><dt className="text-xs font-bold uppercase text-slate-500">Approved</dt><dd>{formatTime(entry.plan.approvedAt)} by {entry.plan.approvedBy}</dd></div>
         {entry.plan.selection.length > 0 && <div className="sm:col-span-2"><dt className="text-xs font-bold uppercase text-slate-500">Resources used</dt><dd>{entry.plan.selection.join(" · ")}</dd></div>}
@@ -216,15 +216,14 @@ export function AuditReport({ refresh, openCase }: { refresh: () => Promise<unkn
   const th = (text: string, className = "") => <th scope="col" className={`sticky top-0 z-10 bg-slate-50 px-2.5 py-2 text-left text-xs font-bold uppercase tracking-wide text-slate-600 ${className}`}>{text}</th>;
 
   return <div className="space-y-4">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <p className="text-sm text-slate-600">Every incident with an approved recovery plan: what was approved, what has been done, the next step, and cases that are closed.</p>
+    <div className="flex flex-wrap items-center justify-end gap-2">
       <div className="flex items-center gap-2 text-xs text-slate-500">{report && <span>Updated {formatTime(report.generatedAt)}</span>}<Button variant="secondary" disabled={loading} onClick={reload}><RefreshCw aria-hidden="true" className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /> Refresh</Button></div>
     </div>
 
     <section className="grid grid-cols-2 gap-3 xl:grid-cols-4" aria-label="Audit summary">{tiles.map((tile) => {
       const Icon = tile.icon;
       return <button key={tile.label} type="button" aria-pressed={tile.active} onClick={tile.pick}
-        className={`card flex min-w-0 items-start gap-2 p-3 text-left transition hover:border-brand-300 sm:p-4 ${tile.active ? "ring-2 ring-brand-500" : ""}`}>
+        className={`card flex min-w-0 items-start gap-2 p-3 text-left transition hover:border-brand-500 hover:shadow-md sm:p-4 ${tile.active ? "border-brand-500 ring-2 ring-brand-500" : ""}`}>
         <Icon aria-hidden="true" className={`mt-1 hidden h-5 w-5 shrink-0 sm:block ${tile.tone}`} />
         <span><span className="block text-sm font-semibold text-slate-600">{tile.label}</span><span className="block text-2xl font-black tabular-nums">{tile.value}</span><span className="block text-xs text-slate-500">{tile.hint}</span></span>
       </button>;
@@ -233,12 +232,10 @@ export function AuditReport({ refresh, openCase }: { refresh: () => Promise<unkn
     {(error || notice) && <p role={error ? "alert" : "status"} className={`rounded-xl border p-3 text-sm font-semibold ${error ? "border-red-200 bg-red-50 text-red-800" : "border-emerald-200 bg-emerald-50 text-emerald-800"}`}>{error || notice}</p>}
 
     <section className="card min-w-0 overflow-hidden p-0" aria-label="Audit report">
-      <div className="flex flex-wrap items-center gap-2 border-b px-4 pt-3" role="tablist" aria-label="Audit report tabs">
-        {tabs.map(([id, text]) => <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => choose(id)}
-          className={`-mb-px border-b-2 px-3 pb-2.5 text-sm font-bold ${tab === id ? "border-brand-600 text-brand-700" : "border-transparent text-slate-600 hover:text-slate-900"}`}>
-          {text} <span className="ml-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs tabular-nums text-slate-700">{count(id)}</span>
-        </button>)}
-        {blockedOnly && <span className="mb-2 ml-auto flex items-center gap-2 text-sm"><Badge tone="red">Blocked only</Badge><Button variant="ghost" onClick={() => setBlockedOnly(false)}>Show all</Button></span>}
+      <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
+        <h3 className="font-black">{blockedOnly ? "Blocked" : tabs.find(([id]) => id === tab)?.[1]} <span className="ml-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs tabular-nums text-slate-700">{blockedOnly ? rows.length : count(tab)}</span></h3>
+        <span className="text-sm text-slate-500">Choose a card above to switch the list.</span>
+        {blockedOnly && <Button className="ml-auto" variant="ghost" onClick={() => setBlockedOnly(false)}>Show all in progress</Button>}
       </div>
 
       {!report && loading ? <p className="p-6 text-sm text-slate-600">Loading the audit report…</p>
@@ -265,7 +262,7 @@ export function AuditReport({ refresh, openCase }: { refresh: () => Promise<unkn
                     const [text, tone] = health[entry.health];
                     return <Fragment key={entry.id}>
                       <tr className={`align-top ${open.includes(entry.id) ? "bg-slate-50" : ""}`}>
-                        <td className="border-b px-2.5 py-3"><div className="flex items-start gap-1">{chevron(entry)}<div><p className="font-bold">{entry.incidentNumber}</p><p className="text-xs text-slate-600">{entry.category}</p><p className="text-xs text-slate-500">{entry.owner || "Unassigned"}</p></div></div></td>
+                        <td className="border-b px-2.5 py-3"><div className="flex items-start gap-1">{chevron(entry)}<div><p className="font-bold">{entry.incidentNumber}</p><p className="text-xs text-slate-600">{entry.category}</p><p className="text-xs text-slate-500">{entry.owner ? `Responsible: ${entry.owner}` : "Not assigned yet"}</p></div></div></td>
                         <td className="border-b px-2.5 py-3"><PlanCell entry={entry} /></td>
                         <td className="border-b px-2.5 py-3"><p className="font-semibold">{formatTime(entry.plan.approvedAt)}</p><p className="text-xs text-slate-600">{entry.plan.approvedBy ?? "—"}</p></td>
                         <td className="border-b px-2.5 py-3"><Progress entry={entry} /></td>
@@ -284,7 +281,7 @@ export function AuditReport({ refresh, openCase }: { refresh: () => Promise<unkn
                 const [text, tone] = health[entry.health];
                 return <li key={entry.id} className="space-y-2 p-3">
                   <div className="flex items-start justify-between gap-2">
-                    <div><p className="font-bold">{entry.incidentNumber}</p><p className="text-xs text-slate-600">{entry.category} · {entry.owner || "Unassigned"}</p></div>
+                    <div><p className="font-bold">{entry.incidentNumber}</p><p className="text-xs text-slate-600">{entry.category} · {entry.owner ? `Responsible: ${entry.owner}` : "Not assigned yet"}</p></div>
                     <Badge tone={tone}>{text}</Badge>
                   </div>
                   <PlanCell entry={entry} final={tab === "closed"} />

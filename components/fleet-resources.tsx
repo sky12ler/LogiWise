@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CheckCircle2, ChevronRight, CircleAlert, XCircle } from "lucide-react";
+import { CheckCircle2, ChevronRight, CircleAlert, Clock, Route, UserRoundCheck, Weight, XCircle } from "lucide-react";
 import type { fleetContext } from "@/lib/demo-fleet";
 import { categoryDefinition } from "@/lib/incident-taxonomy";
 import { formatDate } from "@/lib/utils";
-import { Badge, Button, Empty } from "./ui";
+import { Badge, Button, Empty, StatCard } from "./ui";
 
 type Fleet = Awaited<ReturnType<typeof fleetContext>>;
 type Verdict = "yes" | "check" | "no";
@@ -47,10 +47,6 @@ function CapacityBar({ free, capacity, load }: { free: number; capacity: number;
     </div>
     <p className="text-xs text-slate-600"><b className="text-navy-950">{free} of {capacity} kg free</b>{load > 0 && ` · load needs ${load} kg`}</p>
   </div>;
-}
-
-function Summary({ title, value, hint }: { title: string; value: string; hint?: string }) {
-  return <div className="card min-w-0 p-3 sm:p-4"><p className="text-sm font-semibold text-slate-600">{title}</p><p className="text-2xl font-black tabular-nums">{value}</p>{hint && <p className="text-xs text-slate-500">{hint}</p>}</div>;
 }
 
 export function FleetResources({ incidents, caseId, chooseCase, openCase }: {
@@ -107,10 +103,10 @@ export function FleetResources({ incidents, caseId, chooseCase, openCase }: {
 
     {fleet && <>
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Resource summary">
-        <Summary title="Drivers that fit" value={`${drivers.filter(({ verdict }) => verdict === "yes").length} of ${drivers.length}`} />
-        <Summary title="Routes usable" value={`${routes.filter(({ verdict }) => verdict === "yes").length} of ${routes.length}`} />
-        <Summary title="Load" value={fleet.shipments.length ? `${loadKg} kg` : "—"} hint={fleet.shipments.length ? `${fleet.shipments.length} parcel${fleet.shipments.length === 1 ? "" : "s"}` : "Not documented"} />
-        <Summary title="Evidence" value={evidence ? (evidence.fresh ? "Fresh" : "Stale") : "Unavailable"} hint={evidence ? formatDate(evidence.observedAt) : undefined} />
+        <StatCard icon={UserRoundCheck} title="Drivers that fit" value={`${drivers.filter(({ verdict }) => verdict === "yes").length} of ${drivers.length}`} />
+        <StatCard icon={Route} title="Routes usable" value={`${routes.filter(({ verdict }) => verdict === "yes").length} of ${routes.length}`} />
+        <StatCard icon={Weight} title="Load" value={fleet.shipments.length ? `${loadKg} kg` : "—"} detail={fleet.shipments.length ? `${fleet.shipments.length} parcel${fleet.shipments.length === 1 ? "" : "s"}` : "Not documented"} />
+        <StatCard icon={Clock} title="Evidence" value={evidence ? (evidence.fresh ? "Fresh" : "Stale") : "Unavailable"} detail={evidence ? formatDate(evidence.observedAt) : undefined} />
       </section>
 
       <section className="card space-y-2 p-4">

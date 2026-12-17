@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, CheckCircle2, ChevronDown, CircleHelp, CircleX, MessageSquareText, RefreshCw, UserRoundCheck } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ArrowLeft, CheckCircle2, ChevronDown, CircleHelp, CircleX, Flag, Gauge, ListChecks, MessageSquareText, Paperclip, RefreshCw, ShieldAlert, UserRoundCheck } from "lucide-react";
 import type { BootstrapData } from "./logiwise-app";
 import type { DetailedRecovery } from "@/lib/detailed-recovery";
 import { actionRegistry, type ActionKey } from "@/lib/action-registry";
@@ -12,7 +12,7 @@ import type { CategoryKey } from "@/lib/incident-taxonomy";
 import { sourceEvidence } from "@/lib/recovery-evidence";
 import { getFeature } from "@/lib/workspace-navigation";
 import { formatDate } from "@/lib/utils";
-import { Badge, Button, focusSection } from "./ui";
+import { Badge, Button, FactStrip, focusSection, PriorityBadge, priorityName, priorityTone, StatusTile } from "./ui";
 import { HeaderContext } from "./header-context";
 import { WorkflowSteps } from "./workflow-steps";
 import { ContextHelp } from "./context-help";
@@ -21,7 +21,7 @@ import { CandidateComparison, ClassificationGrid, DriverAvailabilityDemo, Feasib
 import { ExecutionSteps } from "./resolution-plan";
 import { CustomerCommunicationPanel } from "./customer-communication";
 import { Overlay } from "./promise-profit";
-import { AiCaseAnalysis, AiCategorySuggestion } from "./ai-insight";
+import { AiCategorySuggestion, CaseAnalysisButton, CaseAnalysisResult, useCaseAnalysis } from "./ai-insight";
 import { AiConfidenceBadge, AiConfidenceDetails, useAiConfidence, type ConfidenceState } from "./ai-confidence";
 import { classifierTrigger } from "@/lib/agents/classifier-trigger";
 import type { DraftNotice } from "@/lib/customer-email-draft";
@@ -39,7 +39,6 @@ const scoreTone = (value: number | null) => value === null ? "slate" : value >= 
 const statusTone: Record<OptionStatus, "green" | "orange" | "red" | "slate"> = {
   FEASIBLE: "green", REQUIRES_VERIFICATION: "orange", INELIGIBLE: "red", NO_FEASIBLE_OPTION: "red", UNKNOWN: "slate",
 };
-const priorityTone = (value: string) => value === "HIGH" ? "red" : value === "MEDIUM" ? "orange" : value === "LOW" ? "green" : "purple";
 const lifecycle = ["Select", "Review", "Approve", "Start work", "Track", "Monitor", "Resolve"];
 
 export function IncidentDetail({ incident, busy, action, attach, refresh, back, error, notice, featureId }: {
@@ -86,23 +85,22 @@ export function IncidentDetail({ incident, busy, action, attach, refresh, back, 
   const sla = slaStatus(incident, now);
 
   return <div className="min-w-0 space-y-4" aria-busy={busy}>
-    <div className="flex flex-wrap gap-2"><Button variant="ghost" onClick={back}><ArrowLeft aria-hidden="true" className="h-4 w-4" /> Back to Queue</Button></div>
-    <HeaderContext targetId="incident-title"><span className="truncate text-sm font-black">{incident.incidentNumber}<span className="hidden sm:inline"> · {incident.category}</span></span><span className="shrink-0 whitespace-nowrap"><Badge tone={priorityTone(incident.analysis.priority)}>{label(incident.analysis.priority)}</Badge></span></HeaderContext>
+    <div className="flex flex-wrap gap-2"><Button variant="ghost" onClick={back}><ArrowLeft aria-hidden="true" className="h-4 w-4" /> Back to queue</Button></div>
+    <HeaderContext targetId="incident-title"><span className="truncate text-sm font-black">{incident.incidentNumber}<span className="hidden sm:inline"> · {incident.category}</span></span><span className="shrink-0 whitespace-nowrap"><PriorityBadge value={incident.analysis.priority} /></span></HeaderContext>
 
     {/* 1. Incident header */}
     <header className="space-y-2">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <h3 id="incident-title" tabIndex={-1} className="decision-anchor break-words text-xl font-black sm:text-2xl">{incident.incidentNumber} · {incident.category}</h3>
-          <p className="text-sm text-slate-600">{rootCause ? `${rootCause.label}${rootCause.confirmed ? "" : " (unconfirmed)"}` : options.rootCause.label}{detail?.classification.condition ? ` · ${detail.classification.condition.label}` : ""}</p>
+          {/* The data source sits on the subtitle line instead of floating alone under the button. */}
+          <p className="flex flex-wrap items-center gap-2 text-sm text-slate-600"><span>{rootCause ? `${rootCause.label}${rootCause.confirmed ? "" : " (unconfirmed)"}` : options.rootCause.label}{detail?.classification.condition ? ` · ${detail.classification.condition.label}` : ""}</span>
+            <Badge tone={demo ? "orange" : "blue"}>{demo ? "Demo data" : "Live record"}</Badge></p>
         </div>
-        <div className="flex flex-col items-end gap-2">
-          {/* Customer response draft: opens over the page, the same way as the seller's customer draft. */}
-          <Button data-tour="logistics-communication" variant="secondary" onClick={() => setDrafting(true)}>
-            <MessageSquareText aria-hidden="true" className="h-4 w-4 shrink-0" />Customer draft{incident.communications[0]?.message && <span className="ml-1 text-xs font-semibold text-slate-500">· saved</span>}
-          </Button>
-          <Badge tone={demo ? "orange" : "blue"}>{demo ? "Demo data · mock adapters" : "Live record"}</Badge>
-        </div>
+        {/* Customer response draft: opens over the page, the same way as the seller's customer draft. */}
+        <Button data-tour="logistics-communication" variant="secondary" onClick={() => setDrafting(true)}>
+          <MessageSquareText aria-hidden="true" className="h-4 w-4 shrink-0" />Contact customer{incident.communications[0]?.message && <span className="ml-1 text-xs font-semibold text-slate-500">· saved</span>}
+        </Button>
       </div>
       {drafting && <Overlay labelId="incident-draft-title" title={`Customer communication · ${incident.incidentNumber}`} close={() => setDrafting(false)}>
         <CustomerCommunicationPanel workspace="LOGISTICS" id={incident.id} busy={busy} readonly={resolved}
@@ -114,26 +112,30 @@ export function IncidentDetail({ incident, busy, action, attach, refresh, back, 
             return saved ? { details: saved.communication, message: saved.message, draft: (updated as { draft?: DraftNotice }).draft } : undefined;
           }} />
       </Overlay>}
-      <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-3 lg:grid-cols-6">
-        {[
-          ["Priority", <Badge key="p" tone={priorityTone(incident.analysis.priority)}>{label(incident.analysis.priority)}</Badge>],
-          ["SLA", sla.state === "NONE" ? "No SLA" : <span key="s" title={sla.deadline ? `Deadline ${formatDeadline(sla.deadline)} (${incident.slaHours} h SLA)` : undefined}
-            className={sla.atRisk ? "text-red-700" : undefined}>{sla.label} · {sla.detail}</span>],
-          ["Status", label(incident.status)],
+      {/* Same layout as the SME order page: priority and status as two tiles, everything else as small tiles below. */}
+      <div className="space-y-2">
+        <div className="grid gap-2 sm:grid-cols-2">
+          <StatusTile title="Priority" icon={Flag} tone={priorityTone(incident.analysis.priority)} value={priorityName(incident.analysis.priority)}
+            detail={sla.state === "NONE" ? "No SLA" : <span title={sla.deadline ? `Deadline ${formatDeadline(sla.deadline)} (${incident.slaHours} h SLA)` : undefined}
+              className={sla.breached || sla.atRisk ? "font-semibold text-red-700" : undefined}>{sla.label} · {sla.detail}</span>} />
+          <StatusTile title="Status" icon={ListChecks} value={label(incident.status)}
+            tone={incident.status === "RESOLVED" ? "green" : incident.status === "ESCALATED" ? "red" : incident.status === "OPEN" ? "orange" : "blue"} />
+        </div>
+        <FactStrip facts={[
           ["Shipments", shipmentCount ? `${shipmentCount} verified` : "Unverified"],
           ["Tracking", incident.trackingId || "Not supplied"],
-          ["Stage", ["Import / Sync", "Analyse & Plan", "Approve, Execute & Monitor"][stage - 1]],
-        ].map(([term, value]) => <div key={String(term)} className="min-w-0 rounded-lg bg-slate-50 p-2"><dt className="text-xs font-semibold uppercase text-slate-500">{term}</dt><dd className="mt-0.5 break-words font-semibold">{value}</dd></div>)}
-      </dl>
+          ["SLA deadline", sla.deadline ? formatDeadline(sla.deadline) : "No SLA"],
+          ["Person responsible", incident.assignedStaff || "Not assigned yet"],
+        ]} />
+      </div>
       <WorkflowSteps labels={["Import / Sync", "Analyse & Plan", "Approve, Execute & Monitor"]} current={stage} />
     </header>
     {(error || notice) && <p role={error ? "alert" : "status"} className={`rounded-xl p-3 text-sm ${error ? "bg-red-50 text-red-800" : "bg-emerald-50 text-emerald-800"}`}>{error || notice}</p>}
 
     {/* 2. AI incident assessment */}
-    <Assessment incident={incident} detail={detail} busy={busy} resolved={resolved} attach={attach} editFacts={editFacts} action={action} />
-
-    {/* 2b. AI analysis: explains the rule result and suggests a working order. It never changes priority or steps. */}
-    {!resolved && <AiCaseAnalysis key={incident.id} url={`/api/incidents/${incident.id}/ai-analysis`} />}
+    {/* Includes the "AI suggestions" button (Nova: explains the rule result and suggests a working order; never changes priority or steps). */}
+    <Assessment key={incident.id} incident={incident} detail={detail} busy={busy} resolved={resolved} attach={attach} editFacts={editFacts} action={action}
+      aiUrl={resolved ? undefined : `/api/incidents/${incident.id}/ai-analysis`} />
 
     {/* Evidence failure: assessment stays, feasibility is UNKNOWN, resource-dependent execution is blocked. */}
     {!detail && <div role={recovery.error ? "alert" : "status"} className="decision-warning">
@@ -149,40 +151,59 @@ export function IncidentDetail({ incident, busy, action, attach, refresh, back, 
     </div>}
 
     {/* 3. Recommended recovery strategy */}
-    <section id="recovery-approval" tabIndex={-1} aria-labelledby="logistics-plan" className="decision-anchor space-y-3 rounded-xl border border-orange-200 bg-orange-50/60 p-3 sm:p-4">
+    <section id="recovery-approval" tabIndex={-1} aria-labelledby="logistics-plan" className="decision-anchor space-y-3 rounded-xl border-2 border-brand-500 bg-surface p-4 shadow-sm sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center"><h4 id="logistics-plan" tabIndex={-1} data-tour="logistics-plan" className="decision-anchor text-lg font-black">Recommended Recovery Strategy</h4><ContextHelp term="recovery" /></div>
-        <Badge tone={options.outcome === "RECOMMENDED" ? "green" : statusTone[options.outcome as OptionStatus] ?? "slate"}>{options.outcome === "RECOMMENDED" ? "Recommendation available" : optionStatusLabels[options.outcome as OptionStatus]}</Badge>
+        <div><p className="text-xs font-black uppercase tracking-wider text-brand-600">Your next step</p><div className="flex flex-wrap items-center"><h4 id="logistics-plan" tabIndex={-1} data-tour="logistics-plan" className="decision-anchor mt-1 text-xl font-black">Recommended recovery strategy</h4><ContextHelp term="recovery" /></div></div>
+        {/* "Recommended: …" below already says a recommendation exists; the badge only shows when there is none. */}
+        {options.outcome !== "RECOMMENDED" && <Badge tone={statusTone[options.outcome as OptionStatus] ?? "slate"}>{optionStatusLabels[options.outcome as OptionStatus]}</Badge>}
       </div>
       <p className="text-sm">{options.summary} <span className="text-slate-600">Root cause used for option selection: {options.rootCause.label}.</span></p>
-      <ul className="space-y-2">{options.options.map((option) => <li key={option.id}>
-        <OptionCard option={option} confidence={option.recommended ? confidence : null} expanded={option.id === selectedId} select={() => setChosen(option.id === selectedId ? null : option.id)}
-          incident={incident} detail={detail} busy={busy} action={action} retry={recovery.retry} editFacts={editFacts}
-          isActive={option.id === activeOption} otherActive={Boolean(active) && option.id !== activeOption} wasRejected={rejected.has(option.id)}
-          alternatives={options.options.filter(({ id, status }) => id !== option.id && status === "FEASIBLE")}
-          chooseAlternative={(id) => { setChosen(id); focusSection(`option-${id}`); }} />
-      </li>)}</ul>
+      {/* Options as a short list on the left; the chosen option's full detail on the right. Nothing expands in place, so the
+          page doesn't jump while comparing options. Stacked on narrow screens. */}
+      <div className="grid gap-3 lg:grid-cols-[17rem_minmax(0,1fr)] lg:items-start">
+        <ul className="space-y-2 lg:sticky lg:top-24" aria-label="Recovery options">{options.options.map((option) => {
+          const current = option.id === selectedId;
+          return <li key={option.id}><button type="button" aria-pressed={current} aria-controls={`option-${option.id}`} onClick={() => setChosen(option.id)}
+            className={`w-full rounded-xl border-2 p-3 text-left text-sm transition ${current ? "border-brand-500 bg-orange-50" : "border-slate-200 bg-surface hover:border-slate-300"}`}>
+            <span className="flex items-start gap-2">
+              <span aria-hidden="true" className={`mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full border-2 ${current ? "border-brand-500" : "border-slate-300"}`}>{current && <span className="h-2 w-2 rounded-full bg-brand-500" />}</span>
+              <span className="min-w-0 flex-1">
+                <b className="block break-words leading-snug">Option {option.id} · {option.name}</b>
+                <span className="mt-1 flex flex-wrap gap-1">{option.recommended && <Badge tone="blue">Recommended</Badge>}<Badge tone={statusTone[option.status]}>{optionStatusLabels[option.status]}</Badge>
+                  {option.id === activeOption && <Badge tone="green">Active plan</Badge>}{rejected.has(option.id) && option.id !== activeOption && <Badge tone="red">Rejected</Badge>}</span>
+                <span className="mt-1 line-clamp-2 block text-slate-600">{option.summary}</span>
+              </span>
+            </span>
+          </button></li>;
+        })}</ul>
+        {/* Right panel: the chosen option, then its resource and recovery feasibility (which follows the selection). */}
+        <div className="min-w-0 space-y-3">
+          {((option) => option && <OptionCard key={option.id} option={option} confidence={option.recommended ? confidence : null} expanded panel select={() => undefined}
+            incident={incident} detail={detail} busy={busy} action={action} retry={recovery.retry} editFacts={editFacts}
+            isActive={option.id === activeOption} otherActive={Boolean(active) && option.id !== activeOption} wasRejected={rejected.has(option.id)}
+            alternatives={options.options.filter(({ id, status }) => id !== option.id && status === "FEASIBLE")}
+            chooseAlternative={(id) => { setChosen(id); focusSection(`option-${id}`); }} />)(options.options.find(({ id }) => id === selectedId))}
+          <Feasibility detail={detail} option={options.options.find(({ id }) => id === selectedId)} isActive={selectedId === activeOption} refresh={() => { recovery.retry(); return refresh(); }} />
+        </div>
+      </div>
       {options.hidden.length > 0 && <details className="text-sm"><summary className="cursor-pointer font-semibold">Options not applicable to this root cause ({options.hidden.length})</summary>
         <ul className="mt-1 list-disc pl-5">{options.hidden.map((entry) => <li key={entry.id}><b>{entry.id} · {entry.name}:</b> {entry.reason}</li>)}</ul>
       </details>}
     </section>
 
-    {/* 4. Resource & recovery feasibility for the selected option */}
-    <Feasibility detail={detail} option={options.options.find(({ id }) => id === selectedId)} isActive={selectedId === activeOption} refresh={() => { recovery.retry(); return refresh(); }} />
-
     {/* 6. Evidence and sources */}
-    <details className="rounded-xl border p-3">
+    <details className="rounded-xl border border-slate-200 p-4">
       <summary className="cursor-pointer font-bold">Evidence and sources</summary>
-      <div className="mt-2 rounded-xl bg-slate-50 p-3 text-sm"><b>Shipment:</b> {incident.shipmentStatus || "Not supplied"} · <b>Assignee:</b> {incident.assignedStaff || "Unassigned"} · <b>Source:</b> {incident.analysis.source}
+      <div className="mt-2 rounded-xl bg-slate-50 p-3 text-sm"><b>Shipment:</b> {incident.shipmentStatus || "Not supplied"} · <b>Person responsible:</b> {incident.assignedStaff || "Not assigned yet"} · <b>Source:</b> {incident.analysis.source}
         <p className="mt-2">{source ? `${source.event} · ${source.facility} · ${source.reason} · ${source.retrievedFrom}` : "There is no matching synthetic tracking record."}</p>
         {source?.proofOfDelivery && <p className="mt-1"><b>Demo proof of delivery:</b> {source.proofOfDelivery}</p>}
         {incident.evidences?.map((entry) => entry.note ? <p className="mt-1" key={entry.id}>{entry.note}</p> : <p key={entry.id}><a className="font-semibold underline" href={`/api/incidents/${incident.id}/evidence?file=${entry.id}`}>{entry.fileName}</a></p>)}
-        {!resolved && <label className="upload-control mt-2">Attach evidence<input type="file" accept=".pdf,.png,.jpg,.jpeg" className="sr-only" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; if (file) attach(file); event.target.value = ""; }} /></label>}
+        {!resolved && <label className="upload-control mt-2"><Paperclip aria-hidden="true" className="h-4 w-4 shrink-0" />Attach evidence<input type="file" accept=".pdf,.png,.jpg,.jpeg" className="sr-only" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; if (file) attach(file); event.target.value = ""; }} /></label>}
       </div>
       {detail && <div className="mt-2 space-y-2 text-sm"><ClassificationGrid plan={detail} /></div>}
       {!resolved && <Button className="mt-2" variant="secondary" onClick={editFacts}>Edit documented facts</Button>}
     </details>
-    {!resolved && editingFacts && <section id="case-facts-form" tabIndex={-1} className="decision-anchor rounded-xl border p-3">
+    {!resolved && editingFacts && <section id="case-facts-form" tabIndex={-1} className="decision-anchor rounded-xl border border-slate-200 p-4">
       <h4 className="font-black">Edit documented facts</h4><form className="mt-3 space-y-2" onSubmit={(event) => { event.preventDefault(); const fields = Object.fromEntries(new FormData(event.currentTarget)); void action("EDIT_CASE", JSON.stringify({ ...fields, slaHours: fields.slaHours ? Number(fields.slaHours) : null }), true); }}>
         <label><span className="label">Tracking ID</span><input className="field" name="trackingId" defaultValue={incident.trackingId} /></label>
         <label><span className="label">Description</span><textarea required className="field" name="description" defaultValue={incident.description} /></label>
@@ -198,9 +219,10 @@ export function IncidentDetail({ incident, busy, action, attach, refresh, back, 
   </div>;
 }
 
-function Assessment({ incident, detail, busy, resolved, attach, editFacts, action }: {
-  incident: Incident; detail?: Recovery; busy: boolean; resolved: boolean; attach: (file: File) => void; editFacts: () => void; action: IncidentActions;
+function Assessment({ incident, detail, busy, resolved, attach, editFacts, action, aiUrl }: {
+  incident: Incident; detail?: Recovery; busy: boolean; resolved: boolean; attach: (file: File) => void; editFacts: () => void; action: IncidentActions; aiUrl?: string;
 }) {
+  const ai = useCaseAnalysis(aiUrl ?? "");
   const { evidence, review, priorityReason, sla } = incident.analysis;
   const assessment = detail?.assessment;
   const attachmentNeeded = review.length > 0 || /damaged|missing parcel/i.test(incident.category);
@@ -211,34 +233,51 @@ function Assessment({ incident, detail, busy, resolved, attach, editFacts, actio
     ...(assessment.shipments ? [["Affected shipments", assessment.shipments] as [string, string]] : []), ["SLA risk", assessment.sla], ["Why this priority", priorityReason],
   ] : [["What happened", evidence.issue], ["Customer impact", evidence.customerImpact], ["SLA risk", sla], ["Why this priority", priorityReason]];
   const confidence = assessment?.confidence;
-  return <section className="rounded-xl border border-blue-100 bg-blue-50 p-3 text-sm sm:p-4" aria-labelledby="assessment-title">
+  const missingBox = Boolean(confidence?.missing.length);
+  const attachButton = <label className="upload-control"><Paperclip aria-hidden="true" className="h-4 w-4 shrink-0" />Attach evidence<input type="file" accept=".pdf,.png,.jpg,.jpeg" className="sr-only" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; if (file) attach(file); event.target.value = ""; }} /></label>;
+  return <section className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm" aria-labelledby="assessment-title">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h4 id="assessment-title" data-tour="logistics-assessment" className="text-base font-black">AI Incident Assessment</h4>
-      <div className="flex flex-wrap items-center gap-1">
+      <h4 id="assessment-title" data-tour="logistics-assessment" className="flex items-center gap-2 text-lg font-black"><ShieldAlert aria-hidden="true" className="h-5 w-5 shrink-0 text-brand-600" /> AI analysis</h4>
+      <div className="flex flex-wrap items-center gap-2">
         {confidence && <Badge tone={confidence.level === "High" ? "green" : confidence.level === "Medium" ? "orange" : "red"}>Evidence level: {confidence.level}</Badge>}
         {review.length > 0 && <><Badge tone="red">Requires verification</Badge><ContextHelp term="review" /></>}
+        {aiUrl && <CaseAnalysisButton analysis={ai} label="AI suggestions" />}
       </div>
     </div>
-    <dl className="mt-2 grid gap-x-4 gap-y-2 sm:grid-cols-[10rem_minmax(0,1fr)]">
-      {rows.map(([term, value]) => <div key={term} className="contents"><dt className="font-semibold text-slate-600">{term}</dt><dd className="break-words">{value}</dd></div>)}
+    {/* One compact box with a divider between findings (label left, value right; stacked on phones), so rows are clearly separate
+        without making the page longer. */}
+    <dl className="mt-3 divide-y divide-slate-200 overflow-hidden rounded-lg border border-slate-200 bg-surface">
+      {rows.map(([term, value]) => <div key={term} className="grid gap-x-4 gap-y-0.5 px-3 py-2 sm:grid-cols-[10rem_minmax(0,1fr)]">
+        <dt className="pt-px text-xs font-semibold uppercase tracking-wide text-slate-500 sm:leading-5">{term}</dt><dd className="break-words leading-snug">{value}</dd></div>)}
     </dl>
     {confidence && (confidence.verified.length > 0 || confidence.missing.length > 0) && <div className="mt-2 grid gap-2 sm:grid-cols-2">
-      {confidence.verified.length > 0 && <div><p className="font-semibold">Verified</p><ul className="list-disc pl-5">{confidence.verified.map((item) => <li key={item}>{item}</li>)}</ul></div>}
-      {confidence.missing.length > 0 && <div><p className="font-semibold text-orange-900">Missing or unverified</p><ul className="list-disc pl-5 text-orange-900">{confidence.missing.map((item) => <li key={item}>{item}</li>)}</ul></div>}
+      {confidence.verified.length > 0 && <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2"><p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">Verified</p><ul className="mt-0.5 list-disc pl-5">{confidence.verified.map((item) => <li key={item}>{item}</li>)}</ul></div>}
+      {confidence.missing.length > 0 && <div className="rounded-lg border border-orange-200 bg-orange-50 px-3 py-2"><p className="text-xs font-semibold uppercase tracking-wide text-orange-800">Missing or unverified</p><ul className="mt-0.5 list-disc pl-5 text-orange-900">{confidence.missing.map((item) => <li key={item}>{item}</li>)}</ul>
+        {/* The evidence upload sits with the list of what is missing, since that is what it supplies. */}
+        {!resolved && attachmentNeeded && <div className="mt-2 flex justify-end">{attachButton}</div>}</div>}
+    </div>}
+    {(ai.state.result || ai.state.fallback || ai.state.error) && <div className="mt-3 rounded-xl border border-purple-200 bg-purple-50 p-3">
+      <p className="flex flex-wrap items-center gap-2 font-black text-purple-900">AI suggestions <Badge tone="purple">Suggestion only</Badge></p>
+      <CaseAnalysisResult analysis={ai} />
     </div>}
     {!confidence && review.length > 0 && <ul className="mt-2 list-disc pl-5 text-orange-900">{review.map((item) => <li key={item}>{item}</li>)}</ul>}
-    {detail && <details className="mt-2"><summary className="cursor-pointer font-semibold">Priority score breakdown</summary><div className="mt-2 bg-surface"><PriorityBreakdown plan={detail} /></div></details>}
-    {!resolved && <div className="mt-2 flex flex-wrap items-end gap-2">
-      {review.length > 0 && <Button variant="secondary" onClick={editFacts}>Correct case facts</Button>}
-      {attachmentNeeded && <label className="upload-control">Attach evidence<input type="file" accept=".pdf,.png,.jpg,.jpeg" className="sr-only" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; if (file) attach(file); event.target.value = ""; }} /></label>}
-      <details className="w-full"><summary className="cursor-pointer font-semibold">Correct incident category</summary>
+    {/* Expandable sections on the left, the actions on the right of the same row (they wrap below on narrow screens). */}
+    <div className="mt-2 flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+      <div className="min-w-0 flex-1">
+        {detail && <details className="mt-2"><summary className="cursor-pointer font-semibold">Priority score breakdown</summary><div className="mt-2 bg-surface"><PriorityBreakdown plan={detail} /></div></details>}
+        {!resolved && <details className="mt-2"><summary className="cursor-pointer font-semibold">Correct incident category</summary>
         <div className="mt-2 flex flex-wrap items-end gap-2">
           <label><span className="label">Category</span><select className="field" value={category} onChange={(event) => setCategory(event.target.value)}><option value="">Choose…</option>{incidentCategories.filter((item) => item !== incident.category && item !== "Other").map((item) => <option key={item}>{item}</option>)}</select></label>
           <Button variant="secondary" disabled={busy || !category} onClick={() => action("RECLASSIFY", category, true)}>Reclassify</Button>
         </div>
         <p className="mt-1 text-xs text-slate-600">Reclassifying supersedes any active plan and re-evaluates the options for the new category.</p>
-      </details>
-    </div>}
+        </details>}
+      </div>
+      {!resolved && (review.length > 0 || (attachmentNeeded && !missingBox)) && <div className="flex flex-wrap justify-end gap-2">
+        {review.length > 0 && <Button variant="secondary" onClick={editFacts}>Correct case facts</Button>}
+        {attachmentNeeded && !missingBox && attachButton}
+      </div>}
+    </div>
     {aiClassify && <AiCategorySuggestion key={incident.id} incidentId={incident.id} current={incident.category} busy={busy} apply={(next) => void action("RECLASSIFY", next, true)} />}
   </section>;
 }
@@ -248,8 +287,19 @@ function CheckIcon({ status }: { status: string }) {
   return <Icon aria-label={status === "PASS" ? "Passed" : status === "FAIL" ? "Failed" : "Unknown"} className={`mt-0.5 h-4 w-4 shrink-0 ${status === "PASS" ? "text-emerald-700" : status === "FAIL" ? "text-red-700" : "text-orange-700"}`} />;
 }
 
-function OptionCard({ option, confidence, expanded, select, incident, detail, busy, action, retry, editFacts, isActive, otherActive, wasRejected, alternatives, chooseAlternative }: {
-  option: OptionAssessment; confidence: ConfidenceState | null; expanded: boolean; select: () => void; incident: Incident; detail?: Recovery; busy: boolean; action: IncidentActions;
+function ChangePlan({ collapsed, children }: { collapsed: boolean; children: ReactNode }) {
+  return collapsed ? <details className="rounded-lg border border-slate-200 p-3"><summary className="cursor-pointer font-semibold">Change this plan (replan, hold or reject)</summary><div className="mt-2 space-y-3">{children}</div></details>
+    : <>{children}</>;
+}
+
+function OptionHeader({ panel, expanded, select, controls, children }: { panel?: boolean; expanded: boolean; select: () => void; controls: string; children: ReactNode }) {
+  const style = "flex w-full items-start gap-3 p-3 text-left";
+  return panel ? <div className={style}>{children}</div>
+    : <button type="button" aria-expanded={expanded} aria-controls={controls} onClick={select} className={style}>{children}</button>;
+}
+
+function OptionCard({ option, confidence, expanded, panel, select, incident, detail, busy, action, retry, editFacts, isActive, otherActive, wasRejected, alternatives, chooseAlternative }: {
+  option: OptionAssessment; confidence: ConfidenceState | null; expanded: boolean; panel?: boolean; select: () => void; incident: Incident; detail?: Recovery; busy: boolean; action: IncidentActions;
   retry: () => void; editFacts: () => void; isActive: boolean; otherActive: boolean; wasRejected: boolean; alternatives: OptionAssessment[]; chooseAlternative: (id: string) => void;
 }) {
   const [note, setNote] = useState("");
@@ -311,43 +361,50 @@ function OptionCard({ option, confidence, expanded, select, incident, detail, bu
   };
 
   return <article id={`option-${option.id}`} tabIndex={-1} className={`decision-anchor rounded-xl border bg-surface text-sm ${expanded ? "border-brand-500 shadow-sm" : "border-slate-200"}`}>
-    <button type="button" aria-expanded={expanded} aria-controls={`option-${option.id}-detail`} onClick={select} className="flex w-full items-start gap-3 p-3 text-left">
-      <span aria-hidden="true" className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border-2 ${expanded ? "border-brand-500" : "border-slate-300"}`}>{expanded && <span className="h-2.5 w-2.5 rounded-full bg-brand-500" />}</span>
+    {/* In the detail panel the header is plain (no toggle); as a list card it expands and collapses. */}
+    <OptionHeader panel={panel} expanded={expanded} select={select} controls={`option-${option.id}-detail`}>
+      {!panel && <span aria-hidden="true" className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border-2 ${expanded ? "border-brand-500" : "border-slate-300"}`}>{expanded && <span className="h-2.5 w-2.5 rounded-full bg-brand-500" />}</span>}
       <span className="min-w-0 flex-1">
         <span className="flex flex-wrap items-center gap-1.5">
           <b className="break-words">Option {option.id} · {option.name}</b>
           {option.recommended && <Badge tone="blue">Recommended</Badge>}
           <Badge tone={statusTone[option.status]}>{optionStatusLabels[option.status]}</Badge>
           <Badge tone={scoreTone(option.score.value)}>{option.score.value === null ? "Not scored" : `Readiness ${option.score.value}/100`}</Badge>
-          {confidence && <AiConfidenceBadge state={confidence} />}
+          {/* In the panel the AI Confidence box below carries the same badge. */}
+          {confidence && !panel && <AiConfidenceBadge state={confidence} />}
           {compact &&<Badge tone={wasRejected && !isActive ? "red" : "green"}>{compact}</Badge>}
         </span>
         <span className="mt-1 block text-slate-700">{option.summary}</span>
         {option.impact && <span className="mt-1 block"><b>Impact:</b> {option.impact}</span>}
         {option.resources.length > 0 && <span className="mt-1 block"><b>Key resources:</b> {option.resources.join(" · ")}</span>}
         <span className="mt-1 block text-slate-600"><b>{option.status === "FEASIBLE" ? "Why" : "Why not"}:</b> {option.reason}</span>
-        {option.score.value !== null && <span className="mt-1 block text-xs text-slate-600">
+        {option.score.value !== null && (panel
+          ? <details className="mt-1 text-xs text-slate-600"><summary className="cursor-pointer font-semibold">Readiness breakdown</summary><p className="mt-1">{option.score.parts.map(({ label, points, max }) => `${label} ${points}/${max}`).join(" + ")} = {option.score.value}/100 · rule-based, not an AI estimate</p></details>
+          : <span className="mt-1 block text-xs text-slate-600">
           <b>Readiness:</b> {option.score.parts.map(({ label, points, max }) => `${label} ${points}/${max}`).join(" + ")} = {option.score.value}/100 · rule-based, not an AI estimate
-        </span>}
+        </span>)}
       </span>
-      <ChevronDown aria-hidden="true" className={`mt-1 h-4 w-4 shrink-0 transition ${expanded ? "rotate-180" : ""}`} />
-    </button>
+      {!panel && <ChevronDown aria-hidden="true" className={`mt-1 h-4 w-4 shrink-0 transition ${expanded ? "rotate-180" : ""}`} />}
+    </OptionHeader>
     {expanded && <div id={`option-${option.id}-detail`} className="space-y-3 border-t p-3">
       {confidence && <AiConfidenceDetails state={confidence} />}
       <ol className="flex flex-wrap gap-1 text-xs" aria-label="Option lifecycle">{lifecycle.map((step, index) => <li key={step}>
         <span className={`inline-block rounded-full px-2 py-1 font-semibold ${index < stageIndex ? "bg-emerald-100 text-emerald-800" : index === stageIndex ? "bg-blue-100 text-blue-800" : "bg-slate-100 text-slate-500"}`}>{index + 1}. {step}</span>
       </li>)}</ol>
-      <div className="grid gap-3 lg:grid-cols-2">
-        <div><p className="font-semibold">Operational actions</p>
-          <ol className="mt-1 list-decimal space-y-0.5 pl-5">{option.steps.map((step) => <li key={step.id}>{step.label}{step.optional ? " (conditional)" : ""} <span className="text-xs text-slate-500">· {step.phase}</span></li>)}</ol>
-        </div>
+      {/* One column: the checks summary first, then the folded list of actions, so nothing floats in a half-empty column. */}
+      <div className="space-y-2">
         <div className="space-y-1">
-          <p><b>Feasibility:</b> {option.checks.filter(({ status }) => status === "PASS").length} of {option.checks.length} checks passed{option.checks.some(({ status }) => status === "FAIL") ? `, ${option.checks.filter(({ status }) => status === "FAIL").length} failed` : ""}{option.checks.some(({ status }) => status === "UNKNOWN") ? `, ${option.checks.filter(({ status }) => status === "UNKNOWN").length} unknown` : ""}. See Resource &amp; Recovery Feasibility below.</p>
+          <p><b>Checks:</b> {option.checks.filter(({ status }) => status === "PASS").length} of {option.checks.length} passed{option.checks.some(({ status }) => status === "FAIL") ? `, ${option.checks.filter(({ status }) => status === "FAIL").length} failed` : ""}{option.checks.some(({ status }) => status === "UNKNOWN") ? `, ${option.checks.filter(({ status }) => status === "UNKNOWN").length} unknown` : ""}</p>
           {option.checks.some(({ status, advisory }) => status !== "PASS" && !advisory) && <div><p className="font-semibold">Constraints and missing evidence</p>
             <ul className="list-disc pl-5">{option.checks.filter(({ status, advisory }) => status !== "PASS" && !advisory).map((check) => <li key={check.label}><b>{check.label}:</b> {check.detail}</li>)}</ul></div>}
-          <p><b>Approval:</b> {option.approval}</p>
-          <p><b>Next action:</b> {approved ? next ? `Approved. Next step: ${next.label}. Work starts only when you record it.` : "Approved. All plan steps are recorded; review the outcome and resolve." : option.status === "FEASIBLE" ? "Ready for approval. Approval does not start work." : "Not ready: resolve the items above first."}</p>
+          {/* Once approved, approval and the next action are settled and Execution below shows the next step, so only the checks line stays. */}
+          {!approved && <p><b>Approval:</b> {option.approval}</p>}
+          {!approved && <p><b>Next action:</b> {option.status === "FEASIBLE" ? "Ready for approval. Approval does not start work." : "Not ready: resolve the items above first."}</p>}
+          {approved && !next && <p><b>Next action:</b> All plan steps are recorded; review the outcome and resolve.</p>}
         </div>
+        <details open={!(isActive && approved)}><summary className="cursor-pointer font-semibold">Operational actions ({option.steps.length})</summary>
+          <ol className="mt-1 list-decimal space-y-0.5 pl-5">{option.steps.map((step) => <li key={step.id}>{step.label}{step.optional ? " (conditional)" : ""} <span className="text-xs text-slate-500">· {step.phase}</span></li>)}</ol>
+        </details>
       </div>
 
       {!resolved && !approved && !isCase && <div className="space-y-2">
@@ -366,28 +423,32 @@ function OptionCard({ option, confidence, expanded, select, incident, detail, bu
         </label>
         <label className="block"><span className="label">Decision note (optional)</span><textarea className="field min-h-16" maxLength={2000} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Why this option is the right decision" /></label>
       </div>}
+      {/* Before approval these are the decision; after approval they are exceptions, so they fold away under one line. */}
+      <ChangePlan collapsed={approved}>
       {!resolved && <label className="block"><span className="label">Reason (required to reject; used for replan or hold)</span><input className="field" maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="e.g. Customer prefers pickup; driver no longer available" /></label>}
 
       {!resolved && <div className="flex flex-wrap gap-2">
         {isCase && option.caseAction ? <Button disabled={busy} onClick={caseAction}>{option.caseAction.label}</Button>
           : !approved && <Button data-tour={option.recommended || isActive ? "logistics-actions" : undefined} disabled={busy || Boolean(approveBlock) || !owner}
-            title={approveBlock || (!owner ? "Choose the person responsible first." : undefined)} onClick={approve}>Approve Selected Plan</Button>}
+            title={approveBlock || (!owner ? "Choose the person responsible first." : undefined)} onClick={approve}>Approve selected plan</Button>}
         {!isCase && <Button variant="secondary" disabled={busy || !reason.trim() || approved || otherActive || life?.buttons.reject.enabled === false}
-          title={approved ? "An approved plan is replanned, not rejected." : otherActive ? "Another option's plan is active." : life?.buttons.reject.enabled === false ? life.buttons.reject.reason : !reason.trim() ? "Enter a reason first." : undefined} onClick={reject}>Reject Option</Button>}
-        <Button variant="secondary" disabled={busy} onClick={replan}>{isActive && activeVersion ? "Replan" : "Choose Alternative"}</Button>
-        <Button variant="secondary" disabled={busy || incident.status === "ESCALATED"} onClick={hold}>Hold / Escalate</Button>
-        {(option.status === "REQUIRES_VERIFICATION" || option.status === "UNKNOWN") && <Button variant="ghost" onClick={retry}><RefreshCw aria-hidden="true" className="h-4 w-4" /> Verify / Refresh evidence</Button>}
+          title={approved ? "An approved plan is replanned, not rejected." : otherActive ? "Another option's plan is active." : life?.buttons.reject.enabled === false ? life.buttons.reject.reason : !reason.trim() ? "Enter a reason first." : undefined} onClick={reject}>Reject option</Button>}
+        <Button variant="secondary" disabled={busy} onClick={replan}>{isActive && activeVersion ? "Replan" : "Choose alternative"}</Button>
+        <Button variant="secondary" disabled={busy || incident.status === "ESCALATED"} onClick={hold}>Hold / escalate</Button>
+        {(option.status === "REQUIRES_VERIFICATION" || option.status === "UNKNOWN") && <Button variant="ghost" onClick={retry}><RefreshCw aria-hidden="true" className="h-4 w-4" /> Verify / refresh evidence</Button>}
         {(option.status === "REQUIRES_VERIFICATION" || option.status === "UNKNOWN") && incident.analysis.review.length > 0 && <Button variant="ghost" onClick={editFacts}>Complete case facts</Button>}
       </div>}
       {!resolved && approveBlock && !isCase && !approved && <p className="text-xs text-slate-600">Approval unavailable: {approveBlock}</p>}
       {!resolved && <p className="text-xs text-slate-600">Reject records the reason, keeps the incident open and does not undo confirmed operations. Replan refreshes the evidence, creates a new plan version and requires fresh approval; executed steps stay recorded.{alternatives.length ? ` Feasible alternatives: ${alternatives.map(({ id, name }) => `${id} ${name}`).join(", ")}.` : ""}</p>}
+      </ChangePlan>
 
       {isActive && (approved || progress.approved) && <div className="space-y-2">
         <p className="font-semibold">Execution</p>
         <ExecutionSteps key={incident.category} incident={incident} busy={busy} onAction={action} detailed={detail} />
         {!progress.next && <ResolvePanel incident={incident} busy={busy} action={action} />}
       </div>}
-      {!isActive && !approved && incident.analysis.plan.checks.length > 0 && <ExecutionSteps key={incident.category} incident={incident} busy={busy} onAction={action} detailed={detail} />}
+      {!isActive && !approved && incident.analysis.plan.checks.length > 0 && <details><summary className="cursor-pointer font-semibold">Execution steps of the current plan</summary><div className="mt-2">
+        <ExecutionSteps key={incident.category} incident={incident} busy={busy} onAction={action} detailed={detail} /></div></details>}
     </div>}
   </article>;
 }
@@ -402,13 +463,16 @@ function ResolvePanel({ incident, busy, action }: { incident: Incident; busy: bo
 }
 
 function Feasibility({ detail, option, isActive, refresh }: { detail?: Recovery; option?: OptionAssessment; isActive: boolean; refresh: () => Promise<unknown> }) {
-  return <section aria-labelledby="feasibility-title" className="space-y-3 rounded-xl border p-3 text-sm sm:p-4">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <h4 id="feasibility-title" className="text-lg font-black">Resource &amp; Recovery Feasibility</h4>
-      {option && <Badge tone={statusTone[option.status]}>Option {option.id} · {optionStatusLabels[option.status]}</Badge>}
-    </div>
+  // Always starts collapsed to one summary line (checks passed + status badge); open it for the full list.
+  const passed = option?.checks.filter(({ status }) => status === "PASS").length ?? 0;
+  return <details className="group rounded-xl border border-slate-200 p-4 text-sm">
+    <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 [&::-webkit-details-marker]:hidden">
+      <h4 id="feasibility-title" className="flex items-center gap-2 text-lg font-black"><ChevronDown aria-hidden="true" className="h-4 w-4 shrink-0 -rotate-90 transition group-open:rotate-0" /><Gauge aria-hidden="true" className="h-5 w-5 shrink-0 text-brand-600" /> Resource &amp; recovery feasibility</h4>
+      {option && <span className="flex flex-wrap items-center gap-2"><span className="text-slate-600">{passed} of {option.checks.length} checks passed</span><Badge tone={statusTone[option.status]}>Option {option.id} · {optionStatusLabels[option.status]}</Badge></span>}
+    </summary>
+    <div className="mt-3 space-y-3">
     {!option ? <p>No recovery option applies until the case facts are complete.</p> : <>
-      <p className="text-slate-600">Checks for <b>Option {option.id} · {option.name}</b>. Every result comes from the server&apos;s evaluation of verified records; unknown means the evidence is missing, not that the option failed.</p>
+      <p className="text-slate-600">Checks for <b>Option {option.id} · {option.name}</b>. Unknown means the evidence is missing, not that the option failed.</p>
       <ul className="divide-y rounded-lg border">{option.checks.map((check) => <li key={check.label} className="flex gap-2 p-2">
         <CheckIcon status={check.status} />
         <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><b>{check.label}</b>
@@ -423,7 +487,8 @@ function Feasibility({ detail, option, isActive, refresh }: { detail?: Recovery;
       <DriverAvailabilityDemo plan={detail} onChanged={refresh} />
     </>}
     {!detail && <p id="logistics-feasibility" data-tour="logistics-feasibility" className="decision-warning">Feasibility: UNKNOWN. Operational evidence is unavailable, so no resource is shown and resource-dependent execution is blocked.</p>}
-  </section>;
+    </div>
+  </details>;
 }
 
 function CaseControls({ incident, busy, action }: { incident: Incident; busy: boolean; action: IncidentActions }) {
@@ -432,10 +497,10 @@ function CaseControls({ incident, busy, action }: { incident: Incident; busy: bo
   const [reason, setReason] = useState("");
   const [notes, setNotes] = useState(incident.resolutionNotes || "");
   const resolved = incident.status === "RESOLVED";
-  return <details id="case-controls" tabIndex={-1} className="decision-anchor rounded-xl border p-3 text-sm">
+  return <details id="case-controls" tabIndex={-1} className="decision-anchor rounded-xl border border-slate-200 p-4 text-sm">
     <summary className="cursor-pointer font-bold">Assignment, priority and case notes</summary>
     <div className="mt-2 space-y-3">
-      <div className="flex flex-wrap items-end gap-2"><label><span className="label">Assign staff</span><select className="field" value={staff} onChange={(event) => setStaff(event.target.value)}>{[...new Set([staff, "Aina Rahman", "Daniel Lim", "Farah Hassan"])].map((name) => <option key={name}>{name}</option>)}</select></label><Button disabled={busy || resolved} variant="secondary" onClick={() => action("ASSIGN", staff, true)}><UserRoundCheck className="h-4 w-4" /> Assign</Button></div>
+      <div className="flex flex-wrap items-end gap-2"><label><span className="label">Person responsible</span><select className="field" value={staff} onChange={(event) => setStaff(event.target.value)}>{[...new Set([staff, "Aina Rahman", "Daniel Lim", "Farah Hassan"])].map((name) => <option key={name}>{name}</option>)}</select></label><Button disabled={busy || resolved} variant="secondary" onClick={() => action("ASSIGN", staff, true)}><UserRoundCheck className="h-4 w-4" /> Assign</Button></div>
       <div className="flex flex-wrap items-end gap-2"><label><span className="label">Case priority</span><select className="field" value={priority} onChange={(event) => setPriority(event.target.value)}>{Object.keys(incidentPriorityRank).map((item) => <option key={item} value={item}>{label(item)}</option>)}</select></label><label className="min-w-0 flex-1"><span className="label">Priority reason</span><input className="field" value={reason} onChange={(event) => setReason(event.target.value)} /></label><Button disabled={busy || resolved || !reason.trim() || incident.analysis.plan.checks.length > 0} variant="secondary" onClick={() => action("PRIORITY", `${priority}\n${reason}`, true)}>Save priority</Button></div>
       <label className="block"><span className="label">Case notes</span><textarea className="field min-h-16" value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Record verified facts" /></label>
       <div className="flex flex-wrap gap-2"><Button disabled={busy || !notes.trim()} variant="secondary" onClick={() => action("NOTES", notes)}>Save notes</Button>{resolved && <Button variant="secondary" disabled={busy || !notes.trim()} onClick={() => action("REOPEN", notes, true)}>Reopen with reason</Button>}</div>
@@ -455,7 +520,7 @@ function ActionHistory({ incident, detail }: { incident: Incident; detail?: Reco
   const versions = detail?.lifecycle.versions ?? [];
   const entries = [...incident.actions].sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
   const pending = (detail?.execution ?? []).filter(({ state }) => state !== "Confirmed" && state !== "Closed");
-  return <details className="rounded-xl border p-3 text-sm">
+  return <details className="rounded-xl border border-slate-200 p-4 text-sm">
     <summary className="cursor-pointer font-bold">Action history ({entries.length + 2})</summary>
     <ol className="mt-2 divide-y">
       {entries.map((entry, index) => {
@@ -465,7 +530,7 @@ function ActionHistory({ incident, detail }: { incident: Incident; detail?: Reco
         const evidence = key && actionRegistry[key] ? actionRegistry[key].evidence : null;
         const lifecycleAction = ["ACCEPT_PLAN", "APPROVE_PLAN", "REJECT_PLAN", "REPLAN"].includes(entry.actionType);
         const title = historyLabels[entry.actionType] ?? (step ? `${failed ? "Step failed" : "Step completed"}: ${step.label}` : label(entry.actionType));
-        const mode = entry.simulated ? "Mock adapter (simulated)" : step ? "Recorded by operator" : lifecycleAction ? "Decision" : "Case record";
+        const mode = entry.simulated ? "Demo system (simulated)" : step ? "Recorded by operator" : lifecycleAction ? "Decision" : "Case record";
         return <li key={entry.id ?? `${entry.actionType}-${index}`} className="py-2">
           <div className="flex flex-wrap items-center gap-1.5"><b>{title}</b>
             <Badge tone={failed ? "red" : entry.approvalState === "PENDING" ? "orange" : "green"}>{failed ? "Failed / blocked" : entry.approvalState === "PENDING" ? "Pending" : "Recorded"}</Badge>

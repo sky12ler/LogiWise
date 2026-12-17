@@ -53,10 +53,13 @@ const conflictsFirst = (a: SourceResult, b: SourceResult) => Number(b.result ===
 export function AiConfidenceDetails({ state }: { state: ConfidenceState }) {
   const { outcome } = state;
   return <section className="rounded-lg border border-purple-200 bg-purple-50 p-3" aria-labelledby="ai-confidence-title" aria-live="polite" aria-busy={state.loading}>
-    <div className="flex flex-wrap items-center gap-2"><h5 id="ai-confidence-title" className="font-black text-purple-900">AI Confidence</h5><AiConfidenceBadge state={state} /></div>
+    {/* Title and status on the left; "Try again" on the right, like the "AI suggestions" button in the AI analysis box. */}
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center gap-2"><h5 id="ai-confidence-title" className="font-black text-purple-900">AI Confidence</h5><AiConfidenceBadge state={state} /></div>
+      {outcome?.status === "NOT_CHECKED" && <Button variant="secondary" className="min-h-9 shrink-0 px-3 py-1" onClick={state.retry}><RefreshCw aria-hidden="true" className="h-4 w-4" />Try again</Button>}
+    </div>
     {!outcome && <p className="mt-1 text-slate-700">A second AI model is comparing this option with the records…</p>}
-    {outcome?.status === "NOT_CHECKED" && <div className="mt-1 flex flex-wrap items-center gap-2"><p className="text-slate-700">{outcome.message}</p>
-      <Button variant="secondary" className="min-h-9 px-3 py-1" onClick={state.retry}><RefreshCw aria-hidden="true" className="h-4 w-4" />Try again</Button></div>}
+    {outcome?.status === "NOT_CHECKED" && <p className="mt-1 text-slate-700">{outcome.message}</p>}
     {outcome?.status === "OK" && <>
       {outcome.confidence.lowBecause === "CONFLICT" && <p role="alert" className="mt-2 rounded-lg border border-red-300 bg-red-50 p-2 font-semibold text-red-900">A record conflicts with this option. Check this before you approve.</p>}
       {outcome.confidence.lowBecause === "FEW_RECORDS" && <p className="mt-1 text-orange-900">Not enough records to confirm this option. No conflict was found.</p>}

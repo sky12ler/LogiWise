@@ -52,7 +52,7 @@ export function ResourcePanels({ plan, views }: { plan: DetailedRecovery; views:
       <div className="flex flex-wrap items-center"><h5 id="logistics-driver" tabIndex={-1} data-tour={tour("driver")} className="decision-anchor font-black">Drivers, vehicles and transfer</h5><ContextHelp term="driver" /></div>
       {identification.originalAssignments.length > 0 && <ul className="mt-1 space-y-1">{identification.originalAssignments.map(({ trackingId, driverId, vehicleId, routeId }) => <li key={trackingId} className="break-words">
         <b>{trackingId}</b> · driver {driverId || "unverified"} · vehicle {vehicleId || "unverified"} · route {routeId || "unverified"}</li>)}</ul>}
-      {completedDriver && <Badge tone="green">Mock assignment recorded</Badge>}
+      {completedDriver && <Badge tone="green">Demo assignment recorded</Badge>}
       {replacement && !completedDriver ? <>
         <p className="mt-1 font-semibold">{replacement.name} · {replacement.id} · {replacement.vehicleId} ({replacement.registration})</p>
         <p>{replacement.remainingKg} kg available for the {candidates.loadKg ?? "unverified"} kg load · duty check passed · {replacement.dutyMinutes} min remaining · {replacement.qualification}</p>
@@ -64,7 +64,7 @@ export function ResourcePanels({ plan, views }: { plan: DetailedRecovery; views:
     routes && <article key="route" className="rounded-xl border p-3">
       <h5 id="logistics-route" tabIndex={-1} data-tour={tour("route")} className="decision-anchor font-black">Routes and delivery impact</h5>
       {candidates.currentRoutes.map(({ id, details }) => <p className="mt-1" key={id}><b>Current {id}</b>{details ? ` · ${details.distanceKm} km · ${details.minutes} min · ${details.stops.join(" → ")}` : " · stop sequence and route measures not supplied"}</p>)}
-      {completedRoute && <Badge tone="green">Mock route change recorded</Badge>}
+      {completedRoute && <Badge tone="green">Demo route change recorded</Badge>}
       {route?.spec && !completedRoute ? <>
         <p className="mt-2"><b>Best verified alternative {route.id}</b> · {route.name} · {route.spec.distanceKm} km · {route.spec.minutes} min · {route.spec.stops.join(" → ")}</p>
         <p>{route.spec.road} · limit {route.spec.maxPayloadKg} kg load and {route.spec.maxVehicleCapacityKg} kg rated vehicle.</p>

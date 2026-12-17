@@ -39,16 +39,16 @@ export function useGmailStatus() {
 }
 
 const notices: Record<string, string> = {
-  connected: "Signed in with Gmail. You can now send approved customer drafts.",
-  cancelled: "Gmail sign-in was cancelled. You can keep using LogiWise without signing in.",
+  connected: "Gmail connected. You can now send approved customer drafts.",
+  cancelled: "Connecting Gmail was cancelled. You can keep using LogiWise without it.",
   "account-unavailable": "This Google account is not allowed to send from LogiWise.",
-  "permission-required": "Google did not grant the Gmail permission. Try signing in again.",
-  "connection-failed": "LogiWise could not sign in to Gmail. Try again.",
+  "permission-required": "Google did not grant the Gmail permission. Try connecting again.",
+  "connection-failed": "LogiWise could not connect to Gmail. Try again.",
 };
 
 const choices = [
-  { workspace: "SME" as const, label: "Sign in as SME", note: "For online sellers. Send approved delivery updates to your shoppers from your Gmail." },
-  { workspace: "LOGISTICS" as const, label: "Sign in as Logistics", note: "For delivery teams. Send approved incident updates to customers from your Gmail." },
+  { workspace: "SME" as const, label: "Connect as SME", note: "For online sellers. Send approved delivery updates to your shoppers from your Gmail." },
+  { workspace: "LOGISTICS" as const, label: "Connect as Logistics", note: "For delivery teams. Send approved incident updates to customers from your Gmail." },
 ];
 
 export function GmailSignIn() {
@@ -89,10 +89,10 @@ export function GmailSignIn() {
       const response = await fetch("/api/gmail/connection", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ workspace, returnTo: `${window.location.pathname}${window.location.search}` }) });
       const body = await response.json().catch(() => null);
-      if (!response.ok || !body?.url) throw new Error(body?.error || "Could not start Gmail sign-in.");
+      if (!response.ok || !body?.url) throw new Error(body?.error || "Could not start connecting Gmail.");
       window.location.assign(body.url);
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : "Could not start Gmail sign-in.");
+      setError(problem instanceof Error ? problem.message : "Could not start connecting Gmail.");
       setWorking(false);
     }
   };
@@ -100,11 +100,11 @@ export function GmailSignIn() {
     setWorking(true); setError("");
     try {
       const response = await fetch("/api/gmail/connection", { method: "DELETE" });
-      if (!response.ok) throw new Error("Could not sign out. Try again.");
+      if (!response.ok) throw new Error("Could not disconnect. Try again.");
       markGmailSignedOut();
       close();
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : "Could not sign out.");
+      setError(problem instanceof Error ? problem.message : "Could not disconnect.");
     } finally {
       setWorking(false);
     }
@@ -113,23 +113,23 @@ export function GmailSignIn() {
 
   return <>
     <button type="button" onClick={() => setOpen(true)} aria-haspopup="dialog"
-      title={gmail.account ? `Signed in with Gmail as ${gmail.account}` : "Sign in with Gmail (optional)"}
+      title={gmail.account ? `Gmail connected: ${gmail.account}` : "Connect Gmail to send approved customer drafts (optional)"}
       className="inline-flex min-h-11 max-w-[14rem] items-center gap-2 rounded-lg border border-slate-200 px-3 text-sm font-bold text-slate-700 hover:bg-slate-100 hover:text-navy-950">
       {gmail.account ? <><span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" /><span className="truncate">{gmail.account}</span></>
-        : <><Mail aria-hidden="true" className="h-4 w-4 shrink-0" /><span className="hidden min-[450px]:inline">Sign in</span></>}
+        : <><Mail aria-hidden="true" className="h-4 w-4 shrink-0" /><span className="hidden min-[450px]:inline">Connect Gmail</span></>}
     </button>
     <dialog ref={dialog} aria-labelledby="gmail-sign-in-title" className="guide-modal" onClose={close}
       onCancel={(event) => { event.preventDefault(); close(); }}>
       <div className="flex items-center justify-between gap-2">
-        <h2 id="gmail-sign-in-title" className="text-xl font-black">{gmail.account ? "Signed in with Gmail" : "Sign in with Gmail (optional)"}</h2>
+        <h2 id="gmail-sign-in-title" className="text-xl font-black">{gmail.account ? "Gmail connected" : "Connect Gmail (optional)"}</h2>
         <button type="button" aria-label="Close" onClick={close} className="grid h-11 w-11 shrink-0 place-items-center rounded-lg hover:bg-blue-50"><X size={20} aria-hidden="true" /></button>
       </div>
       {gmail.account ? <div className="mt-2 space-y-4">
-        <p className="text-sm text-slate-700">You are signed in as <strong>{gmail.account}</strong>{until ? ` until ${until}` : ""}. Approved customer drafts can be sent from this Gmail.</p>
+        <p className="text-sm text-slate-700">Connected as <strong>{gmail.account}</strong>{until ? ` until ${until}` : ""}. Approved customer drafts can be sent from this Gmail.</p>
         {gmail.demoRecipient && <p className="rounded-xl border border-orange-100 bg-orange-50 p-3 text-sm text-slate-700">Demo: every email goes to <strong>{gmail.demoRecipient}</strong>.</p>}
-        <div className="flex flex-wrap gap-2"><Button variant="secondary" disabled={working} onClick={signOut}>Sign out</Button><Button variant="ghost" onClick={close}>Close</Button></div>
+        <div className="flex flex-wrap gap-2"><Button variant="secondary" disabled={working} onClick={signOut}>Disconnect</Button><Button variant="ghost" onClick={close}>Close</Button></div>
       </div> : <div className="mt-2 space-y-4">
-        <p className="text-sm text-slate-700">You don&apos;t need to sign in to use LogiWise. Sign in only to send approved customer drafts from your own Gmail. Sign-in lasts 8 hours. You can sign out at any time.</p>
+        <p className="text-sm text-slate-700">You don&apos;t need Gmail to use LogiWise. Connect it only to send approved customer drafts from your own Gmail. The connection lasts 8 hours. You can disconnect at any time.</p>
         {choices.map(({ workspace, label, note }) => <div key={workspace} className="rounded-xl border border-slate-200 p-3">
           <Button className="min-h-11" disabled={working} onClick={() => signIn(workspace)}><Mail aria-hidden="true" size={18} /> {label}</Button>
           <p className="mt-2 text-sm text-slate-600">{note}</p>

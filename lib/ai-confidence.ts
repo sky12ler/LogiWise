@@ -24,7 +24,7 @@ const messages = {
 const notChecked = (reason: keyof typeof messages): ConfidenceOutcome => ({ status: "NOT_CHECKED", message: messages[reason] });
 
 /** Clock times and minutes left change every minute but not the case, so they do not force a new AI call. */
-const steady = (text: string | null) => text?.replace(/\d{1,2}:\d{2}|\d+(?=\s*min\b)/g, "#") ?? null;
+const steady = (text: string | null) => text?.replace(/\d{1,2}:\d{2}|\d+(?=\s*(?:min|h|days?)\b)/g, "#") ?? null;
 
 export function factsKey(id: string, facts: RecommendationFacts) {
   const { REPORT, TRACKING, RESOURCES, DEADLINE } = facts.sources;

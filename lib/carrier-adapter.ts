@@ -14,15 +14,15 @@ export interface CarrierAdapter {
 }
 
 const scenarios: Record<string, [TrackingKind, string]> = {
-  "HM-LIFE-DELAY": ["DELAY", "The mock courier reports a trunk-route delay. A revised arrival is not yet confirmed."],
-  "HM-LIFE-PICKUP": ["PICKUP_DELAY", "The mock courier missed the agreed pickup window. A replacement window is pending."],
-  "HM-LIFE-FAILED": ["FAILED_ATTEMPT", "The mock courier recorded an attempted delivery. The recipient was unavailable."],
-  "HM-LIFE-ADDRESS": ["ADDRESS", "The mock courier flagged an incomplete destination unit number."],
-  "HM-LIFE-DAMAGE": ["DAMAGE", "The mock courier reported damaged outer packaging. Contents are uninspected."],
-  "HM-LIFE-TRACE": ["TRACE_REQUIRED", "The mock courier requested a trace after the next expected facility scan was not recorded."],
-  "HM-LIFE-RETURN": ["RETURNED", "The mock courier recorded return to sender after the shipment was refused."],
-  "HM-LIFE-CHARGE": ["CHARGE_MISMATCH", "The mock invoice shows a RM3.00 fee absent from the accepted quote."],
-  "HM-LIFE-CONFLICT": ["CONFLICT", "The mock courier supplied conflicting facility and delivery statuses. Delivery cannot be confirmed."],
+  "HM-LIFE-DELAY": ["DELAY", "The courier reports a trunk-route delay. A revised arrival is not yet confirmed."],
+  "HM-LIFE-PICKUP": ["PICKUP_DELAY", "The courier missed the agreed pickup window. A replacement window is pending."],
+  "HM-LIFE-FAILED": ["FAILED_ATTEMPT", "The courier recorded an attempted delivery. The recipient was unavailable."],
+  "HM-LIFE-ADDRESS": ["ADDRESS", "The courier flagged an incomplete destination unit number."],
+  "HM-LIFE-DAMAGE": ["DAMAGE", "The courier reported damaged outer packaging. Contents are uninspected."],
+  "HM-LIFE-TRACE": ["TRACE_REQUIRED", "The courier requested a trace after the next expected facility scan was not recorded."],
+  "HM-LIFE-RETURN": ["RETURNED", "The courier recorded return to sender after the shipment was refused."],
+  "HM-LIFE-CHARGE": ["CHARGE_MISMATCH", "The courier invoice shows a RM3.00 fee absent from the accepted quote."],
+  "HM-LIFE-CONFLICT": ["CONFLICT", "The courier supplied conflicting facility and delivery statuses. Delivery cannot be confirmed."],
 };
 
 export const mockCarrier: CarrierAdapter = {
@@ -30,14 +30,14 @@ export const mockCarrier: CarrierAdapter = {
   simulated: true,
   capabilities: ["booking", "tracking", "demo-label", "pickup-window", "drop-off", "eta", "redelivery", "address-review", "trace", "claims-review", "claim", "return-review", "charge-review", "status-review", "pod-request"],
   verifyBooking({ reference, requestedAt, maxDays, now, timeout }) {
-    if (timeout) return { status: "UNCERTAIN", detail: "Mock carrier lookup timed out. Keep the existing request reference and verify before retrying." };
+    if (timeout) return { status: "UNCERTAIN", detail: "Courier lookup timed out. Keep the existing request reference and verify before retrying." };
     return { status: "CONFIRMED", trackingId: `LW-${reference}`, confirmedAt: now,
       pickupBy: new Date(requestedAt.getTime() + 24 * 3_600_000),
       expectedDelivery: new Date(requestedAt.getTime() + maxDays * 86_400_000) };
   },
   nextEvent({ reference, confirmedAt, step, scenario, now, resumed, latest }) {
-    const automatic: [TrackingKind, string][] = [["PICKED_UP", "The mock courier collected the parcel."],
-      ["IN_TRANSIT", "The mock courier recorded a transfer scan."], ["DELIVERED", "The mock courier recorded delivery at the destination."]];
+    const automatic: [TrackingKind, string][] = [["PICKED_UP", "The courier collected the parcel."],
+      ["IN_TRANSIT", "The courier recorded a transfer scan."], ["DELIVERED", "The courier recorded delivery at the destination."]];
     const simulated = scenarios[scenario];
     // Pre-booked case fixtures already hold their history; new scans only come after the courier replies.
     const path = scenario in shippingCaseFixtures ? (shippingCaseFixtures[scenario].pending ? automatic : []) : scenario === "HM-LIFE-PICKUP" && simulated ? [simulated] : simulated

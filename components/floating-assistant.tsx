@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { Bot, LoaderCircle, MessageCircle, Minus, Send, X } from "lucide-react";
+import { Bot, LoaderCircle, Maximize2, MessageCircle, Minimize2, Minus, Send, Sparkles, X } from "lucide-react";
 import { earlierQuestions, type AssistantProvider, type AssistantRecord, type AssistantTurn, type AssistantWorkspace } from "@/lib/assistant-types";
 
 const copy = {
@@ -31,6 +31,7 @@ export function FloatingAssistant({ role, record }: {
   record?: AssistantRecord;
 }) {
   const [open, setOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [draft, setDraft] = useState("");
   const [turns, setTurns] = useState<AssistantTurn[]>([]);
   const [pending, setPending] = useState<number>();
@@ -85,6 +86,7 @@ export function FloatingAssistant({ role, record }: {
 
   const close = () => {
     setOpen(false);
+    setExpanded(false);
     requestAnimationFrame(() => launcher.current?.focus({ preventScroll: true }));
   };
 
@@ -140,22 +142,39 @@ export function FloatingAssistant({ role, record }: {
     if (event.key === "Escape" && open) {
       event.preventDefault();
       event.stopPropagation();
-      close();
+      if (expanded) setExpanded(false);
+      else close();
     }
   }}>
     <button ref={launcher} type="button" aria-label={open ? "Minimise LogiWise AI Assistant" : "Open LogiWise AI Assistant"}
       aria-controls={open ? id : undefined} aria-expanded={open} onClick={open ? close : () => setOpen(true)}
       className="logiwise-chat-launcher fixed z-[60] grid h-14 w-14 place-items-center rounded-full bg-brand-500 text-ink shadow-lg shadow-orange-950/20 transition hover:bg-orange-400 motion-safe:hover:-translate-y-1">
-      {open ? <Minus aria-hidden="true" /> : <MessageCircle aria-hidden="true" />}
+      {open ? <Minus aria-hidden="true" /> : <>
+        {/* A chat bubble with "AI" inside, plus a sparkle badge, so the button reads as "AI assistant" at a glance. */}
+        <span aria-hidden="true" className="relative grid place-items-center">
+          <MessageCircle size={34} strokeWidth={2.25} />
+          <span className="absolute inset-0 grid place-items-center pb-px text-[11px] font-black leading-none tracking-tight">AI</span>
+        </span>
+        <span aria-hidden="true" className="absolute -right-0.5 -top-0.5 grid h-5 w-5 place-items-center rounded-full bg-white text-brand-600 shadow ring-2 ring-brand-500">
+          <Sparkles size={12} strokeWidth={2.5} />
+        </span>
+      </>}
     </button>
+    {open && expanded && <div aria-hidden="true" onClick={() => setExpanded(false)}
+      className="logiwise-chat-backdrop overlay-backdrop fixed inset-0 z-[60]" />}
     {open && <section ref={panel} id={id} role="region" aria-labelledby={`${id}-title`}
-      className="logiwise-chat-panel fixed z-[61] flex min-w-0 flex-col overflow-hidden border border-slate-200 bg-surface text-navy-950 shadow-2xl">
-      <header className="logiwise-chat-header flex shrink-0 items-center gap-3 bg-ink px-4 py-3 text-white dark:bg-slate-200">
+      className={`logiwise-chat-panel${expanded ? " is-expanded" : ""} fixed z-[61] flex min-w-0 flex-col overflow-hidden border border-slate-200 bg-surface text-navy-950 shadow-2xl`}>
+      <header className="logiwise-chat-header flex shrink-0 items-center gap-2 bg-ink px-4 py-3 text-white dark:bg-slate-200">
         <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-brand-500 text-ink"><Bot size={20} aria-hidden="true" /></span>
         <div className="min-w-0 flex-1">
           <h2 id={`${id}-title`} className="text-sm font-bold sm:text-base">{workspace.title}</h2>
-          {provider && <p className="text-xs text-slate-300">{providerLabel[provider]}</p>}
+          {provider && <p className="text-xs text-slate-300 dark:text-slate-700">{providerLabel[provider]}</p>}
         </div>
+        <button type="button" className="hidden h-11 w-11 shrink-0 place-items-center rounded-lg hover:bg-white/15 sm:grid"
+          aria-label={expanded ? "Shrink assistant" : "Expand assistant"} title={expanded ? "Shrink" : "Expand"}
+          aria-pressed={expanded} onClick={() => setExpanded((value) => !value)}>
+          {expanded ? <Minimize2 size={18} aria-hidden="true" /> : <Maximize2 size={18} aria-hidden="true" />}
+        </button>
         <button ref={closeButton} type="button" className="grid h-11 w-11 shrink-0 place-items-center rounded-lg hover:bg-white/15" aria-label="Close assistant" onClick={close}><X size={20} aria-hidden="true" /></button>
       </header>
       {record && <p className="shrink-0 break-words border-b border-orange-100 bg-orange-50 px-4 py-2 text-xs font-semibold">{record.kind === "quotation" ? "Quotation" : workspace.record} {record.reference}</p>}

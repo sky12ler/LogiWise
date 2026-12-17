@@ -3,7 +3,7 @@
 import { Fragment, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, ChevronRight } from "lucide-react";
 import type { BootstrapData } from "./logiwise-app";
-import { Badge, Button } from "./ui";
+import { Badge, PriorityBadge, Pager, usePaged } from "./ui";
 import { rootCauseLabels } from "@/lib/recovery-options";
 import { causeOf } from "./operations-overview";
 import { useNow } from "./use-now";
@@ -14,12 +14,10 @@ type Incident = BootstrapData["incidents"][number];
 type SortKey = "rank" | "id" | "priority" | "sla" | "updated";
 type Tone = "red" | "orange" | "green" | "purple" | "blue" | "slate";
 
-const pageSize = 20;
 // Stage already says the plan awaits acceptance or approval, so show only the strategy or next step here.
 const nextOf = (incident: Incident) => incident.analysis.next.replace(/^Review and accept the plan: /, "").replace(/^Approve the accepted plan after the fleet re-check$/, incident.analysis.plan.title);
 const words = (value: string) => value.toLowerCase().replaceAll("_", " ").replace(/^./, (char) => char.toUpperCase());
 
-const priorityTone = (value: string): Tone => value === "HIGH" ? "red" : value === "MEDIUM" ? "orange" : value === "LOW" ? "green" : "purple";
 const feasibility: Record<string, [string, Tone]> = {
   READY_FOR_APPROVAL: ["Ready for approval", "green"],
   APPROVED: ["Approved", "green"],
@@ -76,7 +74,7 @@ export function relativeTime(value: string, now = Date.now()) {
 function PriorityCell({ incident }: { incident: Incident }) {
   const { priority, priorityScore, priorityOverride, evidenceIncomplete, priorityManual } = incident.analysis;
   return <div className="flex flex-col items-start gap-0.5">
-    <Badge tone={priorityTone(priority)}>{words(priority)}</Badge>
+    <PriorityBadge value={priority} />
     <span className="text-xs tabular-nums text-slate-600">{priorityManual ? "Set by reviewer" : priorityOverride ? "Override" : priority === "REQUIRES_REVIEW" ? "Evidence missing" : `${priorityScore.toFixed(1)} / 100`}</span>
     {evidenceIncomplete && <span className="text-xs font-semibold text-orange-800">Evidence incomplete</span>}
   </div>;
@@ -99,7 +97,6 @@ export function IncidentTable({ incidents, ranks, busy, pick }: {
   incidents: Incident[]; ranks: Map<string, number>; busy: boolean; pick: (id: string) => void;
 }) {
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "rank", dir: 1 });
-  const [page, setPage] = useState(0);
   const [open, setOpen] = useState<string[]>([]);
   const now = useNow();
   const rows = useMemo(() => {
@@ -119,27 +116,34 @@ export function IncidentTable({ incidents, ranks, busy, pick }: {
       return order * sort.dir || (ranks.get(a.id) ?? 0) - (ranks.get(b.id) ?? 0);
     });
   }, [incidents, ranks, sort, now]);
-  const pages = Math.max(1, Math.ceil(rows.length / pageSize));
-  const current = Math.min(page, pages - 1);
-  const visible = rows.slice(current * pageSize, current * pageSize + pageSize);
+  // Same paging as the other tables: 15 a page by default; back to page 1 when the filtered cases or the sort change.
+  const paged = usePaged(rows, `${sort.key}${sort.dir}|${incidents.map(({ id }) => id).join(",")}`);
+  const visible = paged.visible;
   const toggle = (id: string) => setOpen((ids) => ids.includes(id) ? ids.filter((entry) => entry !== id) : [...ids, id]);
   // Score and updated time read best highest/newest first; the rest ascend.
-  const sortBy = (key: SortKey) => { setPage(0); setSort((state) => state.key === key ? { key, dir: state.dir === 1 ? -1 : 1 } : { key, dir: key === "priority" || key === "updated" ? -1 : 1 }); };
+  const sortBy = (key: SortKey) => { setSort((state) => state.key === key ? { key, dir: state.dir === 1 ? -1 : 1 } : { key, dir: key === "priority" || key === "updated" ? -1 : 1 }); };
   const header = (children: React.ReactNode, id?: SortKey, className = "") => {
     const active = id && sort.key === id;
     const Icon = !active ? ArrowUpDown : sort.dir === 1 ? ArrowUp : ArrowDown;
-    return <th scope="col" aria-sort={active ? (sort.dir === 1 ? "ascending" : "descending") : undefined} className={`sticky top-0 z-10 bg-slate-50 px-2.5 py-2 text-left text-xs font-bold uppercase tracking-wide text-slate-600 ${className}`}>
-      {id ? <button type="button" className="inline-flex items-center gap-1 uppercase tracking-wide hover:text-slate-900" onClick={() => sortBy(id)}>{children}<Icon aria-hidden="true" className={`h-3.5 w-3.5 ${active ? "text-brand-600" : "text-slate-400"}`} /></button> : children}
+    return <th scope="col" aria-sort={active ? (sort.dir === 1 ? "ascending" : "descending") : undefined} className={`sticky top-0 z-10 bg-slate-50 px-2.5 py-2 text-left text-xs font-bold uppercase text-slate-600 ${className}`}>
+      {id ? <button type="button" className="inline-flex items-center gap-1 uppercase hover:text-slate-900" onClick={() => sortBy(id)}>{children}<Icon aria-hidden="true" className={`h-3.5 w-3.5 ${active ? "text-brand-600" : "text-slate-400"}`} /></button> : children}
     </th>;
   };
 
-  return <div>
-    <div className="hidden max-h-[70vh] overflow-auto md:block">
-      <table className="w-full min-w-[1020px] table-fixed 2xl:min-w-[1150px] border-separate border-spacing-0 text-sm">
+  return <div id={paged.anchorId} className="scroll-mt-24">
+    {/* No inner scroll box: rows page at 20, so the page itself scrolls and no row is cut off. Stage and feasibility share
+        one Status column, and responsible person and update time share one column, so the next action has room. */}
+    <div className="hidden overflow-x-auto md:block">
+      <table className="w-full min-w-[900px] table-fixed border-separate border-spacing-0 text-sm">
         <thead><tr>
-          {header("#", "rank", "w-[60px]")}{header("Incident", "id", "w-[124px]")}{header("Category", undefined, "w-[140px]")}{header("Root cause", undefined, "hidden w-[130px] 2xl:table-cell")}{header("Priority", "priority", "w-[100px]")}
-          {header("SLA", "sla", "w-[104px]")}{header("Feasibility", undefined, "w-[120px]")}{header("Stage", undefined, "w-[110px]")}{header("Next action / strategy")}
-          {header("Owner", undefined, "w-[90px]")}{header("Updated", "updated", "w-[84px]")}
+          {/* Widths follow the content: IDs, SLA and status badges stay on one line on wide screens; the next action takes what is left
+              but no more than it needs (it is capped by the other columns, not stretched across half the table). */}
+          {/* Three width steps (normal, 2xl, 1800px+; the root cause gets its own column only at 1800px+). The extra room on wide screens goes to IDs, SLA and the status badges first,
+              so they stay on one line, instead of all of it going to the next action. */}
+          {header("#", "rank", "w-[52px] min-[1800px]:w-[64px]")}{header("Incident", "id", "w-[130px] 2xl:w-[150px] min-[1800px]:w-[180px]")}{header("Category", undefined, "w-[140px] 2xl:w-[150px] min-[1800px]:w-[170px]")}
+          {header("Root cause", undefined, "hidden w-[160px] min-[1800px]:table-cell")}{header("Priority", "priority", "w-[92px] min-[1800px]:w-[100px]")}
+          {header("SLA", "sla", "w-[112px] 2xl:w-[160px] min-[1800px]:w-[165px]")}{header("Status", undefined, "w-[132px] 2xl:w-[165px]")}{header("Next action")}
+          {header("Owner · updated", "updated", "w-[128px] 2xl:w-[150px] min-[1800px]:w-[165px]")}
         </tr></thead>
         <tbody>{visible.map((incident) => {
           const expanded = open.includes(incident.id);
@@ -163,18 +167,17 @@ export function IncidentTable({ incidents, ranks, busy, pick }: {
               </td>
               <td className="border-b px-2.5 py-3"><p className="break-words font-bold text-slate-900">{incident.incidentNumber}</p><p className="text-xs text-slate-600">{shipmentsOf(incident)}</p></td>
               <td className="border-b px-2.5 py-3"><p className="font-semibold">{incident.category}</p>
-                <CauseText incident={incident} className="block text-xs 2xl:hidden" />
+                <CauseText incident={incident} className="block text-xs min-[1800px]:hidden" />
                 {secondary.length > 0 && <div className="mt-1 flex flex-wrap gap-1">{secondary.map((item) => <span key={item} className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-700">+ {item}</span>)}</div>}</td>
-              <td className="hidden border-b px-2.5 py-3 2xl:table-cell"><CauseText incident={incident} /></td>
+              <td className="hidden border-b px-2.5 py-3 min-[1800px]:table-cell"><CauseText incident={incident} /></td>
               <td className="border-b px-2.5 py-3"><PriorityCell incident={incident} /></td>
               <td className="border-b px-2.5 py-3"><p className="font-semibold tabular-nums">{slaValue}</p><p className={`text-xs ${slaRisk ? "font-semibold text-red-700" : "text-slate-600"}`}>{slaState}</p></td>
-              <td className="border-b px-2.5 py-3"><Badge tone={feasibleTone}>{feasible}</Badge></td>
-              <td className="border-b px-2.5 py-3"><Badge tone={stageTone}>{stage}</Badge></td>
+              <td className="border-b px-2.5 py-3"><div className="flex flex-col items-start gap-1 2xl:whitespace-nowrap"><Badge tone={stageTone}>{stage}</Badge><Badge tone={feasibleTone}>{feasible}</Badge></div></td>
               <td className="border-b px-2.5 py-3"><p className="line-clamp-3" title={`${incident.analysis.next} · ${incident.analysis.plan.title}`}>{nextOf(incident)}</p></td>
-              <td className="break-words border-b px-2.5 py-3">{incident.assignedStaff || <span className="text-slate-400">—</span>}</td>
-              <td className="whitespace-nowrap border-b px-2.5 py-3 text-slate-600" title={new Date(incident.updatedAt).toLocaleString("en-MY", { timeZone: "Asia/Kuala_Lumpur" })}>{relativeTime(incident.updatedAt)}</td>
+              <td className="break-words border-b px-2.5 py-3">{incident.assignedStaff ? <p className="font-semibold">{incident.assignedStaff}</p> : <p className="text-slate-500">Not assigned</p>}
+                <p className="text-xs text-slate-600" title={new Date(incident.updatedAt).toLocaleString("en-MY", { timeZone: "Asia/Kuala_Lumpur" })}>{relativeTime(incident.updatedAt)}</p></td>
             </tr>
-            {expanded && <tr className="bg-slate-50"><td colSpan={11} className="border-b px-4 py-3"><Factors incident={incident} /></td></tr>}
+            {expanded && <tr className="bg-slate-50"><td colSpan={10} className="border-b px-4 py-3"><Factors incident={incident} /></td></tr>}
           </Fragment>;
         })}</tbody>
       </table>
@@ -189,18 +192,11 @@ export function IncidentTable({ incidents, ranks, busy, pick }: {
           <span className="flex items-start justify-between gap-2"><span><b>{ranks.get(incident.id)} · {incident.incidentNumber}</b><span className="block text-xs text-slate-600">{incident.category} · <CauseText incident={incident} /> · {shipmentsOf(incident)}</span></span><PriorityCell incident={incident} /></span>
           <span className="flex flex-wrap gap-1"><Badge tone={feasibleTone}>{feasible}</Badge><Badge tone={stageTone}>{stage}</Badge><Badge tone={slaRisk ? "red" : "slate"}>{slaValue} · {slaState}</Badge></span>
           <span className="block line-clamp-2 text-sm">{nextOf(incident)}</span>
-          <span className="block text-xs text-slate-500">{incident.assignedStaff || "Unassigned"} · {relativeTime(incident.updatedAt)}</span>
+          <span className="block text-xs text-slate-500">{incident.assignedStaff ? `Responsible: ${incident.assignedStaff}` : "Not assigned yet"} · {relativeTime(incident.updatedAt)}</span>
         </button>
       </li>;
     })}</ul>
 
-    <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3 text-sm">
-      <p className="text-slate-600">Showing {rows.length ? current * pageSize + 1 : 0}–{Math.min(rows.length, (current + 1) * pageSize)} of {rows.length}</p>
-      {pages > 1 && <div className="flex items-center gap-2">
-        <Button variant="secondary" disabled={current === 0} onClick={() => setPage(current - 1)}>Previous</Button>
-        <span className="tabular-nums">Page {current + 1} of {pages}</span>
-        <Button variant="secondary" disabled={current >= pages - 1} onClick={() => setPage(current + 1)}>Next</Button>
-      </div>}
-    </div>
+    <div className="px-3 pb-3"><Pager {...paged.pager} /></div>
   </div>;
 }

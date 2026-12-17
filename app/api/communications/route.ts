@@ -38,7 +38,7 @@ export async function POST(request: Request) {
     if (!config) return failure("Gmail sending is not set up on this server.", 503);
     if (!gmailSameOrigin(request, config)) return failure("Gmail sending must start in LogiWise.", 403);
     const session = await getGmailSession(config);
-    if (!session) return failure("Sign in with Gmail before sending.", 401);
+    if (!session) return failure("Connect Gmail before sending.", 401);
     if (!gmailAllowedSenders(workspace).includes(session.email)) return failure(`${session.email} is not allowed to send from the ${seller ? "SME" : "Logistics"} workspace.`, 403);
     // SME: the Demo recipient box decides, blank means the demo receiver. Logistics: always the demo receiver.
     const to = seller && operation.email ? operation.email.toLowerCase() : gmailDemoRecipient();
@@ -46,7 +46,7 @@ export async function POST(request: Request) {
     const token = await gmailAccessToken(config, session);
     if (!token) {
       await disconnectGmail(config);
-      return failure("Your Gmail sign-in expired. Sign in again before sending.", 401);
+      return failure("Your Gmail connection expired. Connect Gmail again before sending.", 401);
     }
     gmail = { config, sender: session.email, token, to };
   }
@@ -162,5 +162,5 @@ export async function POST(request: Request) {
   }
   if (delivery.state === "API_ACCEPTED") return Response.json({ state: delivery.state, to, details: recorded, message }, { headers: noStore });
   if (delivery.reconnect) await disconnectGmail(gmail.config);
-  return failure(delivery.reconnect ? "Your Gmail sign-in expired. Sign in again before trying again." : detail, delivery.reconnect ? 401 : 502, { details: recorded, message });
+  return failure(delivery.reconnect ? "Your Gmail connection expired. Connect Gmail again before trying again." : detail, delivery.reconnect ? 401 : 502, { details: recorded, message });
 }

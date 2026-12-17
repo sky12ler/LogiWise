@@ -2,12 +2,12 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, react-hooks/set-state-in-effect */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Box, Building2, Gauge, History, LogOut, Menu, PackageSearch, Settings, ShieldCheck, ShoppingBag, Truck, X } from "lucide-react";
+import { ArrowLeftRight, Box, CircleHelp, Building2, Gauge, History, Menu, PackageSearch, Settings, ShieldCheck, ShoppingBag, Truck } from "lucide-react";
 import type { DemoRole } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { destinations, featureRoute, readWorkspaceRoute, workspaceHref, type WorkspaceFeature, type WorkspaceRoute } from "@/lib/workspace-navigation";
-import { focusSection } from "./ui";
 import { Logo } from "./logo";
+import { RecentNav } from "./recent-nav";
 import { ThemeToggle } from "./theme-toggle";
 import { GmailSignIn } from "./gmail-sign-in";
 import { HeaderContextSlot } from "./header-context";
@@ -17,7 +17,7 @@ import { LogisticsDashboard } from "./logistics-dashboard";
 import { AdminDashboard } from "./admin-dashboard";
 import { AssistantWorkspaceShell } from "./assistant-workspace";
 import { DraftWorkspace } from "./customer-communication";
-import { WorkspaceHelp } from "./workspace-help";
+import { openWorkspaceHelp, WorkspaceHelp } from "./workspace-help";
 import type { PlanIncident } from "./resolution-plan";
 import type { IncidentAnalysis } from "@/lib/incident-analysis";
 
@@ -60,14 +60,14 @@ export function LogiWiseApp() {
   const [example, setExample] = useState<{ feature: string; request: number }>();
   const loadId = useRef(0);
   const menuButton = useRef<HTMLButtonElement>(null);
-  const closeMenuButton = useRef<HTMLButtonElement>(null);
+  const sidebar = useRef<HTMLElement>(null);
   const closeMenu = useCallback(() => {
     setMobileNav(false);
     menuButton.current?.focus();
   }, []);
   useEffect(() => {
     if (!mobileNav) return;
-    closeMenuButton.current?.focus();
+    sidebar.current?.querySelector<HTMLElement>("#workspace-navigation a")?.focus();
     const dismiss = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented) {
         event.preventDefault();
@@ -144,10 +144,18 @@ export function LogiWiseApp() {
       return;
     }
     if (window.location.search !== href) window.history.pushState(null, "", href);
+    const newPage = next.view !== route.view || next.record !== route.record;
     setRoute(next);
     setExample(undefined);
     setMobileNav(false);
-    focusSection("workspace-destination");
+    // On a new page, screen readers hear its name and it starts at the very top; a filter or tab change on the same page keeps
+    // the scroll position. (Scrolling the hidden page-name marker into view used to leave the page slightly scrolled down,
+    // under the sticky top bar, and pulled the page up on every filter click.)
+    requestAnimationFrame(() => {
+      if (!newPage) return;
+      document.getElementById("workspace-destination")?.focus({ preventScroll: true });
+      window.scrollTo({ top: 0 });
+    });
   };
   const tryExample = (feature: WorkspaceFeature) => {
     if (feature.role !== role) return;
@@ -160,34 +168,47 @@ export function LogiWiseApp() {
     active ? "bg-brand-500 text-ink shadow-lg shadow-orange-100" : "text-slate-600 hover:bg-slate-100 hover:text-navy-950");
 
   const workspace = <div className="min-h-screen bg-page">
-    <aside className={cn("fixed inset-y-0 left-0 z-50 flex w-56 flex-col overflow-y-auto border-r border-blue-100 bg-surface p-4 transition-transform lg:translate-x-0 lg:transition-none", mobileNav ? "visible translate-x-0" : "invisible -translate-x-full lg:visible")}>
-      <div className="mb-7 flex items-center justify-between"><Logo /><button ref={closeMenuButton} type="button" className="grid h-11 w-11 shrink-0 place-items-center lg:hidden" onClick={closeMenu} aria-label="Close navigation"><X /></button></div>
+    <aside ref={sidebar} className={cn("fixed inset-y-0 left-0 z-50 flex w-60 flex-col overflow-y-auto border-r border-blue-100 bg-surface p-4 transition-transform lg:translate-x-0 lg:transition-none", mobileNav ? "visible translate-x-0" : "invisible -translate-x-full lg:visible")}>
+      <div className="mb-7 flex justify-center"><Logo /></div>
       <div className="mb-5 rounded-xl border border-orange-100 bg-orange-50 p-3"><p className="text-xs font-black uppercase tracking-wider text-brand-600">Demo Mode</p><p className="mt-1 text-xs leading-5 text-slate-600">Navigation only. Not production authentication.</p></div>
       <nav id="workspace-navigation" className="space-y-1" aria-label="Workspace">{nav.map(({ label, icon: Icon, id }) => {
         const active = role === "ADMIN" ? section === id : route.view === id;
         const href = role === "ADMIN" ? `#${id}` : workspaceHref(role, { view: id as WorkspaceRoute["view"] });
-        return <a href={href} key={id} data-tour={`nav-${id}`} aria-current={active ? "page" : undefined} className={navStyle(active)} onClick={(event) => {
+        const link = <a href={href} key={id} data-tour={`nav-${id}`} aria-current={active ? "page" : undefined} className={navStyle(active)} onClick={(event) => {
           if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
           if (role === "ADMIN") { setSection(id); setMobileNav(false); return; }
           event.preventDefault();
           navigate({ view: id as WorkspaceRoute["view"] });
         }}><Icon className="h-5 w-5 shrink-0" aria-hidden="true" />{label}</a>;
+        // "Recently visited" sits under the list it belongs to: Orders & Attention (SME) or Incident Queue (Logistics).
+        const recentView = role === "SME" ? "orders" : role === "LOGISTICS" ? "incident-queue" : undefined;
+        if (role === "ADMIN" || id !== recentView) return link;
+        return <div key={id} className="space-y-1">{link}<RecentNav workspace={role} activeId={route.record} itemClass={navStyle(false)}
+          href={(record) => workspaceHref(role, { view: recentView, record })} open={(record) => navigate({ view: recentView, record })} /></div>;
       })}</nav>
+      <div className="mt-auto space-y-1 border-t border-slate-200 pt-3">
+        {role !== "ADMIN" && <button type="button" aria-haspopup="dialog" onClick={() => { setMobileNav(false); openWorkspaceHelp(); }}
+          className="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-sm font-bold text-slate-600 hover:bg-slate-100 hover:text-navy-950"><CircleHelp className="h-5 w-5 shrink-0" aria-hidden="true" />Help &amp; guided tour</button>}
+        <ThemeToggle withLabel />
+      </div>
     </aside>
+    {role !== "ADMIN" && <WorkspaceHelp key={role} role={role} navigation={navigation} tryExample={tryExample} />}
     {mobileNav && <button className="fixed inset-0 z-40 bg-ink/50 lg:hidden" onClick={closeMenu} aria-label="Close overlay" />}
-    <div className="min-w-0 lg:pl-56">
+    <div className="min-w-0 lg:pl-60">
       <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-slate-200 bg-surface/95 px-4 backdrop-blur sm:px-6">
-        <div className="flex min-w-0 items-center gap-2 sm:gap-3"><button ref={menuButton} type="button" className="grid h-11 w-11 shrink-0 place-items-center lg:hidden" onClick={() => setMobileNav(true)} aria-label="Open navigation" aria-controls="workspace-navigation" aria-expanded={mobileNav}><Menu /></button><div className="min-w-0"><h1 className="text-sm font-black text-navy-950 sm:text-lg">{title}</h1><p className="hidden text-xs text-slate-500 sm:block">{role === "SME" ? "Compare, decide and ship with confidence" : role === "LOGISTICS" ? "Prioritise and resolve delivery exceptions" : "Operational health and responsible AI controls"}</p></div></div>
+        <div className="flex min-w-0 items-center gap-2 sm:gap-3"><button ref={menuButton} type="button" className="grid h-11 w-11 shrink-0 place-items-center lg:hidden" onClick={() => setMobileNav(true)} aria-label="Open navigation" aria-controls="workspace-navigation" aria-expanded={mobileNav}><Menu /></button><h1 className="min-w-0 truncate text-sm font-black text-navy-950 sm:text-lg">{role === "ADMIN" ? title : nav.find(({ id }) => id === route.view)?.label ?? title}</h1></div>
         <HeaderContextSlot />
-        <div className="flex shrink-0 items-center gap-1.5 border-l border-slate-200 pl-2 sm:gap-2 sm:pl-3"><GmailSignIn /><ThemeToggle />
-          <span className="hidden h-9 w-9 place-items-center rounded-xl bg-ink text-white dark:bg-slate-200 sm:grid">{role === "SME" ? <ShoppingBag className="h-4 w-4" /> : role === "LOGISTICS" ? <Truck className="h-4 w-4" /> : <ShieldCheck className="h-4 w-4" />}</span>
-          <div className="hidden sm:block"><p className="text-sm font-bold">{org}</p><p className="text-xs text-slate-500">{role} demo role</p></div>
-          {role !== "ADMIN" && <WorkspaceHelp key={role} role={role} navigation={navigation} tryExample={tryExample} />}
-          <button type="button" onClick={switchRole} aria-label="Switch Role" className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-xs font-bold text-slate-700 hover:bg-blue-50 sm:ml-1 sm:text-sm"><LogOut className="h-4 w-4 shrink-0" /><span className="hidden min-[450px]:inline">Switch Role</span></button>
+        <div className="flex shrink-0 items-center gap-1.5 border-l border-slate-200 pl-2 sm:gap-2 sm:pl-3"><GmailSignIn />
+          <button type="button" onClick={switchRole} aria-label={`${org}, ${role === "SME" ? "SME" : role === "LOGISTICS" ? "Logistics" : "Admin"} demo role. Switch role`} title="Switch role"
+            className="group inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 py-1 pl-1 pr-2 text-left hover:border-brand-500 hover:bg-slate-100 sm:ml-1">
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-ink text-white dark:bg-slate-200 dark:text-ink">{role === "SME" ? <ShoppingBag className="h-4 w-4" /> : role === "LOGISTICS" ? <Truck className="h-4 w-4" /> : <ShieldCheck className="h-4 w-4" />}</span>
+            <span className="hidden min-w-0 sm:block"><span className="block truncate text-sm font-bold">{org}</span><span className="block text-xs text-slate-500">{role === "SME" ? "SME" : role === "LOGISTICS" ? "Logistics" : "Admin"} demo role · <span className="font-semibold text-brand-600 group-hover:underline">Switch</span></span></span>
+            <ArrowLeftRight aria-hidden="true" className="h-4 w-4 shrink-0 text-slate-500 group-hover:text-brand-600" />
+          </button>
         </div>
       </header>
       <main className={cn("p-4 sm:p-6 lg:p-7", role !== "ADMIN" && "workspace-with-assistant pb-24 sm:pb-24 lg:pb-24")}>
-        {role !== "ADMIN" && <p id="workspace-destination" tabIndex={-1} className="decision-anchor mb-3 text-sm font-semibold text-slate-600">{nav.find(({ id }) => id === route.view)?.label}</p>}
+        {role !== "ADMIN" && <p id="workspace-destination" tabIndex={-1} className="sr-only">{nav.find(({ id }) => id === route.view)?.label}</p>}
         {role === "SME" ? <ShippingOperations navigation={navigation} /> : <>
           {error && <div role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-semibold text-red-700">{error} <button onClick={refresh} className="underline">Retry</button></div>}
           {loading && !data ? <div role="status" className="grid min-h-[65vh] place-items-center"><div className="text-center"><PackageSearch className="mx-auto mb-3 h-9 w-9 animate-pulse text-brand-500" /><p className="font-bold">Loading workspace…</p></div></div> : data && (role === "LOGISTICS" ? <LogisticsDashboard data={data} refresh={refresh} navigation={navigation} /> : <AdminDashboard data={data} />)}

@@ -120,7 +120,7 @@ In a second terminal, run `node tests/workflows.mjs`. The suite writes synthetic
 
 ### Optional Gmail sending through VeriCargo
 
-Signing in is optional. Without it, LogiWise works as before, including **Open in Gmail**. The **Sign in** button sits next to the light/dark toggle on the welcome page and in both workspaces. Its pop-up offers **Sign in as SME** and **Sign in as Logistics**: both sign in the same Google account, and only the note differs.
+Connecting Gmail is optional. Without it, LogiWise works as before, including **Open in Gmail**. The **Connect Gmail** button sits at the top right of the welcome page and of both workspaces. Its pop-up offers **Connect as SME** and **Connect as Logistics**: both sign in the same Google account, and only the note differs.
 
 - **Google:** LogiWise reuses the VeriCargo **Web application** OAuth client and its `https://mail.google.com/` scope, unchanged. Each app address needs its callback under **Authorized redirect URIs**: `http://localhost:3000/api/auth/callback/google` locally, `https://dwq7sfd64fy2i.cloudfront.net/api/auth/callback/google` on CloudFront.
 - **No database tables:** the sign-in is kept in an encrypted, HTTP-only browser cookie. It lasts 8 hours: Google's 1-hour access token is renewed silently with the offline renewal token. **Sign out** clears the cookie only. It does not revoke the Google grant, because that would also remove VeriCargo's Gmail access for the mailbox.

@@ -23,8 +23,8 @@ async function post<T>(url: string): Promise<{ ok: true; data: T } | { ok: false
   }
 }
 
-/** AI explanation and suggested working order. The rule-based plan above stays the one that runs. */
-export function AiCaseAnalysis({ url, title = "AI analysis and action plan" }: { url: string; title?: string }) {
+/** Runs the Nova case analysis for one record. Shared by the standalone panel and the order page's AI analysis box. */
+export function useCaseAnalysis(url: string) {
   const [state, setState] = useState<State<CaseAnalysisResult>>({ loading: false });
   const run = async () => {
     setState({ loading: true });
@@ -32,14 +32,19 @@ export function AiCaseAnalysis({ url, title = "AI analysis and action plan" }: {
     if (!reply.ok) return setState({ loading: false, error: reply.message });
     setState(reply.data.status === "OK" && reply.data.analysis ? { loading: false, result: reply.data.analysis } : { loading: false, fallback: reply.data.message || "Showing the rule-based result." });
   };
+  return { state, run };
+}
+export type CaseAnalysis = ReturnType<typeof useCaseAnalysis>;
+
+export function CaseAnalysisButton({ analysis: { state, run }, label = "Run AI analysis" }: { analysis: CaseAnalysis; label?: string }) {
+  return <Button variant="secondary" className="min-h-9 shrink-0 px-3 py-1" disabled={state.loading} loading={state.loading} onClick={run}>
+    {!state.loading && <Sparkles className="h-4 w-4 text-purple-700" aria-hidden="true" />}{state.result || state.fallback ? "Run again" : label}</Button>;
+}
+
+/** The AI's reply: summary, why this priority, risks, suggested order, missing information. Nothing until it has run. */
+export function CaseAnalysisResult({ analysis: { state } }: { analysis: CaseAnalysis }) {
   const { result } = state;
-  return <section className="my-4 rounded-xl border border-purple-200 bg-purple-50 p-3 text-sm sm:p-4" aria-labelledby="ai-case-title">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <div className="flex flex-wrap items-center gap-2"><h4 id="ai-case-title" className="text-base font-black text-purple-900">{title}</h4><Badge tone="purple">AI suggestion</Badge></div>
-      <Button variant="secondary" className="min-h-9 px-3 py-1" disabled={state.loading} loading={state.loading} onClick={run}>
-        {!state.loading && <Sparkles className="h-4 w-4" aria-hidden="true" />}{result || state.fallback ? "Run again" : "Run AI analysis"}</Button>
-    </div>
-    {!result && !state.fallback && !state.error && <p className="mt-1 text-slate-700">Get a plain-language summary, the risks, and a suggested order for the rule-based steps.</p>}
+  return <>
     {result && <div className="mt-2 space-y-2" aria-live="polite">
       <p className="text-slate-800">{result.summary}</p>
       {result.priorityExplanation && <div><p className="font-semibold">Why this priority</p><p className="text-slate-800">{result.priorityExplanation}</p></div>}
@@ -51,6 +56,20 @@ export function AiCaseAnalysis({ url, title = "AI analysis and action plan" }: {
     </div>}
     {state.fallback && <p role="status" className="mt-2 text-slate-700">{state.fallback}</p>}
     {state.error && <p role="alert" className="mt-2 text-red-800">{state.error}</p>}
+  </>;
+}
+
+/** AI explanation and suggested working order. The rule-based plan above stays the one that runs. */
+export function AiCaseAnalysis({ url, title = "AI analysis and action plan" }: { url: string; title?: string }) {
+  const analysis = useCaseAnalysis(url);
+  const { state } = analysis;
+  return <section className="my-4 rounded-xl border border-purple-200 bg-purple-50 p-3 text-sm sm:p-4" aria-labelledby="ai-case-title">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center gap-2"><h4 id="ai-case-title" className="text-base font-black text-purple-900">{title}</h4><Badge tone="purple">AI suggestion</Badge></div>
+      <CaseAnalysisButton analysis={analysis} />
+    </div>
+    {!state.result && !state.fallback && !state.error && <p className="mt-1 text-slate-700">Get a plain-language summary, the risks, and a suggested order for the rule-based steps.</p>}
+    <CaseAnalysisResult analysis={analysis} />
   </section>;
 }
 

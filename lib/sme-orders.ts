@@ -266,7 +266,7 @@ export function orderAnalysis(order: SavedOrder, now = new Date(), requested = f
     financialImpact: shippingProblem?.financialImpact ?? null,
     viableOptions: options.filter(({ suitability }) => suitability === "VERIFIED").map(({ quote }) => `${quote.courier} · ${quote.service}`),
     next: priority.next, approval: "Confirm any operational change before submission.",
-    executor: lifecycle.issues.length ? "Courier request workflow · mock provider when available" : "LogiWise seller approval and booking workflow",
+    executor: lifecycle.issues.length ? "Courier request workflow · demo courier when available" : "LogiWise seller approval and booking workflow",
     outcome: order.actions[0]?.detail ?? "Awaiting seller decision.",
     followUp: lifecycle.requests.some(({ state }) => state === "EXECUTION_PENDING") ? "Check the saved courier request before sending another." : "Refresh source evidence when the order, quotation or tracking changes.",
   };
@@ -755,7 +755,7 @@ export async function applyOrderAction(id: string, input: z.infer<typeof orderAc
       await tx.smeCourierRequest.create({ data: { orderId: id, key, reference, kind, evidence: {
         source: mockCarrier.source, trackingId: lifecycle.trackingId, issues: lifecycle.issues.filter((issue) => issue.kind === kind), requestedBy: actor,
       } } });
-      detail = `${courierRequestActions[kind]} · ${reference} · mock provider response pending.`;
+      detail = `${courierRequestActions[kind]} · ${reference} · waiting for the courier's reply.`;
       outcome = "EXECUTION_PENDING";
     }
     if (action === "REPORT_NOT_RECEIVED") {
@@ -785,7 +785,7 @@ export async function applyOrderAction(id: string, input: z.infer<typeof orderAc
       if (!request) return fail("Choose a courier request for this order.");
       if (request.state === "CONFIRMED") return { order: { ...order, analysis: orderAnalysis(order, now) }, options: undefined } as const;
       await tx.smeCourierRequest.update({ where: { id: request.id }, data: { state: "CONFIRMED" } });
-      detail = `Mock courier acknowledged ${request.reference}. Resolution remains subject to later evidence.`;
+      detail = `Courier acknowledged ${request.reference}. The problem is solved only when tracking confirms it.`;
       outcome = "SIMULATED_SUCCESS";
     }
     if (action === "VERIFY_BOOKING") {

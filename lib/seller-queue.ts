@@ -1,6 +1,7 @@
 import { courierRequestActions } from "./shipment-lifecycle";
 import { latestSellerDecision, type ConditionId } from "./sme-conditions";
 import { shippingCaseFor, shippingCases } from "./shipping-cases";
+import { customerUpdateState } from "./customer-communication";
 
 export type DecisionStatus = "Proposed" | "Accepted" | "Rejected" | "Replanning" | "Approved" | "On hold" | "Not required";
 export type ExecutionStatus = "Not Started" | "Submitted" | "Pending Confirmation" | "Confirmed" | "Failed";
@@ -53,7 +54,9 @@ function deliveryCase(order: QueueOrder): Case | undefined {
   const response = request?.state === "CONFIRMED" ? "Courier replied · check the result" : request ? "Waiting for the courier's reply" : "Courier not contacted yet";
   // Queue buttons follow the SME-D01..D07 case list; once a request is out, the step is checking the reply.
   const label = shippingCases[shippingCaseFor(issue.code) ?? "SME-D03"].label;
-  const ask = (action: string) => request ? request.state === "CONFIRMED" ? "Refresh tracking" : "Check courier reply" : shippingCaseFor(issue.code) ? label : action;
+  // Same order as the steps on the order page: ask the courier, tell the customer, then confirm it's solved.
+  const told = !order.actions || customerUpdateState(order.actions).done;
+  const ask = (action: string) => request ? request.state === "CONFIRMED" ? told ? "Refresh tracking" : "Tell the customer" : "Check courier reply" : shippingCaseFor(issue.code) ? label : action;
   const cases: Record<string, [ConditionId, string, string, string, string]> = {
     UNCONFIRMED_BOOKING: [12, waitingForBooking.issue, waitingForBooking.impact, waitingForBooking.feasibility, waitingForBooking.next],
     PICKUP_DELAY: [13, "Courier missed the pickup", "Parcel may leave late", response, ask("Ask for a new pickup time")],

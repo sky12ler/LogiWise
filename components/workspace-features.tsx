@@ -4,7 +4,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { featureRoute, features, getFeature, type WorkspaceFeature, type WorkspaceNavigation, type WorkspaceRole } from "@/lib/workspace-navigation";
 import { methodGroups } from "@/lib/recovery-methods";
 import { smeConditions } from "@/lib/sme-conditions";
-import { Badge, Button, Empty, focusSection } from "./ui";
+import { Badge, Button, Empty, FolderPanel, FolderTabs, focusSection, type FolderTab } from "./ui";
 
 export function useFeatureExample(role: WorkspaceRole, navigation: WorkspaceNavigation, resolve: (feature: WorkspaceFeature, signal: AbortSignal) => Promise<string>) {
   const inFlight = useRef<AbortController | null>(null);
@@ -49,17 +49,26 @@ export function useFeatureExample(role: WorkspaceRole, navigation: WorkspaceNavi
 type RecordChoice = { id: string; reference: string; summary: string };
 type ExampleControls = ReturnType<typeof useFeatureExample>;
 
-export function FeatureTabs({ role, route, navigate, booked }: { role: WorkspaceRole; booked?: boolean } & WorkspaceNavigation) {
-  return <div className="flex flex-wrap gap-2" aria-label={role === "SME" ? "Shipping decision features" : "Recovery methods"}>
-    <Button variant={route.feature ? "secondary" : "primary"} aria-pressed={!route.feature} onClick={() => navigate({ view: route.view })}>All {role === "SME" ? "features" : "recovery methods"}</Button>
-    {role === "SME" && features.filter((item) => item.role === role).map((item) => <Button key={item.id}
-      data-tour={item.tourTarget} variant={route.feature === item.id ? "primary" : "secondary"} aria-pressed={route.feature === item.id}
-      onClick={() => {
-        const record = item.orderScope === "booked" && !booked ? undefined : route.record;
-        navigate(featureRoute(item, record));
-        if (record) focusSection(item.target);
-      }}>{item.label}</Button>)}
-  </div>;
+/** The folder tabs for Shipping Decisions (SME: every feature) or Recovery Plans (Logistics: All, then the chosen method). */
+export function featureTabs({ role, route, navigate, booked }: { role: WorkspaceRole; booked?: boolean } & WorkspaceNavigation): FolderTab[] {
+  const all: FolderTab = { key: "all", label: `All ${role === "SME" ? "features" : "recovery methods"}`, active: !route.feature, onClick: () => navigate({ view: route.view }) };
+  if (role === "LOGISTICS") {
+    const chosen = getFeature(role, route.feature);
+    return chosen ? [all, { key: chosen.id, label: chosen.label, active: true, onClick: () => undefined }] : [all];
+  }
+  return [all, ...features.filter((item) => item.role === role).map((item): FolderTab => ({
+    key: item.id, label: item.label, tour: item.tourTarget, active: route.feature === item.id,
+    onClick: () => {
+      const record = item.orderScope === "booked" && !booked ? undefined : route.record;
+      navigate(featureRoute(item, record));
+      if (record) focusSection(item.target);
+    },
+  }))];
+}
+
+/** Folder tabs on their own (an order or incident is open, so its detail follows instead of a panel). */
+export function FeatureTabs(props: { role: WorkspaceRole; booked?: boolean } & WorkspaceNavigation) {
+  return <div className="border-b border-slate-200"><FolderTabs label={props.role === "SME" ? "Shipping decision features" : "Recovery methods"} tabs={featureTabs(props)} /></div>;
 }
 
 export function FeatureExplorer({ role, navigation, examples, choices, stats }: {
@@ -78,12 +87,15 @@ export function FeatureExplorer({ role, navigation, examples, choices, stats }: 
     setPicking(feature.id);
     focusSection("feature-record-picker");
   };
+  // Logistics with no method open: the method groups are the folder tabs (All, then each group).
+  const tabs: FolderTab[] = role === "LOGISTICS" && !selected
+    ? [{ key: "all", label: "All recovery methods", active: !group, onClick: () => setGroup("") },
+      ...methodGroups.map((item): FolderTab => ({ key: item, label: item, active: group === item, onClick: () => setGroup(item) }))]
+    : featureTabs({ role, ...navigation });
   return <div className="space-y-4">
-    <FeatureTabs role={role} {...navigation} />
-    {role === "LOGISTICS" && !selected && <div className="flex flex-wrap gap-2" aria-label="Filter recovery methods">
-      <Button variant={!group ? "primary" : "secondary"} aria-pressed={!group} onClick={() => setGroup("")}>All</Button>
-      {methodGroups.map((item) => <Button key={item} variant={group === item ? "primary" : "secondary"} aria-pressed={group === item} onClick={() => setGroup(item)}>{item}</Button>)}
-    </div>}
+    <div>
+    <FolderTabs label={role === "SME" ? "Shipping decision features" : "Recovery methods"} tabs={tabs} />
+    <FolderPanel>
     <div className={selected ? "" : "grid gap-3 sm:grid-cols-2 xl:grid-cols-3"}>
       {visible.map((feature) => {
         const Icon = feature.icon;
@@ -95,8 +107,8 @@ export function FeatureExplorer({ role, navigation, examples, choices, stats }: 
               {feature.group && <Badge>{feature.group}</Badge>}
             </div>
           </div>
+          {/* One description per card; the second line (outcome) repeated it in other words. */}
           <p className="text-sm text-slate-700">{feature.description}</p>
-          <p className="text-sm text-slate-600">{feature.outcome}</p>
           {feature.situations && <div className="space-y-1">
             <p className="text-xs font-bold uppercase tracking-wide text-slate-600">Handles these situations</p>
             <ul className="flex flex-wrap gap-1" aria-label={`Situations handled by ${feature.label}`}>{feature.situations.map((id) => <li key={id} className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-700">{smeConditions[id as keyof typeof smeConditions]?.title ?? `Situation ${id}`}</li>)}</ul>
@@ -106,16 +118,19 @@ export function FeatureExplorer({ role, navigation, examples, choices, stats }: 
             <ul className="flex flex-wrap gap-1" aria-label={`Incident types that use ${feature.label}`}>{feature.categories.map((item) => <li key={item} className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-700">{item}</li>)}</ul>
           </div>}
           {count && <p className="text-sm"><b className="tabular-nums">{count.canUse}</b> open case{count.canUse === 1 ? "" : "s"} can use this · <b className="tabular-nums">{count.chose}</b> already chose it</p>}
-          <div className="mt-auto flex flex-wrap gap-2">
-            {feature.fixture && <Button data-tour={`example-${feature.id}`} disabled={Boolean(examples.progress && !examples.progress.error)} onClick={() => examples.launch(feature)}>
+          {/* Two buttons side by side in every card, the same in both workspaces. */}
+          <div className="mt-auto grid grid-cols-2 gap-2">
+            {feature.fixture && <Button data-tour={`example-${feature.id}`} className="w-full px-3" disabled={Boolean(examples.progress && !examples.progress.error)} onClick={() => examples.launch(feature)}>
               {progress && !progress.error ? "Opening example…" : progress?.error ? "Retry Example" : "Try Example"}
             </Button>}
-            <Button variant="secondary" onClick={() => choose(feature)}>{count ? `View cases (${count.canUse})` : `Use Existing ${noun}`}</Button>
+            <Button variant="secondary" className={`w-full px-3 ${feature.fixture ? "" : "col-span-2"}`} onClick={() => choose(feature)}>{count ? `View cases (${count.canUse})` : `Choose ${noun.toLowerCase()}`}</Button>
           </div>
           {progress?.error && <p role="alert" className="text-sm font-semibold text-red-800">{progress.error}</p>}
           {progress && !progress.error && <p role="status" className="text-sm text-slate-600">Finding the saved example and loading its analysis.</p>}
         </section>;
       })}
+    </div>
+    </FolderPanel>
     </div>
     {selected && picking === selected.id && <section id="feature-record-picker" tabIndex={-1} className="decision-anchor card p-4">
       <h3 className="font-black">{stats ? `Open cases that can use ${selected.label}` : `Choose a matching ${noun.toLowerCase()}`}</h3>
@@ -132,7 +147,10 @@ export function FeatureExplorer({ role, navigation, examples, choices, stats }: 
 export function FilterChips({ label, value, options, choose }: {
   label: string; value: string; options: Array<[string, string, number]>; choose: (filter: string) => void;
 }) {
-  return <div className="flex flex-wrap gap-2" aria-label={label}>
-    {options.map(([filter, title, count]) => <Button key={filter} variant={filter === value ? "primary" : "secondary"} aria-pressed={filter === value} onClick={() => choose(filter)}>{title} <span className="tabular-nums">{count}</span></Button>)}
+  return <div className="no-scrollbar flex gap-2 overflow-x-auto sm:flex-wrap sm:overflow-visible" aria-label={label}>
+    {/* Compact so a full set fits on one line; a filter with nothing in it is greyed out (still clickable).
+        On a phone the chips stay on one line and scroll sideways instead of wrapping into four rows. */}
+    {options.map(([filter, title, count]) => <Button key={filter} variant={filter === value ? "primary" : "secondary"} aria-pressed={filter === value} onClick={() => choose(filter)}
+      className={`min-h-10 shrink-0 whitespace-nowrap px-3 py-1.5 text-sm ${count === 0 && filter !== value ? "text-slate-400 shadow-none" : ""}`}>{title} <span className="tabular-nums">{count}</span></Button>)}
   </div>;
 }

@@ -8,7 +8,9 @@ import type { OrderAnalysis } from "@/lib/sme-orders";
 import type { QueueRow } from "@/lib/seller-queue";
 import { askCourier, shippingCaseFor, shippingCases, type ShippingCaseId } from "@/lib/shipping-cases";
 import { latestSellerDecision, smeConditions, sellerDecisionDetail, type SellerChoice } from "@/lib/sme-conditions";
-import { formatDate } from "@/lib/utils";
+import { formatDate, formatDay } from "@/lib/utils";
+/** "1 day", "2 days": the noun in singular or plural to match the count. */
+const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 import { customerUpdateState } from "@/lib/customer-communication";
 import { EvidenceFields } from "./shipping-output";
 import { smeAuditEntries, type AuditEntry } from "@/lib/audit-trail";
@@ -218,7 +220,7 @@ export function NextStep({ order, row, busy, act, openEditor, openCompare, chose
       : condition === 5 ? [{ title: "Choose and book a courier", body: choose }, afterChoose]
       : condition === 6 ? [{ title: "Book a courier that can take it", body: choose }, afterChoose]
       : condition === 7 && !recommended ? [{ title: overridden ? "You chose a later courier: agree a new date with the customer" : "No courier arrives in time: agree a new date with the customer", body: <div className="space-y-3">
-          <p>{overridden ? "You kept a courier that can't" : "None of the couriers can"} deliver by <b>{analysis.business.promise.date || "the promised date"}</b>{analysis.business.promise.latest && <>. With {order.courier || "the current courier"} it arrives by <b>{analysis.business.promise.latest}</b></>}. Ask the customer if a later date is OK.</p>
+          <p>{overridden ? "You kept a courier that can't" : "None of the couriers can"} deliver by <b>{formatDay(analysis.business.promise.date) || "the promised date"}</b>{analysis.business.promise.latest && <>. With {order.courier || "the current courier"} it arrives by <b>{analysis.business.promise.latest}</b></>}. Ask the customer if a later date is OK.</p>
           <div className="flex flex-wrap gap-2">{customerUpdate}<Button variant="secondary" disabled={disabled} onClick={openCompare}><Truck className="h-4 w-4" aria-hidden="true" />See all couriers</Button></div>
           <div className="flex flex-wrap items-end gap-2 rounded-xl bg-orange-50 p-3">
             <label><span className="label">{marketplace ? "New date you want to request" : "New date the customer agreed to"}</span>
@@ -236,12 +238,12 @@ export function NextStep({ order, row, busy, act, openEditor, openCompare, chose
         later("We work out your profit again", "Your profit is recalculated as soon as you save."), bookLater]
       : [{ title: switching ? "Confirm your courier" : "Check and book", body: choose },
         later("Courier confirms the booking", "In the demo this takes a few seconds."), later("Hand over the parcel", "Tracking appears here after pickup.")];
-    return <section id="seller-recommendation" tabIndex={-1} data-tour="seller-recommendation" aria-labelledby="next-step-title" className="decision-anchor my-4 space-y-4 rounded-2xl border-2 border-brand-500 bg-surface p-4 shadow-sm sm:p-5">
+    return <section id="seller-recommendation" tabIndex={-1} data-tour="seller-recommendation" aria-labelledby="next-step-title" className="decision-anchor my-4 space-y-4 rounded-xl border-2 border-brand-500 bg-surface p-4 shadow-sm sm:p-5">
       <Journey phase={0} />
       <div>
         <p className="text-xs font-black uppercase tracking-wider text-brand-600">Your next step</p>
         <h4 id="next-step-title" className="mt-1 text-xl font-black">{condition ? headlines[condition] : row.issue}</h4>
-        <p className="mt-1 text-slate-700">{condition === 7 ? `Customer was promised ${analysis.business.promise.date || "a date that is not recorded"}, but ${order.courier || "the current courier"} arrives ${analysis.business.promise.latest ? `by ${analysis.business.promise.latest}` : "later"}.` : row.impact + "."}</p>
+        <p className="mt-1 text-slate-700">{condition === 7 ? `Customer was promised ${formatDay(analysis.business.promise.date) || "a date that is not recorded"}, but ${order.courier || "the current courier"} arrives ${analysis.business.promise.latest ? `by ${analysis.business.promise.latest}` : "later"}.` : row.impact + "."}</p>
       </div>
 
       {order.held ? <div className="rounded-xl bg-slate-50 p-3 text-sm"><p><b>This order is on hold.</b> Nothing will be booked until you resume it.</p>
@@ -330,18 +332,27 @@ export function NextStep({ order, row, busy, act, openEditor, openCompare, chose
           : order.customerDraft ? "Draft not sent yet. Open it, send it, then click Done in the draft." : "Write the customer a short update, send it, then click Done in the draft."}</p>
         <div className="flex flex-wrap gap-2">{customerUpdate}</div>
       </div> },
-    { title: caseId === "SME-D07" ? "Record the verified result" : "Confirm it's solved", done: delivered, log: logFor((entry) => (entry.action ?? "").startsWith("SCAN_")), body: <div className="space-y-2">
-      <p>{latest ? `Latest update: ${latest.description}` : "No tracking update yet."}</p>
+    // The courier scans are already in "What's been done" and the latest one in "What we know", so this step lists none of them.
+    { title: caseId === "SME-D07" ? "Record the verified result" : "Confirm it's solved", done: delivered, log: [], body: <div className="space-y-2">
+      {!latest && <p>No tracking update yet.</p>}
       {answered ? <p className="text-slate-700">The courier replied. Refresh tracking to get the result.</p> : <p className="text-slate-600">Refresh after the courier replies.</p>}
       {lifecycle.simulated && <Button variant="secondary" disabled={disabled} onClick={refresh}>Refresh tracking</Button>}</div> },
   ] : [];
-  return <section id="seller-operations" tabIndex={-1} aria-labelledby="next-step-title" className={`decision-anchor my-4 space-y-4 rounded-2xl border-2 bg-surface p-4 shadow-sm sm:p-5 ${incident || pendingBooking ? "border-brand-500" : "border-emerald-500"}`}>
+  return <section id="seller-operations" tabIndex={-1} aria-labelledby="next-step-title" className={`decision-anchor my-4 space-y-4 rounded-xl border-2 bg-surface p-4 shadow-sm sm:p-5 ${incident || pendingBooking ? "border-brand-500" : "border-emerald-500"}`}>
     <Journey phase={journey} />
     <div>
       <p className={`text-xs font-black uppercase tracking-wider ${incident || pendingBooking ? "text-brand-600" : "text-emerald-700"}`}>{incident ? "Problem to solve" : pendingBooking ? "Your next step" : "Shipment status"}{caseId && <span className="ml-2 font-bold normal-case tracking-normal text-slate-500">Case {caseId}</span>}</p>
       <h4 id="next-step-title" className="mt-1 text-xl font-black">{issue ? problemHeadlines[issue.code] ?? issue.title : delivered ? "Delivered" : "On its way"}</h4>
-      <p className="mt-1 text-slate-700">{[lifecycle.expectedDelivery && `Expected ${formatDate(lifecycle.expectedDelivery)}`, analysis.business.promise.date && `promised ${analysis.business.promise.date}`, lifecycle.trackingId && `tracking ${lifecycle.trackingId}`].filter(Boolean).join(" · ") || "Tracking details will appear once the courier confirms."}</p>
-      {incident && <p className="mt-1 text-sm text-slate-600">{issue.impact}</p>}
+      {/* Each fact gets its own small label and a divider, so the line can be scanned. The impact sentence is left out:
+          the AI analysis above and "What we know" below already say it. */}
+      {((facts) => facts.length
+        ? <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:flex sm:flex-wrap sm:gap-x-0">{facts.map(([term, value]) => <div key={term} className="min-w-0 last:col-span-2 sm:border-l sm:border-slate-200 sm:px-3 sm:first:border-l-0 sm:first:pl-0">
+            <dt className="text-xs font-semibold text-slate-500">{term}</dt><dd className="font-semibold text-navy-950 [overflow-wrap:anywhere]">{value}</dd></div>)}</dl>
+        : <p className="mt-1 text-slate-700">Tracking details will appear once the courier confirms.</p>)(([
+        // Expected and promised dates are listed once, in "What we know" (case orders) or here (other booked orders).
+        ...(caseId ? [] : [["Expected", lifecycle.expectedDelivery && formatDate(lifecycle.expectedDelivery)], ["Promised", formatDay(analysis.business.promise.date)]]),
+        ["Tracking", lifecycle.trackingId],
+      ] as [string, string | null | undefined][]).filter((fact): fact is [string, string] => Boolean(fact[1])))}
     </div>
     {caseId && <CaseEvidence caseId={caseId} order={order} lifecycle={lifecycle} promise={analysis.business.promise.date} now={now} />}
     {pendingBooking && <div className="space-y-2 text-sm">
@@ -405,11 +416,11 @@ function CaseEvidence({ caseId, order, lifecycle, promise, now }: { caseId: Ship
     ["Pickup was due", lifecycle.pickupBy ? formatDate(lifecycle.pickupBy) : "Not recorded"], ["Now", formatDate(new Date(now).toISOString())],
     ["Latest scan", latest ? latest.description : "No scan: parcel still with you"], ["Courier", order.courier ?? "Not set"],
     ["New pickup possible?", has("pickup-window") ? "Yes, you can request one" : "Ask the courier"], ["Drop-off at a branch?", has("drop-off") ? "Ask the courier" : "Not offered"],
-    ["Delivery promise", late !== null && late > 0 ? <span className="text-red-700">At risk: expected {late} day(s) after the promise</span> : "Still on time if collected today"],
+    ["Delivery promise", late !== null && late > 0 ? <span className="text-red-700">At risk: expected {plural(late, "day")} after the promise</span> : "Still on time if collected today"],
   ] : caseId === "SME-D03" ? [
     ["Latest courier update", latest?.description ?? "None"], ["Last scan", scan ? `${formatDate(scan.occurredAt)} (${ago(hoursAgo(scan.occurredAt, now))})` : "None"],
-    ["Expected delivery", lifecycle.expectedDelivery ? formatDate(lifecycle.expectedDelivery) : "Not confirmed"], ["Promised to customer", promise ?? "Not recorded"],
-    ["Impact", late !== null && late > 0 ? <span className="text-red-700">About {late} day(s) late for {order.recipient || "the customer"}</span> : "Delay reported, new date not confirmed"],
+    ["Expected delivery", lifecycle.expectedDelivery ? formatDate(lifecycle.expectedDelivery) : "Not confirmed"], ["Promised to customer", formatDay(promise) ?? "Not recorded"],
+    ["Impact", late !== null && late > 0 ? <span className="text-red-700">About {plural(late, "day")} late for {order.recipient || "the customer"}</span> : "Delay reported, new date not confirmed"],
   ] : caseId === "SME-D04" ? [
     ["Last confirmed scan", scan ? `${scan.description} · ${formatDate(scan.occurredAt)}` : "None"], ["Time since update", ago(hoursAgo(scan?.occurredAt, now)) ?? "Unknown"],
     ["Courier", order.courier ?? "Not set"], ["Tracking ID", lifecycle.trackingId ?? "None"],
@@ -430,9 +441,11 @@ function CaseEvidence({ caseId, order, lifecycle, promise, now }: { caseId: Ship
     ["Proof of delivery", pod?.state === "CONFIRMED" ? "Courier replied: refresh tracking to see it" : pod ? "Requested, waiting" : <span className="text-red-700">Not checked yet</span>],
     ["Delivery address", [order.destination, order.postcode].filter(Boolean).join(", ") || "Not recorded"],
   ];
-  return <div className="rounded-xl border border-slate-200 p-3 text-sm">
+  return <div className="rounded-xl border-2 border-slate-300 p-3 text-sm">
     <p className="font-bold">What we know</p>
-    <dl className="mt-1 grid gap-x-4 gap-y-1 sm:grid-cols-2">{rows.map(([term, value]) => <div key={term}><dt className="text-slate-600">{term}</dt><dd className="font-semibold">{value}</dd></div>)}</dl>
+    {/* Each fact sits in its own tile, with a small label above the value, so one fact's text can't be read as part of the next. */}
+    <dl className="mt-2 grid gap-2 sm:grid-cols-2">{rows.map(([term, value]) => <div key={term} className="min-w-0 rounded-lg bg-slate-50 px-3 py-2.5">
+      <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{term}</dt><dd className="mt-1 break-words font-semibold leading-snug">{value}</dd></div>)}</dl>
   </div>;
 }
 
@@ -456,7 +469,7 @@ function FlowSteps({ steps, showAll = false }: { steps: FlowStep[]; showAll?: bo
   return <ol className="space-y-2" aria-label="Steps to fix this">{steps.map((step, index) => {
     const current = index === active;
     const open = !step.done && step.body && (current || showAll);
-    return <li key={step.title} aria-current={current ? "step" : undefined} className={`rounded-xl border p-3 ${current ? "border-brand-500" : "border-slate-200 bg-slate-50"}`}>
+    return <li key={step.title} aria-current={current ? "step" : undefined} className={`rounded-xl border-2 p-3 ${current ? "border-brand-500" : "border-slate-300 bg-slate-50"}`}>
       <div className="flex items-center gap-2">{step.done ? <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" aria-hidden="true" />
         : <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-xs font-black ${current ? "bg-brand-600 text-white" : "bg-slate-200"}`}>{index + 1}</span>}
         <b className={!current && !step.done ? "text-slate-600" : undefined}>{step.title}</b>{step.done && <span className="sr-only">done</span>}</div>
@@ -482,7 +495,7 @@ function PlanFacts({ plan }: { plan: Plan }) {
 }
 
 function ConfirmPanel({ plan, busy, budget, confirm, back }: { plan: Plan; busy: boolean; budget: boolean; confirm: () => void; back: () => void }) {
-  return <div className="space-y-3 rounded-xl border border-brand-500 bg-orange-50 p-4" role="group" aria-labelledby="confirm-title">
+  return <div className="space-y-3 rounded-xl border-2 border-brand-500 bg-orange-50 p-4" role="group" aria-labelledby="confirm-title">
     <h5 id="confirm-title" className="font-black">Check and confirm</h5>
     <p className="text-lg font-black">{plan.name}</p>
     <PlanFacts plan={plan} />
@@ -494,7 +507,7 @@ function ConfirmPanel({ plan, busy, budget, confirm, back }: { plan: Plan; busy:
 function OtherChoices({ busy, reason, setReason, keepLabel, keep, hold }: {
   busy: boolean; reason: string; setReason: (value: string) => void; keepLabel: string; keep: (why: string) => void; hold: () => void;
 }) {
-  return <div className="space-y-3 rounded-xl border border-slate-200 p-3 text-sm">
+  return <div className="space-y-3 rounded-xl border-2 border-slate-300 p-3 text-sm">
     <div><p className="font-bold">{keepLabel}</p><p className="text-slate-600">Tell us why so the decision is on record. The order stays on your attention list.</p>
       <div className="mt-2 flex flex-wrap gap-2">{quickReasons.map((text) => <Button key={text} variant={reason === text ? "primary" : "secondary"} className="min-h-9 px-3 py-1" onClick={() => setReason(text)}>{text}</Button>)}</div>
       <input className="field mt-2" placeholder="Or write your own reason" value={quickReasons.includes(reason) ? "" : reason} maxLength={300} onChange={(event) => setReason(event.target.value)} />
@@ -518,13 +531,15 @@ function AiIdeas({ orderId, condition }: { orderId: string; condition: number })
       setState({ loading: false, error: "Couldn't reach the assistant. Try again." });
     }
   };
-  return <div className="rounded-xl border border-purple-200 bg-purple-50 p-3 text-sm">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <p className="font-bold text-purple-900">Not sure what to do? Get ideas from AI.</p>
-      <Button variant="secondary" className="min-h-9 px-3 py-1" disabled={state.loading} loading={state.loading} onClick={ask}>
-        {!state.loading && <Sparkles className="h-4 w-4" aria-hidden="true" />}{state.answer ? "Ask again" : "Ask AI for ideas"}</Button>
+  // A small line like "Courier not helping?", not a big purple box: the AI analysis box at the top is the main AI entry.
+  // The purple box appears only once there is an answer.
+  return <div className="text-sm">
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="text-slate-600">Not sure what to do?</span>
+      <Button variant="ghost" disabled={state.loading} loading={state.loading} onClick={ask}>
+        {!state.loading && <Sparkles className="h-4 w-4 text-purple-700" aria-hidden="true" />}{state.answer ? "Ask AI again" : "Ask AI for ideas"}</Button>
     </div>
-    {state.answer && <div className="mt-2" aria-live="polite">
+    {state.answer && <div className="mt-2 rounded-xl border border-purple-200 bg-purple-50 p-3" aria-live="polite">
       <p className="whitespace-pre-line text-slate-800">{state.answer}</p>
       <p className="mt-1 text-xs text-slate-500">{state.live ? "Suggested by AI from this order's details. Check before acting: nothing has been done yet." : "Built-in suggestions (live AI is off). Nothing has been done yet."}</p>
     </div>}

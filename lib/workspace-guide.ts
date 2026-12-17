@@ -28,19 +28,19 @@ export const guideSteps: Record<GuideRole, GuideStep[]> = {
     { title: "Try Load transfer & split", target: "example-load-transfer", related: "logistics-plan", sample: true, text: "Try Example opens a synthetic vehicle breakdown whose load must be transferred, with its linked evidence. You can retry the example or the operational evidence if it fails to load." },
     { title: "Understand the recovery strategy", target: "logistics-plan", related: "logistics-assessment", sample: true, text: "Each recovery option for this category and root cause is checked individually. Select one to expand its actions, feasibility, approval requirements and the Approve, Reject, Replan and Hold / Escalate controls." },
     { title: "Review specific resources", target: "logistics-resources", related: "logistics-feasibility", sample: true, text: "Review the feasibility checklist (Eligible, Ineligible or Requires Verification), the driver and route comparison and why other candidates were rejected. Eligibility depends on current evidence." },
-    { title: "Approve and monitor", target: "logistics-actions", related: "logistics-communication", sample: true, text: "Approve Selected Plan inside the chosen option; the server re-checks feasibility and approval never starts work. Reject records a reason and keeps the incident open; Replan creates a new plan version and keeps executed steps. Each execution step is revalidated and blocked if the approved resource is no longer eligible." },
+    { title: "Approve and monitor", target: "logistics-actions", related: "logistics-communication", sample: true, text: "Approve selected plan inside the chosen option; the server re-checks feasibility and approval never starts work. Reject records a reason and keeps the incident open; Replan creates a new plan version and keeps executed steps. Each execution step is revalidated and blocked if the approved resource is no longer eligible." },
   ],
 };
 
 type Topic = [title: string, description: string, feature?: string];
 export const helpTopics: { category: string; topics: Topic[] }[] = [
   { category: "Getting Started", topics: [
-    ["Choose your role", "Choose SME for orders, delivery commitments and contribution. Choose Logistics for incident priority, fleet evidence and recovery. Use Switch Role to return to role selection."],
-    ["Explore Features and Recovery Methods", "Open Shipping Decisions or Recovery Plans from the menu. Use Existing Order or View cases lets you select a matching record. Try Example creates or reuses one matching synthetic record."],
-    ["Understand demo mode", "Demo sources use synthetic records. An approved mock operation may record a result in LogiWise. A live operation requires a configured authorised provider and provider confirmation."],
+    ["Choose your role", "Choose SME for orders, delivery commitments and contribution. Choose Logistics for incident priority, fleet evidence and recovery. Click the role button at the top right to return to role selection."],
+    ["Explore Features and Recovery Methods", "Open Shipping Decisions or Recovery Plans from the menu. Choose order or View cases lets you select a matching record. Try Example creates or reuses one matching synthetic record."],
+    ["Understand demo mode", "Demo sources use synthetic records. An approved demo operation records a simulated result in LogiWise. A live operation requires a configured authorised provider and provider confirmation."],
   ] },
   { category: "SME", topics: [
-    ["Import existing orders", "Open Orders & Attention. Add a Quick order, sync existing demo orders or preview an order CSV or quotation PDF before importing. Existing booking evidence stays with the order."],
+    ["Import existing orders", "Open Orders & Attention. Use Add / Import to add a quick order, sync existing demo orders or preview an order CSV or quotation PDF before importing. Existing booking evidence stays with the order."],
     ["Orders needing attention", "Use Needs Attention, Promise Risk, Profit Risk or Requires Review in Orders & Attention. Select an order to review its decision and documented risks."],
     ...features.filter(({ role }) => role === "SME").map(({ label, description, id }): Topic => [label, description, id]),
     ["Booking and tracking", "Open Shipments & Tracking to review bookings, provider confirmation, tracking exceptions and request history. Investigate pending confirmations before requesting any new action."],

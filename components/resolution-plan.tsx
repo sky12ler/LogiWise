@@ -91,6 +91,8 @@ export function ExecutionSteps({ incident, busy, onAction, detailed }: {
     {unavailable && !closed && detailed?.feasibility.state !== "REVALIDATION_REQUIRED" && <div className="rounded-xl bg-orange-50 p-3 text-sm"><p className="font-semibold">No supported option for {next?.label.toLowerCase()}.</p><Button className="mt-2" variant="secondary" disabled={busy || incident.status === "ESCALATED"} onClick={() => onAction("ESCALATE", "No compatible option in the verified demo dataset. Dispatcher review requested.", true)}>Escalate to dispatcher</Button></div>}
     <StepTimeline rows={rows} incident={incident} />
     <ol className="space-y-2">{rows.filter(({ enabled }) => enabled).map(({ step, done, enabled }) => {
+      // An optional step that is open alongside the main current step (e.g. the customer update) folds to one line until opened.
+      const folded = Boolean(step.optional) && rows.some((row) => row.enabled && !row.step.optional);
       const approvedTarget = ["REASSIGN_DRIVER", "ALLOCATE_CAPACITY"].includes(step.id) ? selection?.driverId ?? undefined
         : step.id === "REROUTE" ? selection?.routeId ?? undefined : step.id === "SPLIT_LOAD" ? detailed?.candidates.partial[0]?.driverId : undefined;
       const fixedTarget = approvedTarget ? approvedTarget : step.id === "PRIORITISE_HUB_QUEUE" ? detailed?.recommended.hubQueue?.destinationQueue
@@ -121,7 +123,7 @@ export function ExecutionSteps({ incident, busy, onAction, detailed }: {
         {recorded && <p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-600">{recorded.details.replace(/^v\d+:[^\n]+\n/, "")}</p>}
         {failed && <p className="mt-1 text-sm text-red-800">{failed.details}</p>}
         {step.mode === "draft" && <p className="mt-1 text-sm text-slate-600">Send email here, or use the Customer Response Draft for WhatsApp · {draft?.approvalState === "APPROVED" ? "Approved draft" : "Pending draft"}</p>}
-        {enabled && <div className="mt-3">
+        {enabled && <Fold folded={folded} label={step.mode === "draft" ? "Open the customer update" : "Open this optional step"}><div className="mt-3">
           {(step.id === "REASSIGN_DRIVER" || step.id === "REROUTE") && !approvedTarget ? <>
             <p className="mb-2 text-sm"><b>Affected demo shipments:</b> {fleet?.shipments.map(({ trackingId }) => trackingId).join(", ")} · {fleet?.requiredKg} kg</p>
             <label className="label" htmlFor={`step-${step.id}`}>{step.id === "REASSIGN_DRIVER" ? "Eligible driver" : "Compatible route"}</label>
@@ -147,10 +149,14 @@ export function ExecutionSteps({ incident, busy, onAction, detailed }: {
           {!answers && step.mode !== "draft" && <Button className="mt-2" variant={firstWork ? "primary" : "secondary"} disabled={busy || !demoValue.trim() || !applicableTarget} onClick={() => onAction(step.id, demoValue, true)}>
             {firstWork ? "Start work · " : ""}{step.mode === "demo" ? "Run via demo adapter" : "Record step"}
           </Button>}
-        </div>}
+        </div></Fold>}
       </li>;
     })}</ol>
   </div>;
+}
+
+function Fold({ folded, label, children }: { folded: boolean; label: string; children: ReactNode }) {
+  return folded ? <details className="mt-2"><summary className="cursor-pointer text-sm font-semibold text-brand-600">{label}</summary>{children}</details> : <>{children}</>;
 }
 
 type Running = "generate" | "approve" | "send";
@@ -198,7 +204,7 @@ function DraftStepActions({ incident, stepId, message, busy, onAction, reset }: 
       start("send", async () => {
         await onAction("DRAFT_MESSAGE", message);
         requestGmailSignIn();
-        setStatus({ message: "Draft saved. Sign in with Gmail, then click Send email again." });
+        setStatus({ message: "Draft saved. Connect Gmail, then click Send email again." });
       });
       return;
     }
@@ -250,17 +256,19 @@ function StepTimeline({ rows, incident }: { rows: StepRow[]; incident: PlanIncid
   const doneCount = required.filter(({ done }) => done).length;
   return <section aria-label="Execution steps" className="rounded-xl border border-slate-200 p-3">
     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-      <p className="text-sm font-black">{doneCount} of {required.length} steps done</p>
+      {/* Optional steps don't count towards progress, so say so next to the count. */}
+      <p className="text-sm font-black">{doneCount} of {required.length} required steps done{rows.length > required.length && <span className="ml-1 font-semibold text-slate-500">· {rows.length - required.length} optional</span>}</p>
       <div className="h-2 w-40 max-w-full rounded-full bg-slate-200" role="progressbar" aria-valuemin={0} aria-valuemax={required.length} aria-valuenow={doneCount} aria-label="Execution progress">
         <div className="h-2 rounded-full bg-emerald-600" style={{ width: `${required.length ? (doneCount / required.length) * 100 : 0}%` }} />
       </div>
     </div>
     <ol className="space-y-0">{rows.map(({ step, done, enabled }, index) => {
       const recorded = done ? incident.actions.find(({ actionType }) => actionType === step.id) : undefined;
-      const state = done ? "done" : enabled ? "now" : "next";
+      // Only a required step is "Now"; an optional step that can run is "Available", so there is one clear next step.
+      const state = done ? "done" : enabled ? step.optional ? "available" : "now" : "next";
       return <li key={step.id} className="relative flex gap-3 pb-3 last:pb-0" aria-current={state === "now" ? "step" : undefined}>
         {index < rows.length - 1 && <span aria-hidden="true" className={`absolute left-[11px] top-6 h-[calc(100%-1.25rem)] w-0.5 ${done ? "bg-emerald-600" : "bg-slate-200"}`} />}
-        <span aria-hidden="true" className={`z-10 grid h-6 w-6 shrink-0 place-items-center rounded-full text-xs font-black ${state === "done" ? "bg-emerald-600 text-white" : state === "now" ? "bg-brand-500 text-white ring-4 ring-orange-100" : "border-2 border-slate-300 bg-surface text-slate-500"}`}>
+        <span aria-hidden="true" className={`z-10 grid h-6 w-6 shrink-0 place-items-center rounded-full text-xs font-black ${state === "done" ? "bg-emerald-600 text-white" : state === "now" ? "bg-brand-500 text-white ring-4 ring-orange-100" : state === "available" ? "border-2 border-brand-500 bg-surface text-brand-600" : "border-2 border-slate-300 bg-surface text-slate-500"}`}>
           {state === "done" ? "✓" : index + 1}
         </span>
         <div className="min-w-0 flex-1">
@@ -268,6 +276,7 @@ function StepTimeline({ rows, incident }: { rows: StepRow[]; incident: PlanIncid
             {step.label}
             <span className="ml-2 text-xs font-semibold text-slate-500">{phaseLabels[step.phase] ?? step.phase}{step.optional ? " · optional" : ""}{step.mode === "demo" ? " · demo system" : ""}</span>
             {state === "now" && <span className="ml-2 rounded bg-orange-100 px-1.5 py-0.5 text-xs font-bold text-orange-800">Now</span>}
+            {state === "available" && <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-xs font-bold text-slate-700">Available</span>}
           </p>
           {recorded && <p className="line-clamp-2 break-words text-sm text-slate-600" title={stripVersion(recorded.details)}>{stripVersion(recorded.details)}</p>}
         </div>

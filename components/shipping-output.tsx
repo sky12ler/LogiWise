@@ -68,7 +68,6 @@ export function CourierComparison({ rows, mode }: { rows: Row[]; mode?: "order" 
   const title = mode === "history" ? "Saved comparison quotations" : "Courier Comparison & Risks";
   return <section className="comparison-section min-w-0 space-y-2 rounded-xl border border-slate-200 bg-surface p-3" aria-label={title}>
     <h4 data-tour={mode === "order" ? "seller-comparison" : undefined} className="font-black">{title}</h4>
-    {mode === "history" && <p className="text-sm text-slate-600">Prices, suitability and risks as recorded at the time of comparison.</p>}
     {rows.length ? <table role="table" className="adaptive-comparison w-full text-left text-sm">
       <thead role="rowgroup"><tr role="row">{columns.map((heading) => <th key={heading} scope="col" role="columnheader" className="px-2 py-2">{heading}</th>)}</tr></thead>
       <tbody role="rowgroup">{rows.map((row) => {

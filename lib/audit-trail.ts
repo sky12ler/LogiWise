@@ -54,6 +54,18 @@ const smeEvents: Record<string, [string, string]> = {
 
 const mockActions = new Set(["CONFIRM_BOOKING", "CHECK_COURIER_REQUEST", "REFRESH_TRACKING"]);
 
+// Order import details are stored as codes ("LIFECYCLE_DEMO · ATTENTION_REQUIRED"); say them in words.
+const importWords: Record<string, string> = {
+  DEMO_API: "Demo shop", BUSINESS_DEMO: "Demo order", RISK_DEMO: "Demo order", TRADEOFF_DEMO: "Demo order", LIFECYCLE_DEMO: "Demo shipping case",
+  SOURCE_DEMO: "Demo order", SAMPLE: "Sample order", CSV: "CSV upload", MANUAL: "Entered by hand",
+  ATTENTION_REQUIRED: "needs attention", REQUIRES_REVIEW: "needs review", READY_FOR_DISPATCH_REVIEW: "ready to ship",
+};
+const importDetail = (detail: string) => detail.split(" · ").map((part) => importWords[part] ?? part.toLowerCase().replaceAll("_", " ")).join(" · ");
+/** Records saved before the wording change still say "mock"; the screen says "demo" or just "courier". */
+export const plainWording = (text: string) => text.replace(/mock provider response pending/gi, "waiting for the courier's reply")
+  .replace(/\bMock courier acknowledged\b/g, "Courier acknowledged").replace(/Resolution remains subject to later evidence\./g, "The problem is solved only when tracking confirms it.")
+  .replace(/\bMock carrier\b/g, "Courier").replace(/\bmock carrier\b/g, "courier");
+
 export function resultOf(outcome: string, action = ""): [string, AuditResultTone] {
   if (action === "BOOK") return ["Pending confirmation", "orange"];
   if (action === "CONFIRM_BOOKING" && outcome === "SIMULATED_SUCCESS") return ["Confirmed", "green"];
@@ -63,7 +75,7 @@ export function resultOf(outcome: string, action = ""): [string, AuditResultTone
   if (action === "SEND_GMAIL" && outcome === "API_ACCEPTED") return ["Sent via Gmail", "green"];
   if (action === "SEND_GMAIL" && outcome === "UNKNOWN") return ["Check Gmail Sent", "orange"];
   if (outcome.includes("FAIL") || outcome === "REJECTED") return ["Failed", "red"];
-  if (outcome === "SIMULATED_SUCCESS") return ["Done · Courier API (automatic)", "green"];
+  if (outcome === "SIMULATED_SUCCESS") return ["Done", "green"];
   if (outcome === "PENDING_APPROVAL" || outcome === "PENDING") return ["Awaiting approval", "orange"];
   return ["Done", "green"];
 }
@@ -83,7 +95,8 @@ export function smeAuditEntries(orders: SmeOrderLike[]): AuditEntry[] {
       const by = entry.action === "SEND_GMAIL" ? entry.actor : mockActions.has(entry.action) ? "Courier API (automatic · demo)" : entry.approved ? "Seller (authorised)" : entry.actor.includes("seller") ? "Seller" : entry.actor;
       return { id: entry.id, workspaceType: "SME", at: entry.createdAt, ref: order.orderNumber, refId: order.id, action: entry.action,
         event: entry.action === "CONFIRM_BOOKING" && tone === "green" ? "Demo booking confirmed" : event, by, result, tone,
-        what: entry.detail || event, why, evidence: entry.detail || "No extra detail recorded.", source: mock ? "Courier API · demo data" : "LogiWise record" };
+        what: entry.action === "IMPORT" ? importDetail(entry.detail) : plainWording(entry.detail || event), why, evidence: plainWording(entry.detail || "No extra detail recorded."),
+        source: mock ? "Courier API · demo data" : "LogiWise record" };
     }),
     // Courier scans arrive without a seller click (or from the demo fixtures), so they are listed on their own.
     ...order.analysis.lifecycle.events.map((scan): AuditEntry => {
@@ -106,9 +119,9 @@ export function logisticsAuditEntries(incidents: IncidentLike[]): AuditEntry[] {
     const [result, tone] = resultOf(entry.approvalState === "APPROVED" ? "SUCCESS" : entry.approvalState ?? "SUCCESS", entry.actionType);
     const event = entry.actionType === "SEND_GMAIL" ? "Sent via Gmail" : entry.actionType.toLowerCase().replaceAll("_", " ");
     return { id: `${incident.id}-${index}`, workspaceType: "LOGISTICS", at: entry.createdAt ?? "", ref: incident.incidentNumber, refId: incident.id,
-      event: event.charAt(0).toUpperCase() + event.slice(1), by: entry.actionType === "SEND_GMAIL" ? "Signed-in Gmail user" : entry.simulated ? "Mock operations adapter" : "Dispatcher",
-      result: entry.simulated && tone === "green" ? "Done (mock)" : result, tone, what: details.split("\n")[0] || event,
+      event: event.charAt(0).toUpperCase() + event.slice(1), by: entry.actionType === "SEND_GMAIL" ? "Signed-in Gmail user" : entry.simulated ? "Operations system (demo)" : "Dispatcher",
+      result: result, tone, what: details.split("\n")[0] || event,
       why: "Recorded while handling this incident (priority, resources, route or recovery).", evidence: details || "No extra detail recorded.",
-      source: entry.simulated ? "Mock source" : "LogiWise record" };
+      source: entry.simulated ? "Demo source" : "LogiWise record" };
   })).sort((a, b) => b.at.localeCompare(a.at));
 }

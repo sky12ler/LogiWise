@@ -37,7 +37,7 @@ export const auditActor = "Logistics demo dispatcher";
 const stepLabels = new Map<string, string>([...allPlanSteps, ...reviewSteps].map(({ id, label }) => [id, label]));
 const caseLabels: Record<string, string> = {
   ACCEPT_PLAN: "Plan accepted", APPROVE_PLAN: "Plan approved", REJECT_PLAN: "Plan rejected", REPLAN: "Replanned",
-  REVALIDATION_FAILED: "Step blocked by revalidation", RESOLVE: "Case closed", REOPEN: "Case reopened", ASSIGN: "Owner assigned",
+  REVALIDATION_FAILED: "Step blocked by revalidation", RESOLVE: "Case closed", REOPEN: "Case reopened", ASSIGN: "Person responsible assigned",
   STATUS: "Status changed", ESCALATE: "Case escalated", NOTES: "Notes saved", PRIORITY: "Priority set by reviewer",
   RECLASSIFY: "Case reclassified", EDIT_CASE: "Case facts edited", DRAFT_MESSAGE: "Customer message drafted",
   GENERATE_DRAFT: "Customer message generated", APPROVE_DRAFT: "Customer message approved",

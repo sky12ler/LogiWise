@@ -81,7 +81,7 @@ export const caseAnalysis: AgentDefinition<CaseAnalysisInput, z.infer<typeof sch
     const known = new Map(input.steps.map((step) => [step.id, step.label]));
     const order = [...new Set(raw.suggestedOrder.map((id) => id.trim()))];
     const kept = order.filter((id) => known.has(id));
-    if (kept.length < order.length) adjustments.push(`Removed ${order.length - kept.length} step(s) that are not in the rule-based plan.`);
+    if (kept.length < order.length) adjustments.push(`Removed ${order.length - kept.length} ${order.length - kept.length === 1 ? "step" : "steps"} that are not in the rule-based plan.`);
     const explanation = clip(raw.priorityExplanation, 500);
     const contradicts = mentionedBands(explanation).some((band) => band !== input.rulePriority.band);
     if (contradicts) adjustments.push("Removed the priority explanation because it stated a different band from the rules.");

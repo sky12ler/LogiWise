@@ -139,7 +139,7 @@ export function CustomerCommunicationPanel({ workspace, id, initialDetails, init
         if (!reply.ok) fail(reply);
         apply(reply.body);
         requestGmailSignIn();
-        setStatus({ message: "Draft saved. Sign in with Gmail, then click Send email again." });
+        setStatus({ message: "Draft saved. Connect Gmail, then click Send email again." });
       });
       return;
     }

@@ -1,5 +1,8 @@
 import type { FleetContext } from "./demo-fleet";
 import { clockTime } from "./feasibility";
+import { formatDuration } from "./sla";
+/** "1 day", "2 days": the noun in singular or plural to match the count. */
+const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 import { planSteps, type CategoryKey, type MatrixCondition, type RecoveryCapability, type StepRef } from "./incident-taxonomy";
 
 // LogiWise Recovery Option Registry + Feasibility Policy (business reference: "LogiWise Incident Category With Option").
@@ -104,13 +107,13 @@ const has = (ctx: OptionContext, pattern: RegExp) => pattern.test(ctx.text);
 const list = (items: string[]) => items.join(", ");
 const time = (iso: string | null | undefined) => iso ? clockTime(new Date(iso)) : "—";
 const owner = (ctx: OptionContext) => ok(`${ctx.owner} (documented playbook owner).`);
-const operatorApproval = () => ok("Recorded human approval is required and captured by Approve Selected Plan.");
+const operatorApproval = () => ok("Recorded human approval is required and captured by Approve selected plan.");
 const trackingRef = (ctx: OptionContext) => ctx.trackingId ? ok(`Tracking reference ${ctx.trackingId}.`) : unk("No tracking reference is recorded.");
 const statusKnown = (ctx: OptionContext) => ctx.shipmentStatus && !/^(unknown|not provided)$/i.test(ctx.shipmentStatus) ? ok(`Shipment status: ${ctx.shipmentStatus}.`) : unk("Current shipment status is not documented.");
 const sourceScan = (ctx: OptionContext) => ctx.source ? ok(`${ctx.source.event} · ${ctx.source.facility} (${ctx.source.reason}).`) : unk("No matching tracking-source record was supplied.");
 const sourceTime = (ctx: OptionContext) => ctx.source ? ok(`Source event recorded ${new Date(ctx.source.eventAt).toISOString().slice(0, 16).replace("T", " ")} UTC.`) : unk("No source timestamp is available.");
 const lastLocation = (ctx: OptionContext) => ctx.source ? ok(`${ctx.source.facility} (${ctx.source.event}).`) : unk("The current parcel location is not verified.");
-const photos = (ctx: OptionContext) => ctx.evidenceCount > 0 ? ok(`${ctx.evidenceCount} evidence file(s) on the case.`) : has(ctx, /photo|inspection report/) ? ok("Photos or an inspection report are referenced in the report.") : unk("Photos or an inspection report are outstanding.");
+const photos = (ctx: OptionContext) => ctx.evidenceCount > 0 ? ok(`${plural(ctx.evidenceCount, "evidence file")} on the case.`) : has(ctx, /photo|inspection report/) ? ok("Photos or an inspection report are referenced in the report.") : unk("Photos or an inspection report are outstanding.");
 const declaredValue = (ctx: OptionContext) => has(ctx, /value|rm\s?\d|declared/) ? ok("A declared value is documented in the report.") : unk("The declared item value is not documented.");
 const claimsTerms = (ctx: OptionContext) => has(ctx, /claim|policy|terms/) ? ok("Claims terms are referenced in the report.") : unk("The applicable claims terms are not attached to the case.");
 const merchantInstruction = (ctx: OptionContext) => ctx.capabilities.includes("return") ? ok("A merchant return instruction is recorded at the source.")
@@ -121,7 +124,7 @@ const contact = (ctx: OptionContext) => ctx.contactChannel ? ok("A recipient ema
 const deadlineKnown = (ctx: OptionContext) => {
   const deadlines = ctx.fleet?.shipments.filter(({ deadline }) => deadline) ?? [];
   if (deadlines.length) return ok(deadlines.map(({ trackingId, deadline }) => `${trackingId} due ${time(deadline)}`).join(" · ") + " MYT.");
-  if (ctx.slaMinutesRemaining !== null) return ctx.slaMinutesRemaining < 0 ? ok(`SLA passed ${-Math.round(ctx.slaMinutesRemaining)} min ago.`) : ok(`${Math.round(ctx.slaMinutesRemaining)} min of SLA remaining.`);
+  if (ctx.slaMinutesRemaining !== null) return ctx.slaMinutesRemaining < 0 ? ok(`SLA passed ${formatDuration(ctx.slaMinutesRemaining)} ago.`) : ok(`${formatDuration(ctx.slaMinutesRemaining)} of SLA remaining.`);
   return unk("No delivery deadline or SLA is documented.");
 };
 const provider = (ctx: OptionContext, capability: RecoveryCapability, label: string) => {
@@ -134,7 +137,7 @@ const done = (ctx: OptionContext, ...ids: string[]) => ids.some((id) => ctx.comp
 
 // Fleet checks reuse the server's candidate assessment (drivers, vehicles, routes, transfer point, deadlines).
 const loadVerified = (ctx: OptionContext) => !ctx.fleet?.loadKnown ? unk("The affected shipments and load are not verified in the fleet record.")
-  : ok(`${ctx.fleet.shipments.length} shipment(s), ${ctx.fleet.requiredKg} kg: ${list(ctx.fleet.shipments.map(({ trackingId, weightKg }) => `${trackingId} ${weightKg} kg`))}.`);
+  : ok(`${plural(ctx.fleet.shipments.length, "shipment")}, ${ctx.fleet.requiredKg} kg: ${list(ctx.fleet.shipments.map(({ trackingId, weightKg }) => `${trackingId} ${weightKg} kg`))}.`);
 const transferPoint = (ctx: OptionContext) => {
   const transfer = ctx.fleet?.transfer;
   if (!transfer) return unk("No transfer point is documented for this load.");
@@ -655,7 +658,7 @@ const registry: Record<CategoryKey, CategoryOptions> = {
       { id: "A", name: "Compare alternative routes", summary: "Record a verified comparison of candidate routes before any change.", kind: "investigate",
         checks: ["Road restrictions", "Candidate routes", "Stop sequence", "Distance", "Travel time", "Delivery windows"],
         evaluate: (ctx) => [has(ctx, /closure|restrict|blocked|road/) ? ok("Restriction documented in the report.") : unk("No road restriction is documented."),
-          ctx.fleet?.routes.length ? ok(`${ctx.fleet.routes.length} candidate route(s): ${list(ctx.fleet.routes.map(({ id }) => id))}.`) : ctx.fleet?.loadKnown ? none("No candidate route is documented.") : unk("Verify the affected load first."),
+          ctx.fleet?.routes.length ? ok(`${plural(ctx.fleet.routes.length, "candidate route")}: ${list(ctx.fleet.routes.map(({ id }) => id))}.`) : ctx.fleet?.loadKnown ? none("No candidate route is documented.") : unk("Verify the affected load first."),
           ctx.fleet?.routes.some(({ spec }) => spec?.stops.length) ? ok("Stop sequences documented.") : unk("Stop sequences missing."),
           ctx.fleet?.routes.some(({ spec }) => spec) ? ok("Distances documented.") : unk("Distances missing."), ctx.fleet?.routes.some(({ spec }) => spec) ? ok("Travel times documented.") : unk("Travel times missing."), deadlineKnown(ctx)],
         views: ["routes"], customer: "review alternative routes for your delivery",
@@ -1045,7 +1048,7 @@ export type IncidentAssessment = {
 /** Category-specific, evidence-based summary for the AI Incident Assessment. */
 export function incidentAssessment(ctx: OptionContext, evidence: { label: string; met: boolean }[], description: string): IncidentAssessment {
   const fleet = ctx.fleet;
-  const loads = fleet?.loadKnown ? `${fleet.shipments.length} shipment(s) · ${fleet.requiredKg} kg: ${list(fleet.shipments.map(({ trackingId }) => trackingId))}` : null;
+  const loads = fleet?.loadKnown ? `${plural(fleet.shipments.length, "shipment")} · ${fleet.requiredKg} kg: ${list(fleet.shipments.map(({ trackingId }) => trackingId))}` : null;
   const src = ctx.source;
   const deadline = deadlineKnown(ctx);
   const late = fleet?.currentRoutes.flatMap(({ arrivals }) => arrivals).filter(({ meets }) => meets === false) ?? [];
@@ -1059,7 +1062,7 @@ export function incidentAssessment(ctx: OptionContext, evidence: { label: string
     case "capacity":
     case "driver": {
       const vehicles = [...new Set(fleet?.shipments.map(({ trackingId }) => trackingId) ?? [])];
-      happened = `${description}${fleet?.loadKnown ? ` The fleet record links ${vehicles.length} shipment(s) to the affected ${ctx.categoryKey === "driver" ? "assignment" : "vehicle"}.` : ""}`;
+      happened = `${description}${fleet?.loadKnown ? ` The fleet record links ${plural(vehicles.length, "shipment")} to the affected ${ctx.categoryKey === "driver" ? "assignment" : "vehicle"}.` : ""}`;
       impact = !fleet?.loadKnown ? "Dispatch impact is unknown until the affected load is verified."
         : `${fleet.requiredKg} kg must move${fleet.transfer ? ` at ${fleet.transfer.name}, ${fleet.transfer.transferBay}${fleet.transfer.windowStart ? ` (${time(fleet.transfer.windowStart)}–${time(fleet.transfer.windowEnd)} MYT)` : ""}` : ""}. ${fleet.replacement ? `${fleet.replacement.id} / ${fleet.replacement.vehicleId} can take the full load.` : "No single eligible vehicle can take the full load."}`;
       break;
@@ -1076,7 +1079,7 @@ export function incidentAssessment(ctx: OptionContext, evidence: { label: string
       break;
     case "damaged":
     case "packaging":
-      impact = `${ctx.evidenceCount ? `${ctx.evidenceCount} evidence file(s) on file.` : "Photos or an inspection report are outstanding."} Claims or compensation need a separate authorised decision.`;
+      impact = `${ctx.evidenceCount ? `${plural(ctx.evidenceCount, "evidence file")} on file.` : "Photos or an inspection report are outstanding."} Claims or compensation need a separate authorised decision.`;
       break;
     case "hub":
       impact = ctx.hubQueue ? `${ctx.hubQueue.hub.name}: ${ctx.hubQueue.backlog} queued, ${ctx.hubQueue.priorityCount} priority parcels, ${ctx.hubQueue.availableSlots} reserve slots.` : "Hub capacity and backlog are not verified.";

@@ -12,6 +12,8 @@ import { CourierComparison, EvidenceFields } from "./shipping-output";
 import { ContextHelp } from "./context-help";
 import { CustomerCommunicationPanel, type FinishStep } from "./customer-communication";
 import { Badge, Button } from "./ui";
+import { formatDay } from "@/lib/utils";
+import { CaseAnalysisButton, CaseAnalysisResult, useCaseAnalysis } from "./ai-insight";
 
 export type QuoteOption = OrderQuoteOption;
 export type SellerDecision = {
@@ -30,6 +32,13 @@ export function PromiseBadge({ status }: { status: string }) {
   return <Badge tone={status === "COMPATIBLE" ? "green" : status === "CONFLICT" ? "red" : status === "AT_RISK" ? "orange" : "slate"}>{promiseLabels[status] || "Cannot verify"}</Badge>;
 }
 
+/** Example amounts (MYR) for the order economics form, so the expected format is clear. */
+const moneyExamples: Record<(typeof moneyFields)[number][0] | (typeof adjustmentFields)[number][0], string> = {
+  sellingPrice: "49.90", discount: "5.00", customerShipping: "6.00", productCost: "20.00", packagingCost: "1.50", marketplaceFees: "3.00",
+  paymentFees: "1.00", otherCosts: "0.50", sellerShipping: "8.00", minimumContribution: "10.00",
+  refund: "0.00", shippingSurcharge: "2.00", maximumShippingIncrease: "5.00", highValueOrderThreshold: "200.00",
+};
+
 export function BusinessFields({ value }: { value?: unknown }) {
   const data = readBusiness(value);
   return <details className="rounded-xl border p-4">
@@ -40,21 +49,21 @@ export function BusinessFields({ value }: { value?: unknown }) {
       <label><span className="label">Customer-promised date</span><input name="promisedBy" className="field" type="date" defaultValue={data?.promisedBy || ""} /></label>
       <label><span className="label">Dispatch by</span><input name="dispatchBy" className="field" type="date" defaultValue={data?.dispatchBy || ""} /></label>
       <label><span className="label">Commitment type</span><select name="commitmentType" className="field" defaultValue={data?.commitmentType || ""}><option value="">Unspecified</option>{commitmentTypes.map((type) => <option key={type} value={type}>{commitmentLabels[type]}</option>)}</select></label>
-      <label><span className="label">Commitment source</span><input name="commitmentSource" className="field" defaultValue={data?.commitmentSource || ""} placeholder="Order confirmation or marketplace SLA" /></label>
-      <label><span className="label">Order source / platform</span><input name="platform" className="field" defaultValue={data?.platform || ""} /></label>
-      <label><span className="label">Delivery conditions to verify</span><input name="deliveryConditions" className="field" defaultValue={data?.deliveryConditions || ""} /></label>
-      <label><span className="label">Currency</span><input name="currency" className="field" maxLength={3} defaultValue={data?.currency || "MYR"} /></label>
-      {moneyFields.map(([name, text]) => <label key={name}><span className="label">{text}</span><input className="field" name={name} inputMode="decimal" defaultValue={amount(data?.[name])} /></label>)}
+      <label><span className="label">Commitment source</span><input name="commitmentSource" className="field" defaultValue={data?.commitmentSource || ""} placeholder="e.g. Order confirmation or marketplace SLA" /></label>
+      <label><span className="label">Order source / platform</span><input name="platform" className="field" defaultValue={data?.platform || ""} placeholder="e.g. Shopee" /></label>
+      <label><span className="label">Delivery conditions to verify</span><input name="deliveryConditions" className="field" defaultValue={data?.deliveryConditions || ""} placeholder="e.g. Office hours only, call before delivery" /></label>
+      <label><span className="label">Currency</span><input name="currency" className="field" maxLength={3} defaultValue={data?.currency || "MYR"} placeholder="e.g. MYR" /></label>
+      {moneyFields.map(([name, text]) => <label key={name}><span className="label">{text}</span><input className="field" name={name} inputMode="decimal" defaultValue={amount(data?.[name])} placeholder={`e.g. ${moneyExamples[name]}`} /></label>)}
       <label><span className="label">Recorded revenue basis</span><select className="field" name="revenueBasis" defaultValue={data?.revenueBasis || "GROSS"}>
         <option value="GROSS">Gross item revenue</option><option value="NET_AFTER_ADJUSTMENTS">Already net of discounts and refunds</option></select></label>
       <label><span className="label">Refund treatment</span><select className="field" name="refundTreatment" defaultValue={data?.refundTreatment || ""}>
         <option value="">No refund information supplied</option><option value="NONE">Confirmed none</option><option value="ADDITIONAL">Deduct a documented refund</option></select></label>
       <label><span className="label">Recorded shipping cost basis</span><select className="field" name="shippingCostBasis" defaultValue={data?.shippingCostBasis || "TOTAL"}>
         <option value="TOTAL">Total or verified quote</option><option value="BASE_PLUS_SURCHARGE">Base plus separate surcharge</option></select></label>
-      {adjustmentFields.map(([name, text]) => <label key={name}><span className="label">{text}</span><input className="field" name={name} inputMode="decimal" defaultValue={amount(data?.[name])} /></label>)}
-      <label><span className="label">Minimum contribution margin (%)</span><input name="minimumMargin" className="field" inputMode="decimal" defaultValue={amount(data?.minimumMargin)} /></label>
+      {adjustmentFields.map(([name, text]) => <label key={name}><span className="label">{text}</span><input className="field" name={name} inputMode="decimal" defaultValue={amount(data?.[name])} placeholder={`e.g. ${moneyExamples[name]}`} /></label>)}
+      <label><span className="label">Minimum contribution margin (%)</span><input name="minimumMargin" className="field" inputMode="decimal" defaultValue={amount(data?.minimumMargin)} placeholder="e.g. 15" /></label>
       <label><span className="label">Seller priority</span><select className="field" name="priority" defaultValue={data?.priority || "NORMAL"}><option value="NORMAL">Normal</option><option value="TIME_CRITICAL">Time-critical</option></select></label>
-      <label><span className="label">High-priority shortfall (MYR)</span><input name="financialPriorityThreshold" className="field" inputMode="decimal" defaultValue={amount(data?.financialPriorityThreshold)} placeholder="Default 20.00" /></label>
+      <label><span className="label">High-priority shortfall (MYR)</span><input name="financialPriorityThreshold" className="field" inputMode="decimal" defaultValue={amount(data?.financialPriorityThreshold)} placeholder="e.g. 20.00 (default)" /></label>
     </div>
   </details>;
 }
@@ -64,7 +73,7 @@ type DecisionOrder = {
   communication: unknown; updatedAt: string; actions?: { action: string; outcome?: string | null; createdAt: string }[];
   financialReview: boolean; decisions: SellerDecision[]; customerDraft: string | null; analysis: OrderAnalysis;
 };
-export function Overlay({ title, labelId, close, children }: { title: ReactNode; labelId: string; close: () => void; children: ReactNode }) {
+export function Overlay({ title, labelId, close, children, className = "draft-modal" }: { title: ReactNode; labelId: string; close: () => void; children: ReactNode; className?: string }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
@@ -72,7 +81,7 @@ export function Overlay({ title, labelId, close, children }: { title: ReactNode;
     dialog.showModal();
     return () => dialog.close();
   }, []);
-  return <dialog ref={ref} aria-labelledby={labelId} className="guide-modal draft-modal" onCancel={(event) => { event.preventDefault(); close(); }}>
+  return <dialog ref={ref} aria-labelledby={labelId} className={`guide-modal ${className}`} onCancel={(event) => { event.preventDefault(); close(); }}>
     <div className="mb-3 flex items-center justify-between gap-2">
       <h2 id={labelId} className="text-xl font-black">{title}</h2>
       <button type="button" aria-label="Close" onClick={close} className="grid h-11 w-11 shrink-0 place-items-center rounded-lg hover:bg-blue-50"><X size={20} aria-hidden="true" /></button>
@@ -83,7 +92,7 @@ export function Overlay({ title, labelId, close, children }: { title: ReactNode;
 
 type DraftAction = (action: string, value?: string) => Promise<{ order: { communication: unknown; customerDraft: string | null }; draft?: DraftNotice } | undefined>;
 
-export function CustomerDraftDialog({ order, busy, act, onCommunicationChange, choosing, label = "Customer draft", tour = true }: {
+export function CustomerDraftDialog({ order, busy, act, onCommunicationChange, choosing, label = "Contact customer", tour = true }: {
   order: DecisionOrder; busy: boolean; act: DraftAction; onCommunicationChange?: () => Promise<unknown>; choosing: boolean; label?: string; tour?: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -131,26 +140,39 @@ const plainTitles: Record<string, string> = {
   UPGRADE_COST: "A faster courier earns you less", FINANCIAL_EVIDENCE: "Some costs are missing, so profit is unknown",
 };
 
-/** The AI's plain-language read of the order, shown first on every order page. */
-export function AiAnalysis({ analysis, booked }: { analysis: OrderAnalysis; booked: boolean }) {
+/** The AI's read of the order, shown first on every order page: the numbered issues found, and an "AI suggestions" button
+ * that asks Nova for a plain-language summary, risks and a suggested order, shown inside the same box. */
+export function AiAnalysis({ analysis, booked, aiUrl }: { analysis: OrderAnalysis; booked: boolean; aiUrl: string }) {
   const { business: { dispatchSoon, majorLoss }, lifecycle } = analysis;
+  const ai = useCaseAnalysis(aiUrl);
   // The promise problem already explains the faster-service cost; don't repeat it as a second card.
   const promiseCard = analysis.problems.some(({ code }) => code === "DEADLINE_CONFLICT" || code === "PROMISE_RISK");
   const findings: { key: string; title: string; detail: string; serious: boolean }[] = booked
     ? lifecycle.issues.map((issue, index) => ({ key: `${issue.code}-${index}`, title: issue.title, detail: issue.impact, serious: true }))
     : analysis.problems.filter(({ code }) => !(promiseCard && code === "UPGRADE_COST"))
       .map((issue, index) => ({ key: `${issue.code}-${index}`, title: plainTitles[issue.code] ?? issue.title, detail: issue.evidence, serious: issue.severity !== "ADVISORY" }));
-  const urgency = [dispatchSoon && "it needs to ship soon", majorLoss && "the money at stake is large"].filter(Boolean).join(" and ");
-  const summary = !findings.length
+  // "Ship soon" only applies before booking; a booked parcel is already on its way.
+  const urgency = [!booked && dispatchSoon && "it needs to ship soon", majorLoss && "the money at stake is large"].filter(Boolean).join(" and ");
+  const note = !findings.length
     ? booked ? `No delivery problem found. The parcel is ${lifecycle.status.toLowerCase()} and LogiWise keeps watching the tracking.` : "No problem found. This order can be shipped as planned."
-    : `AI found ${findings.length === 1 ? "1 problem" : `${findings.length} problems`} with this order: ${findings.map(({ title }) => title.charAt(0).toLowerCase() + title.slice(1)).join("; ")}.${urgency ? ` Handle it first because ${urgency}.` : ""} Your next step is below.`;
-  return <section aria-labelledby="ai-risk-title" className="my-4 space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-4">
-    <h4 id="ai-risk-title" className="flex items-center gap-2 text-lg font-black"><ShieldAlert className="h-5 w-5 shrink-0 text-brand-600" aria-hidden="true" /> AI analysis</h4>
-    <p className="text-sm text-slate-800">{summary}</p>
-    {findings.length > 0 && <ul className="grid gap-2 sm:grid-cols-2">{findings.map((finding) =>
-      <li key={finding.key} className={`rounded-xl border bg-surface p-3 text-sm ${finding.serious ? "border-orange-200" : "border-slate-200"}`}>
-        <p className="font-bold first-letter:uppercase">{finding.title}</p><p className="mt-1 text-slate-700">{finding.detail}</p>
-      </li>)}</ul>}
+    : urgency ? `Handle this order first because ${urgency}.` : "";
+  const count = findings.length === 1 ? "1 issue found" : `${findings.length} issues found`;
+  return <section aria-labelledby="ai-risk-title" className="my-4 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm sm:p-4">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h4 id="ai-risk-title" className="flex items-center gap-2 text-lg font-black"><ShieldAlert className="h-5 w-5 shrink-0 text-brand-600" aria-hidden="true" />
+        AI analysis <span className="font-bold text-slate-500">– {findings.length ? count : "no issues found"}</span></h4>
+      <CaseAnalysisButton analysis={ai} label="AI suggestions" />
+    </div>
+    {findings.length > 0 && <ol className="mt-3 space-y-2">{findings.map((finding, index) =>
+      <li key={finding.key} className="flex gap-3 rounded-xl border border-slate-200 bg-surface p-3">
+        <span aria-hidden="true" className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-xs font-black ${finding.serious ? "bg-orange-100 text-orange-700" : "bg-slate-100 text-slate-700"}`}>{index + 1}</span>
+        <div className="min-w-0"><p className="font-bold first-letter:uppercase">{finding.title}</p><p className="mt-0.5 text-slate-700">{finding.detail}</p></div>
+      </li>)}</ol>}
+    {note && <p className="mt-2 text-slate-600">{note}</p>}
+    {(ai.state.result || ai.state.fallback || ai.state.error) && <div className="mt-3 rounded-xl border border-purple-200 bg-purple-50 p-3">
+      <p className="flex flex-wrap items-center gap-2 font-black text-purple-900">AI suggestions <Badge tone="purple">Suggestion only</Badge></p>
+      <CaseAnalysisResult analysis={ai} />
+    </div>}
   </section>;
 }
 
@@ -209,11 +231,11 @@ export function DecisionBrief({ order, busy, compare, comparing, savedQuote, can
     </Overlay>}
     <h4 className="flex items-center gap-2 pt-2 text-lg font-black"><ClipboardCheck className="h-5 w-5 shrink-0 text-brand-600" /> Delivery promise and profit</h4>
     <div className="grid gap-3 sm:grid-cols-2">
-      <div className="rounded-2xl border border-slate-200 bg-surface p-4"><div className="flex flex-wrap items-center"><p className="font-bold">Customer promise</p><ContextHelp term="promise" /></div><div className="my-2"><PromiseBadge status={promise.status} /></div><p className="text-sm">{promise.date || "Date unavailable"}{promise.type ? ` · ${commitmentLabels[promise.type]}` : ""}{promise.source ? ` · ${promise.source}` : ""}</p>
+      <div className="rounded-xl border border-slate-200 bg-surface p-4"><div className="flex flex-wrap items-center"><p className="font-bold">Customer promise</p><ContextHelp term="promise" /></div><div className="my-2"><PromiseBadge status={promise.status} /></div><p className="text-sm">{formatDay(promise.date) || "Date unavailable"}{promise.type ? ` · ${commitmentLabels[promise.type]}` : ""}{promise.source ? ` · ${promise.source}` : ""}</p>
         <p className="mt-1 text-sm">Current ETA {promise.latest ? [promise.earliest, promise.latest].filter(Boolean).join(" to ") : lifecycle.expectedDelivery ? new Date(lifecycle.expectedDelivery).toLocaleString("en-MY", { timeZone: "Asia/Kuala_Lumpur" }) : "not verified"}</p><p className="mt-2 text-sm text-slate-700">{promise.evidence}</p>
         {info?.deliveryConditions && <p className="mt-1 text-sm">Conditions to verify: {info.deliveryConditions}</p>}
       </div>
-      <div id="seller-profitability" tabIndex={-1} className="decision-anchor rounded-2xl border border-slate-200 bg-surface p-4"><div className="flex flex-wrap items-center"><p data-tour="seller-impact" className="font-bold">Estimated contribution</p><ContextHelp term="contribution" /></div>
+      <div id="seller-profitability" tabIndex={-1} className="decision-anchor rounded-xl border border-slate-200 bg-surface p-4"><div className="flex flex-wrap items-center"><p data-tour="seller-impact" className="font-bold">Estimated contribution</p><ContextHelp term="contribution" /></div>
         {financial.completeness === "COMPLETE" ? <><p className="mt-1 text-2xl font-black">{moneyMYR(financial.contribution)}</p><p className="text-sm">Margin {margin(financial.margin)} · revenue {moneyMYR(financial.revenue)} · direct costs {moneyMYR(financial.recordedCosts)}</p></>
           : <><p className="mt-2 font-bold">Profitability Cannot Be Verified</p><p className="text-sm">{financial.completeness === "PARTIAL" ? "Partial evidence recorded. " : ""}{financial.missing.length > 0 && `Missing: ${financial.missing.join(", ")}.`}</p></>}
         {financial.problems.map((problem) => <p className="mt-1 text-sm text-red-800" key={problem}>{problem}</p>)}
@@ -224,7 +246,7 @@ export function DecisionBrief({ order, busy, compare, comparing, savedQuote, can
       </div>
     </div>
     {previouslyApproved && <p className="rounded-xl border border-orange-200 bg-surface p-3 text-sm">Previously approved shipping {moneyMYR(previouslyApproved.nextCost ?? null)} · current shipping {moneyMYR(financial.shipping)}{previouslyApproved.nextContribution != null && financial.contribution != null ? ` · contribution change ${signed(financial.contribution - previouslyApproved.nextContribution)}` : ""}.</p>}
-    <details className="rounded-2xl border border-slate-200 bg-surface p-4" open={featureId === "contribution" ? true : undefined}>
+    <details className="rounded-xl border border-slate-200 bg-surface p-4" open={featureId === "contribution" ? true : undefined}>
       <summary className="cursor-pointer font-black">More details: courier and costs</summary>
       <div className="mt-3 space-y-3 text-sm">
         {order.courier && <section><h5 className="font-black">{canSelect ? "Current courier" : "Booked courier and saved price"}</h5>
