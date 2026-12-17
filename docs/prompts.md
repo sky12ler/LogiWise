@@ -6,7 +6,7 @@ Prompts 1 to 5 use `global.amazon.nova-2-lite-v1:0` through `lib/ai/bedrock.ts`,
 
 | # | Prompt | Version | Source | Temperature | Max tokens | Time limit |
 |---|---|---|---|---|---|---|
-| 1 | Chatbot | 13 | `lib/assistant-service.ts:25` | 0.2 | 350 | 18 s, including one retry |
+| 1 | Chatbot | 13 | `lib/assistant-service.ts:27` | 0.2 | 350 | 18 s, including one retry |
 | 2 | Customer email | 2 | `lib/agents/customer-email.ts:32` | 0.3 | 400 | 15 s |
 | 3 | Case analysis | 2 | `lib/agents/case-analysis.ts:61` | 0.2 | 900 | 20 s |
 | 4 | Incident category | 1 | `lib/agents/incident-classifier.ts:42` | 0 | 400 | 15 s |

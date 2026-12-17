@@ -50,3 +50,5 @@ You are a shipping assistant for small online sellers and delivery teams in Mala
 ## Decision
 
 Model: `global.amazon.nova-2-lite-v1:0`. Why: good enough on our 5 inputs, faster on 4 of 5, and about one third of the cost of Claude Haiku 4.5, which gave the better answer on 3 of 5.
+
+**Update, 17 December 2026.** Nova 2 Lite is still the model for every AI feature. Claude Haiku 4.5 (`global.anthropic.claude-haiku-4-5-20251001-v1:0`) now has two jobs. It takes over when Nova is down or too slow (the same request, with the same Guardrail). It also runs the new AI Confidence check, because in that test Nova gave a false alarm on INC-1042 in every run and Haiku gave none. Tests: `docs/prompt-tests.md`, "AI Confidence check version 1". A Haiku 4.5 check costs about USD 0.003.
