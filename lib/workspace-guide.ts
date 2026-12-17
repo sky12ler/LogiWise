@@ -69,6 +69,6 @@ export const helpTerms = {
   promise: ["Delivery promise risk", "The estimated delivery may conflict with the documented customer commitment."],
   review: ["Requires Review", "Evidence may be missing, stale or inconsistent. Verify the facts before making the decision."],
   driver: ["Feasible driver", "The candidate meets the supplied availability, payload, qualification and duty constraints."],
-  recovery: ["Recovery plan", "A proposed operational response. Approval and confirmed execution are separate steps."],
+  recovery: ["Recovery plan", "A proposed operational response. Readiness is a rule score from the checks. AI Confidence is a second AI model comparing the recommended option with the records. Approval and confirmed execution are separate steps."],
   demo: ["Demo execution", "This records a simulated provider response. A real operation requires independent confirmation."],
 } as const;

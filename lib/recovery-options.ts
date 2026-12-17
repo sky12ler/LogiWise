@@ -904,7 +904,7 @@ export type OptionAssessment = {
   customer: string;
   caseAction: OptionDefinition["caseAction"] | null;
   recommended: boolean;
-  /** Rule-based confidence score (0–100) computed from the checks above; null when the option was not evaluated. */
+  /** Readiness: a rule-based score (0–100) computed from the checks above; null when the option was not evaluated. */
   score: OptionScore;
 };
 
@@ -913,7 +913,7 @@ export type OptionScore = { value: number | null; parts: { label: string; points
 const notScored: OptionScore = { value: null, parts: [] };
 
 /**
- * Rule-based confidence score. It is derived only from the evaluated checks and the playbook order, never from an AI estimate.
+ * Readiness, a rule-based score. It is derived only from the evaluated checks and the playbook order, never from an AI estimate.
  * Feasible 60–100 (60 for passing every required check, up to +25 playbook preference, up to +15 verified evidence);
  * requires verification 25–55; ineligible or no feasible option 0–20. A feasible option therefore always outscores the rest.
  */
@@ -999,7 +999,7 @@ export function assessRecoveryOptions(ctx: OptionContext): RecoveryOptionSet {
   if (best) {
     best.recommended = true;
     const others = feasible.slice(1);
-    best.reason = `${best.reason} Highest confidence score (${best.score.value}/100) among verified options for this ${categoryLabel(ctx.categoryKey)}${others.length ? `, ahead of ${list(others.map(({ id, name, score }) => `${id} ${name} (${score.value})`))}` : ""}.`;
+    best.reason = `${best.reason} Highest readiness (${best.score.value}/100) among verified options for this ${categoryLabel(ctx.categoryKey)}${others.length ? `, ahead of ${list(others.map(({ id, name, score }) => `${id} ${name} (${score.value})`))}` : ""}.`;
   }
   const pending = evaluated.some(({ status }) => status === "REQUIRES_VERIFICATION");
   const outcome = best ? "RECOMMENDED" : pending ? "REQUIRES_VERIFICATION" : "NO_FEASIBLE_OPTION";

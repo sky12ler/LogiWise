@@ -22,6 +22,7 @@ import { ExecutionSteps } from "./resolution-plan";
 import { CustomerCommunicationPanel } from "./customer-communication";
 import { Overlay } from "./promise-profit";
 import { AiCaseAnalysis, AiCategorySuggestion } from "./ai-insight";
+import { AiConfidenceBadge, AiConfidenceDetails, useAiConfidence, type ConfidenceState } from "./ai-confidence";
 import { classifierTrigger } from "@/lib/agents/classifier-trigger";
 import type { DraftNotice } from "@/lib/customer-email-draft";
 import { formatDeadline, slaStatus } from "@/lib/sla";
@@ -63,6 +64,7 @@ export function IncidentDetail({ incident, busy, action, attach, refresh, back, 
   const source = sourceEvidence(incident.trackingId);
   // Without operational evidence every option stays UNKNOWN: a failed request is never "no feasible option".
   const options: RecoveryOptionSet = detail?.recovery ?? unevaluatedOptions(categoryKey, `${incident.description} ${incident.customerImpact || ""}`, source?.reason);
+  const confidence = useAiConfidence(incident.id, String(incident.updatedAt), !resolved && Boolean(detail?.recovery.recommendedId));
   const active = detail?.lifecycle.active ?? null;
   const activeOption = active ? detail?.recovery.planOptionId ?? null : null;
   const rejected = useMemo(() => new Set(incident.actions.flatMap(({ actionType, details }) => {
@@ -154,7 +156,7 @@ export function IncidentDetail({ incident, busy, action, attach, refresh, back, 
       </div>
       <p className="text-sm">{options.summary} <span className="text-slate-600">Root cause used for option selection: {options.rootCause.label}.</span></p>
       <ul className="space-y-2">{options.options.map((option) => <li key={option.id}>
-        <OptionCard option={option} expanded={option.id === selectedId} select={() => setChosen(option.id === selectedId ? null : option.id)}
+        <OptionCard option={option} confidence={option.recommended ? confidence : null} expanded={option.id === selectedId} select={() => setChosen(option.id === selectedId ? null : option.id)}
           incident={incident} detail={detail} busy={busy} action={action} retry={recovery.retry} editFacts={editFacts}
           isActive={option.id === activeOption} otherActive={Boolean(active) && option.id !== activeOption} wasRejected={rejected.has(option.id)}
           alternatives={options.options.filter(({ id, status }) => id !== option.id && status === "FEASIBLE")}
@@ -213,7 +215,7 @@ function Assessment({ incident, detail, busy, resolved, attach, editFacts, actio
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h4 id="assessment-title" data-tour="logistics-assessment" className="text-base font-black">AI Incident Assessment</h4>
       <div className="flex flex-wrap items-center gap-1">
-        {confidence && <Badge tone={confidence.level === "High" ? "green" : confidence.level === "Medium" ? "orange" : "red"}>Evidence confidence: {confidence.level}</Badge>}
+        {confidence && <Badge tone={confidence.level === "High" ? "green" : confidence.level === "Medium" ? "orange" : "red"}>Evidence level: {confidence.level}</Badge>}
         {review.length > 0 && <><Badge tone="red">Requires verification</Badge><ContextHelp term="review" /></>}
       </div>
     </div>
@@ -246,8 +248,8 @@ function CheckIcon({ status }: { status: string }) {
   return <Icon aria-label={status === "PASS" ? "Passed" : status === "FAIL" ? "Failed" : "Unknown"} className={`mt-0.5 h-4 w-4 shrink-0 ${status === "PASS" ? "text-emerald-700" : status === "FAIL" ? "text-red-700" : "text-orange-700"}`} />;
 }
 
-function OptionCard({ option, expanded, select, incident, detail, busy, action, retry, editFacts, isActive, otherActive, wasRejected, alternatives, chooseAlternative }: {
-  option: OptionAssessment; expanded: boolean; select: () => void; incident: Incident; detail?: Recovery; busy: boolean; action: IncidentActions;
+function OptionCard({ option, confidence, expanded, select, incident, detail, busy, action, retry, editFacts, isActive, otherActive, wasRejected, alternatives, chooseAlternative }: {
+  option: OptionAssessment; confidence: ConfidenceState | null; expanded: boolean; select: () => void; incident: Incident; detail?: Recovery; busy: boolean; action: IncidentActions;
   retry: () => void; editFacts: () => void; isActive: boolean; otherActive: boolean; wasRejected: boolean; alternatives: OptionAssessment[]; chooseAlternative: (id: string) => void;
 }) {
   const [note, setNote] = useState("");
@@ -316,7 +318,8 @@ function OptionCard({ option, expanded, select, incident, detail, busy, action, 
           <b className="break-words">Option {option.id} · {option.name}</b>
           {option.recommended && <Badge tone="blue">Recommended</Badge>}
           <Badge tone={statusTone[option.status]}>{optionStatusLabels[option.status]}</Badge>
-          <Badge tone={scoreTone(option.score.value)}>{option.score.value === null ? "Not scored" : `Confidence ${option.score.value}/100`}</Badge>
+          <Badge tone={scoreTone(option.score.value)}>{option.score.value === null ? "Not scored" : `Readiness ${option.score.value}/100`}</Badge>
+          {confidence && <AiConfidenceBadge state={confidence} />}
           {compact &&<Badge tone={wasRejected && !isActive ? "red" : "green"}>{compact}</Badge>}
         </span>
         <span className="mt-1 block text-slate-700">{option.summary}</span>
@@ -324,12 +327,13 @@ function OptionCard({ option, expanded, select, incident, detail, busy, action, 
         {option.resources.length > 0 && <span className="mt-1 block"><b>Key resources:</b> {option.resources.join(" · ")}</span>}
         <span className="mt-1 block text-slate-600"><b>{option.status === "FEASIBLE" ? "Why" : "Why not"}:</b> {option.reason}</span>
         {option.score.value !== null && <span className="mt-1 block text-xs text-slate-600">
-          <b>Score:</b> {option.score.parts.map(({ label, points, max }) => `${label} ${points}/${max}`).join(" + ")} = {option.score.value}/100 · rule-based, not an AI estimate
+          <b>Readiness:</b> {option.score.parts.map(({ label, points, max }) => `${label} ${points}/${max}`).join(" + ")} = {option.score.value}/100 · rule-based, not an AI estimate
         </span>}
       </span>
       <ChevronDown aria-hidden="true" className={`mt-1 h-4 w-4 shrink-0 transition ${expanded ? "rotate-180" : ""}`} />
     </button>
     {expanded && <div id={`option-${option.id}-detail`} className="space-y-3 border-t p-3">
+      {confidence && <AiConfidenceDetails state={confidence} />}
       <ol className="flex flex-wrap gap-1 text-xs" aria-label="Option lifecycle">{lifecycle.map((step, index) => <li key={step}>
         <span className={`inline-block rounded-full px-2 py-1 font-semibold ${index < stageIndex ? "bg-emerald-100 text-emerald-800" : index === stageIndex ? "bg-blue-100 text-blue-800" : "bg-slate-100 text-slate-500"}`}>{index + 1}. {step}</span>
       </li>)}</ol>
@@ -342,7 +346,7 @@ function OptionCard({ option, expanded, select, incident, detail, busy, action, 
           {option.checks.some(({ status, advisory }) => status !== "PASS" && !advisory) && <div><p className="font-semibold">Constraints and missing evidence</p>
             <ul className="list-disc pl-5">{option.checks.filter(({ status, advisory }) => status !== "PASS" && !advisory).map((check) => <li key={check.label}><b>{check.label}:</b> {check.detail}</li>)}</ul></div>}
           <p><b>Approval:</b> {option.approval}</p>
-          <p><b>Execution readiness:</b> {approved ? next ? `Approved. Next step: ${next.label}. Work starts only when you record it.` : "Approved. All plan steps are recorded; review the outcome and resolve." : option.status === "FEASIBLE" ? "Ready for approval. Approval does not start work." : "Not ready: resolve the items above first."}</p>
+          <p><b>Next action:</b> {approved ? next ? `Approved. Next step: ${next.label}. Work starts only when you record it.` : "Approved. All plan steps are recorded; review the outcome and resolve." : option.status === "FEASIBLE" ? "Ready for approval. Approval does not start work." : "Not ready: resolve the items above first."}</p>
         </div>
       </div>
 

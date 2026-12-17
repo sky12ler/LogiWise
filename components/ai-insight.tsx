@@ -41,7 +41,6 @@ export function AiCaseAnalysis({ url, title = "AI analysis and action plan" }: {
     </div>
     {!result && !state.fallback && !state.error && <p className="mt-1 text-slate-700">Get a plain-language summary, the risks, and a suggested order for the rule-based steps.</p>}
     {result && <div className="mt-2 space-y-2" aria-live="polite">
-      <div className="flex flex-wrap gap-1"><Badge tone={confidenceTone(result.confidence)}>AI confidence: {confidenceLabel(result.confidence)}</Badge></div>
       <p className="text-slate-800">{result.summary}</p>
       {result.priorityExplanation && <div><p className="font-semibold">Why this priority</p><p className="text-slate-800">{result.priorityExplanation}</p></div>}
       {result.risks.length > 0 && <div><p className="font-semibold">Risks</p><ul className="list-disc pl-5">{result.risks.map((risk) => <li key={risk}>{risk}</li>)}</ul></div>}
@@ -74,7 +73,7 @@ export function AiCategorySuggestion({ incidentId, current, busy, apply }: { inc
         {!state.loading && <Sparkles className="h-4 w-4" aria-hidden="true" />}{state.result ? "Ask again" : "Suggest a category"}</Button>
     </div>
     {suggestion && <div className="mt-2 space-y-1" aria-live="polite">
-      <p><span className="font-semibold">{suggestion.category}</span> <Badge tone={confidenceTone(suggestion.confidence)}>AI confidence: {confidenceLabel(suggestion.confidence)}</Badge></p>
+      <p><span className="font-semibold">{suggestion.category}</span> <Badge tone={confidenceTone(suggestion.confidence)}>Category match: {confidenceLabel(suggestion.confidence)}</Badge></p>
       <p className="text-slate-700">{suggestion.reason}</p>
       {suggestion.evidence.length > 0 && <ul className="list-disc pl-5 text-slate-700">{suggestion.evidence.map((quote) => <li key={quote}>&ldquo;{quote}&rdquo;</li>)}</ul>}
       {suggestion.secondaryImpacts.length > 0 && <p className="text-slate-700">Also affects: {suggestion.secondaryImpacts.join(", ")}</p>}
