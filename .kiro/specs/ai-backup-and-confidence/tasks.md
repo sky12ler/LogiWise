@@ -32,7 +32,7 @@ Work on one task at a time. Run typecheck, lint and all tests after each task, s
   - _Requirements: all of 1 and 3_
 
 - [ ] 6. Release
-  - Done before deploy (17 Dec, 13:10): the five documents, `infra/template.yaml` (Haiku 4.5 permission, `BEDROCK_BACKUP_MODEL_ID`, `BEDROCK_CHECKER_MODEL_ID`). Still to do: the terms check, the change set, the deploys, the live check and the tag
+  - Done on 17 Dec: the five documents and `infra/template.yaml`; tested on `logiwise-lambda-test` (13:24); live at 13:27 with the same package; live checks and logs clean; tag `lambda-live-2026-12-17-confidence`; README updated. **Still open: the Anthropic terms check in `docs/security-notes.md` (team).**
   - Update `README.md`, `REDEPLOY.md`, `docs/security-notes.md`, `.kiro/steering/tech.md` and `.kiro/steering/wa-review.md`: they say Nova is the only model. Add to the terms check that Haiku is made by Anthropic, after the team has read its terms
   - Update `infra/template.yaml`, then show the change set. Only the app's code, environment and Bedrock permission may change
   - Ask the team before deploying. Deploy to `logiwise-test` first and prove there that its role can call Haiku. Then deploy to live with `REDEPLOY.md`
