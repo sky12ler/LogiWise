@@ -14,7 +14,7 @@
 
 **Flow**
 
-1. Nova gets up to 60% of the feature's `timeoutMs`.
+1. Nova gets up to 60% of the feature's `timeoutMs`. If that limit is under 10 seconds (the chatbot's short second try), Nova keeps all of it.
 2. If it fails for a reason in the list below, Haiku gets all the time that is left. If less than 3 seconds is left, do not call it.
 3. A failure starts a 60-second period, kept in memory, when Haiku is called first with the full time. If Haiku fails in that period, do not call Nova again in the same request.
 

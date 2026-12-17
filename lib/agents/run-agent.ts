@@ -2,7 +2,7 @@ import { z } from "zod";
 import { bedrockConfig, converse as liveConverse, type Attachment, type BedrockConfig, type Converse } from "../ai/bedrock";
 
 /**
- * A Nova agent: one prompt, one output schema, and a finalize step that removes anything the rules do not allow.
+ * An AI agent: one prompt, one output schema, and a finalize step that removes anything the rules do not allow.
  * Agents only suggest. They never write to the database, change a priority band, or run an action.
  */
 export type AgentDefinition<Input, Raw, Final> = {
@@ -67,7 +67,8 @@ export async function runAgent<Input, Raw, Final>(
     log({ ...base, outcome: reason, error: problem instanceof Error ? problem.name : "Unknown" });
     return { status: "UNAVAILABLE", reason, message: messages[reason] };
   }
-  const meta: AgentMeta = { ...base, latencyMs: response.latencyMs, inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens };
+  // The backup model may have answered instead of the main one.
+  const meta: AgentMeta = { ...base, modelId: response.modelId ?? config.modelId, latencyMs: response.latencyMs, inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens };
   const parsed = agent.schema.safeParse(response.toolInput);
   if (!parsed.success) {
     log({ ...meta, outcome: "INVALID_OUTPUT", issues: parsed.error.issues.length });

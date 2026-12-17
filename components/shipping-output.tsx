@@ -25,7 +25,7 @@ export function AiReadingReview({ reading, busy, confirm, discard, readOnly = fa
       <h4 id="ai-reading-title" className="font-black">Check what AI read from your {reading.fileKind === "image" ? "photo" : "PDF"}</h4>
       <Badge tone="purple">Read by AI · not confirmed</Badge>
     </div>
-    <p className="text-sm">Amazon Nova read this quotation. Compare each value with the quoted text and your document. Only confirm values you can see in the document yourself: hidden text can fool the AI. After you confirm, LogiWise rules check the totals, budget and deadline and compare the couriers.</p></>}
+    <p className="text-sm">AI read this quotation. Compare each value with the quoted text and your document. Only confirm values you can see in the document yourself: hidden text can fool the AI. After you confirm, LogiWise rules check the totals, budget and deadline and compare the couriers.</p></>}
     {reading.flagged.length > 0 && <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900">
       <p className="font-bold">Suspicious text found. Check this document carefully, or discard it.</p>
       <ul className="mt-1 list-disc pl-5">{reading.flagged.map((entry) => <li key={entry}>&ldquo;{entry}&rdquo;</li>)}</ul>

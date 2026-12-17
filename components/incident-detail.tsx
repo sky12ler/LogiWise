@@ -130,7 +130,7 @@ export function IncidentDetail({ incident, busy, action, attach, refresh, back, 
     {/* 2. AI incident assessment */}
     <Assessment incident={incident} detail={detail} busy={busy} resolved={resolved} attach={attach} editFacts={editFacts} action={action} />
 
-    {/* 2b. Nova analysis: explains the rule result and suggests a working order. It never changes priority or steps. */}
+    {/* 2b. AI analysis: explains the rule result and suggests a working order. It never changes priority or steps. */}
     {!resolved && <AiCaseAnalysis key={incident.id} url={`/api/incidents/${incident.id}/ai-analysis`} />}
 
     {/* Evidence failure: assessment stays, feasibility is UNKNOWN, resource-dependent execution is blocked. */}

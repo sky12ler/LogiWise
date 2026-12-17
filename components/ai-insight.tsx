@@ -23,7 +23,7 @@ async function post<T>(url: string): Promise<{ ok: true; data: T } | { ok: false
   }
 }
 
-/** Nova explanation and suggested working order. The rule-based plan above stays the one that runs. */
+/** AI explanation and suggested working order. The rule-based plan above stays the one that runs. */
 export function AiCaseAnalysis({ url, title = "AI analysis and action plan" }: { url: string; title?: string }) {
   const [state, setState] = useState<State<CaseAnalysisResult>>({ loading: false });
   const run = async () => {
@@ -57,7 +57,7 @@ export function AiCaseAnalysis({ url, title = "AI analysis and action plan" }: {
 
 type ClassifyReply = { status: string; suggestion?: ClassifierResult; applicable?: boolean; message?: string };
 
-/** Nova category suggestion for an unclassified or conflicting incident. Applying it uses the approved RECLASSIFY action. */
+/** AI category suggestion for an unclassified or conflicting incident. Applying it uses the approved RECLASSIFY action. */
 export function AiCategorySuggestion({ incidentId, current, busy, apply }: { incidentId: string; current: string; busy: boolean; apply: (category: string) => void }) {
   const [state, setState] = useState<State<ClassifyReply>>({ loading: false });
   const run = async () => {
