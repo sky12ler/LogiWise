@@ -1,19 +1,19 @@
 # Well-Architected review: Team Mavbesa, LogiWise
 
-Date: 2026-12-17 13:41 (UTC+8) · Commit: 35f4ec5 · Account: 632759407074 · Region: ap-southeast-5 (app), ap-southeast-1 (Bedrock), us-east-1 (WAF, alarm, budget)
+Date: 2026-12-17 13:52 (UTC+8) · Commit: 35f4ec5 · Account: 632759407074 · Region: ap-southeast-5 (app), ap-southeast-1 (Bedrock), us-east-1 (WAF, alarm, budget)
 
 ## Summary
 
 - Must items: 12 of 12 Met · Passes: Yes
-- Should items: 6 of 7 Met
-- Since the last review: 0 improved, 0 got worse
+- Should items: 7 of 7 Met
+- Since the last review: 1 improved (T4), 0 got worse
 - Live checks for 14.30: S1, S2, S3 (mentors try the app); T4 is run by the team
 
 ## Top 5 fixes
 
-1. **T4: Record three typical uses** (Should, effort S)
-   - Problem: no recorded result exists after the final update (live since 13:27).
-   - Fix: in the 16.15-16.30 buffer, record an order check, a plan approval and a chatbot question, with the time.
+1. **T4: Repeat the three uses after any later update** (Should already Met, effort S)
+   - Problem: the recorded uses (13:44-13:48) prove only the version live since 13:27.
+   - Fix: if anything is deployed before the 16.30 lock, record the three uses again with the time.
 2. **O1: Alarm when the 6-hourly backup fails** (Should-level hardening, effort S)
    - Problem: `logiwise-5xx` watches website errors only. A failed `logiwise-live-backup` run tells nobody.
    - Fix: add a CloudWatch alarm on that function's `Errors` metric, sent to `logiwise-alerts`.
@@ -48,7 +48,7 @@ Also needed to pass: none
 | T1 | Must | Met | `bedrock.ts:109` timeout, `:49` maxAttempts 2; `run-agent.ts:38-42` messages | - | same |
 | T2 | Must | Met | dsx1vxv7db stage prod 50 req/s, burst 100; Lambda allows API Gateway only | - | same |
 | T3 | Must | Met | Stack logiwise-lambda-live runs 602066c; tag lambda-live-2026-12-17-confidence; README.md:67 | Fix 5 | same |
-| T4 | Should | Unknown | No screenshots or recording after the 13:27 update | Fix 1 | same |
+| T4 | Should | Met | `docs/t4/LogiWise-T4-and-Day2-improvements.pdf`: 3 uses, 13:44-13:48 | Fix 1 | improved |
 
 ## Cost-controlled
 
@@ -70,19 +70,16 @@ Also needed to pass: none
 
 ## Unknown items: what to show us
 
-- T4: screenshots or a short recording, with the time, of three typical uses after the final update.
+- None.
 
 ## Questions for the team
 
-- T2: the sandbox denied `lambda:GetFunctionUrlConfig`. The function's resource policy allows only API Gateway, so there is no public function URL.
 - C3, C5: 15 of 19 Regions deny `ec2:Describe*` and `logs:DescribeLogGroups` by the sandbox's organization policy, so nothing can run there. Bedrock throughput listing is denied in ap-southeast-5.
-- S5: the role also calls Claude Haiku 4.5 (backup and AI Confidence), reads and writes `evidence/` in S3, and reads its own SSM settings. Be ready to explain why.
-- T2: the AI limit is 10 requests a minute per visitor address (`rate-limit.ts:7`). Mentors on one Wi-Fi may share it at 14.30.
 
 ## History
 
 | Date | Commit | Must Met | Should Met |
 |---|---|---|---|
-| 2026-12-17 13:41 | 35f4ec5 | 12/12 | 6/7 |
+| 2026-12-17 13:52 | 35f4ec5 | 12/12 | 7/7 |
 | 2026-12-17 00:31 | 7fa1343 | 12/12 | 6/7 |
 | 2026-12-16 | bf2322e | 12/12 | 5/7 |
