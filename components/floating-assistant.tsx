@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Bot, LoaderCircle, MessageCircle, Minus, Send, X } from "lucide-react";
-import type { AssistantProvider, AssistantRecord, AssistantTurn, AssistantWorkspace } from "@/lib/assistant-types";
+import { earlierQuestions, type AssistantProvider, type AssistantRecord, type AssistantTurn, type AssistantWorkspace } from "@/lib/assistant-types";
 
 const copy = {
   SME: {
@@ -104,8 +104,7 @@ export function FloatingAssistant({ role, record }: {
           question: turn.question,
           selected: turn.record && (turn.record.kind === "quotation" ? { quotationId: turn.record.id }
             : role === "SME" ? { orderId: turn.record.id } : { id: turn.record.id }),
-          previousQuestions: turns.filter((item) => item.id < turn.id && item.reply && item.record?.id === turn.record?.id)
-            .slice(-6).map((item) => item.question),
+          previousQuestions: earlierQuestions(turns, turn),
         }),
       });
       const result = await response.json().catch(() => null);
@@ -114,7 +113,7 @@ export function FloatingAssistant({ role, record }: {
       }
       setProvider(result.provider);
       setTurns((current) => current.map((item) => item.id === turn.id
-        ? { ...item, reply: { answer: result.answer, provider: result.provider } }
+        ? { ...item, reply: { answer: result.answer, provider: result.provider, blocked: result.blocked === true } }
         : item));
     } catch (error) {
       if (!controller.signal.aborted) setFailure({

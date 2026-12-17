@@ -52,6 +52,8 @@ export type ConverseResult = {
   toolInput: unknown;
   usage: { inputTokens?: number; outputTokens?: number };
   latencyMs: number;
+  /** True when the Guardrail stopped the request or the reply; the text is then the Guardrail's blocked message. */
+  blocked?: boolean;
 };
 
 export type Converse = (config: BedrockConfig, request: ConverseRequest) => Promise<ConverseResult>;
@@ -87,5 +89,6 @@ export const converse: Converse = async (config, request) => {
     toolInput: content.find((block) => block.toolUse)?.toolUse?.input,
     usage: { inputTokens: response.usage?.inputTokens, outputTokens: response.usage?.outputTokens },
     latencyMs: Date.now() - started,
+    blocked: response.stopReason === "guardrail_intervened",
   };
 };

@@ -4,9 +4,11 @@ import type { AssistantProvider } from "./assistant-types";
 import { profitSwapped, removeSwappedProfit } from "./assistant-figures";
 import { questionLanguage, replyLanguage, wrongLanguage } from "./assistant-language";
 import { reviewAnswer } from "./assistant-review";
+/** blocked: the Guardrail stopped this question or its reply. */
+type AdapterReply = { text: string; blocked?: boolean };
 interface AssistantAdapter {
   provider: AssistantProvider;
-  answer(context: AssistantContext, signal: AbortSignal): Promise<string>;
+  answer(context: AssistantContext, signal: AbortSignal): Promise<AdapterReply>;
 }
 /** Time allowed for one chat answer, including one retry. */
 const answerTimeoutMs = 18_000;
@@ -14,7 +16,7 @@ const answerTimeoutMs = 18_000;
 const minimumRetryMs = 3_000;
 const demo: AssistantAdapter = {
   provider: "deterministic-demo",
-  answer: async ({ demoAnswer }) => demoAnswer,
+  answer: async ({ demoAnswer }) => ({ text: demoAnswer }),
 };
 /**
  * Chatbot system prompt, written with CRAFT (Context, Role, Action, Format, Trust).
@@ -90,8 +92,10 @@ function bedrockAdapter(config: BedrockConfig): AssistantAdapter {
         }),
         maxTokens: 350, temperature: 0.2, timeoutMs, signal,
       });
-      const { text } = await ask(answerTimeoutMs);
+      const { text, blocked } = await ask(answerTimeoutMs);
       if (!text) throw new Error("Bedrock returned no response text");
+      // The Guardrail's message is final: no retry and no correction.
+      if (blocked) return { text, blocked: true };
       const remaining = answerTimeoutMs - (Date.now() - started);
       const corrections = (reply: string) => [
         wrongLanguage(reply, context.question) ? `Your last reply was not in ${language}. Write every sentence in ${language}.` : "",
@@ -99,15 +103,15 @@ function bedrockAdapter(config: BedrockConfig): AssistantAdapter {
           ? `Your last reply swapped the profits. ${context.profitFacts.current.service} leaves ${context.profitFacts.current.profit}. ${context.profitFacts.alternative.service} leaves ${context.profitFacts.alternative.profit}.` : "",
       ].filter(Boolean).join(" ");
       const correction = corrections(text);
-      if (!correction || remaining < minimumRetryMs) return text;
+      if (!correction || remaining < minimumRetryMs) return { text };
       // One retry in the time that is left. If it fails, the first reply is still a usable answer.
       try {
         const retry = await ask(remaining, correction);
         console.info("LogiWise assistant retry", { language, corrected: Boolean(retry.text) && !corrections(retry.text) });
-        return retry.text || text;
+        return retry.text ? { text: retry.text, blocked: retry.blocked } : { text };
       } catch {
         console.info("LogiWise assistant retry failed", { language });
-        return text;
+        return { text };
       }
     },
   };
@@ -115,7 +119,10 @@ function bedrockAdapter(config: BedrockConfig): AssistantAdapter {
 export async function answerAssistant(context: AssistantContext, signal: AbortSignal) {
   const config = bedrockConfig();
   const provider = config ? bedrockAdapter(config) : demo;
-  const raw = await provider.answer(context, signal);
+  const { text: raw, blocked } = await provider.answer(context, signal);
+  // A blocked question is flagged so the chat window leaves it out of later requests.
+  // Without this, the Guardrail sees it again in earlierUserQuestions and blocks every following message.
+  if (blocked) return { answer: raw, provider: provider.provider, liveAI: true, blocked: true, review: { removed: [] as string[] } };
   // Deterministic review at this boundary: drop a misplaced language notice or an on-time claim. It never adds text.
   // A profit that is still given to the wrong service after the retry is removed as well.
   const figures = removeSwappedProfit(raw, context.profitFacts);
@@ -123,5 +130,5 @@ export async function answerAssistant(context: AssistantContext, signal: AbortSi
   const answer = reviewed.answer;
   const removed = [...figures.removed, ...reviewed.removed];
   if (removed.length) console.info("LogiWise assistant review removed text", { count: removed.length });
-  return { answer, provider: provider.provider, liveAI: provider.provider === "amazon-bedrock", review: { removed } };
+  return { answer, provider: provider.provider, liveAI: provider.provider === "amazon-bedrock", blocked: false, review: { removed } };
 }
