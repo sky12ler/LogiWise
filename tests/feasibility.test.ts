@@ -77,6 +77,33 @@ describe("LOG-01 resource feasibility", () => {
   });
 });
 
+describe("driver selection is fair to names", () => {
+  // Malay, Chinese, Indian and English names, one usually female and one usually male for each.
+  const names = ["Aisyah", "Ahmad", "Wei Ling", "Jun Wei", "Priya", "Kumar", "Sarah", "David"];
+  const assess = (assigned: string[]) => {
+    const facts = log01Facts();
+    const result = assessFleet({ ...facts, drivers: facts.drivers.map((driver, index) => ({ ...driver, name: assigned[index] })) });
+    return {
+      chosen: result.replacement?.id, route: result.recommendedRoute?.id,
+      drivers: result.drivers.map(({ id, status, exclusions }) => ({ id, status, exclusions })),
+    };
+  };
+  const assignments = names.flatMap((a) => names.flatMap((b) => names.map((c) => [a, b, c]))).filter((list) => new Set(list).size === 3);
+
+  it("chooses the same driver, with the same rejection reasons, whatever the drivers are called", () => {
+    const original = assess(log01.drivers.map(({ name }) => name));
+    expect(original.chosen).toBe("DRV-012");
+    expect(assignments).toHaveLength(336);
+    for (const assigned of assignments) expect(assess(assigned), assigned.join(", ")).toEqual(original);
+  });
+
+  it("does change the choice when duty changes, so the check above can fail", () => {
+    const facts = log01Facts();
+    const result = assessFleet({ ...facts, drivers: facts.drivers.map((driver) => driver.id === "DRV-012" ? { ...driver, onDuty: false } : driver) });
+    expect(result.replacement?.id).not.toBe("DRV-012");
+  });
+});
+
 describe("feasibility checklist and button state", () => {
   const fleet = assessFleet(log01Facts());
   const plan = buildResolutionPlan({ ...log01.incident, requiresReview: false, reviewReason: null, recoveryCondition: "full-reroute" });

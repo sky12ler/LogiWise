@@ -103,6 +103,9 @@ export async function resolveAssistantContext(
       : "There is no verified current courier quotation.";
     const next = issues.length ? issues.slice(0, 2).map(({ evidence, recommendation }) => `${evidence} Next, ${recommendation.charAt(0).toLowerCase()}${recommendation.slice(1)}.`).join(" ")
       : order.financialReview ? "Review the changed quotation and request reapproval before booking." : "Review the recorded requirements before dispatch.";
+    // Said outright, so a question that assumes a missing cost is not explained as if it were true.
+    const missingCosts = assessment.financial.contribution !== null && assessment.financial.shipping !== null && !assessment.financial.missing.length
+      ? `No cost is missing. Seller-paid shipping is recorded as ${moneyMYR(assessment.financial.shipping)}.` : "";
     const promise = assessment.promise.evidence;
     const { lifecycle, benchmark } = analysis;
     const booking = `Recorded booking state is ${label(order.bookingState)}.${lifecycle.bookingReference ? ` Reference ${lifecycle.bookingReference}.` : ""}${lifecycle.trackingId ? ` Tracking ${lifecycle.trackingId}.` : ""}`;
@@ -134,7 +137,7 @@ export async function resolveAssistantContext(
       : assistantTopics.orderCourier.test(topic) ? recommendation
       : `${promise} ${cost} ${next}`;
     return {
-      ...input, reference: order.orderNumber, profitFacts, evidence: { promise, cost: cost + contribution, courier, next, booking, recommendation, risks, tracking, lifecycleRisks, benchmark: benchmarkSummary, sourceConflicts },
+      ...input, reference: order.orderNumber, profitFacts, evidence: { promise, cost: cost + contribution, missingCosts, courier, next, booking, recommendation, risks, tracking, lifecycleRisks, benchmark: benchmarkSummary, sourceConflicts },
       demoAnswer: `${order.orderNumber}. ${guidance}`,
     };
   }
