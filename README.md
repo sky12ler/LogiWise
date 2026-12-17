@@ -64,7 +64,7 @@ flowchart LR
 - The app is an unauthenticated prototype: use synthetic demo records only.
 - Deployment uses temporary AWS SSO credentials, with no long-lived access keys. The AWS resources are planned for removal on 31 December 2026.
 
-**Last working version:** Git tag `lambda-live-2026-12-16`. To roll back, check out that tag and deploy it again with the steps in [REDEPLOY.md](REDEPLOY.md); the database is not changed.
+**Last working version:** Git tag `lambda-live-2026-12-17-v13` (the version before it is `lambda-live-2026-12-16`). To roll back, check out that tag and deploy it again with the steps in [REDEPLOY.md](REDEPLOY.md); the database is not changed.
 
 How to deploy, back up, restore and switch back to EC2: [REDEPLOY.md](REDEPLOY.md).
 
