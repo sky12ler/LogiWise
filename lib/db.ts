@@ -45,7 +45,7 @@ export const seedIncidentNumbers = demoIncidentInputs.map((_, i) => `INC-${1045 
 export function seedIncidentData(i: number, organisationId: string) {
   const input = demoIncidentInputs[i];
   const result = prioritiseIncident(input);
-  return { incidentNumber: seedIncidentNumbers[i], organisationId, ...input, ...result, communications: { create: { recipient: "customer@example.com", channel: "EMAIL", message: `Dear customer, we are reviewing the ${input.category.toLowerCase()} affecting shipment ${input.trackingId}. We will share a verified update as soon as it is available.` } } };
+  return { incidentNumber: seedIncidentNumbers[i], organisationId, ...input, ...result, communications: { create: { recipient: "customer@example.com", channel: "EMAIL", message: `Dear customer,\n\nWe are reviewing the ${input.category.toLowerCase()} affecting shipment ${input.trackingId}. We will share a verified update as soon as it is available.` } } };
 }
 
 async function seedDemoData() {
