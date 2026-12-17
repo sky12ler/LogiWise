@@ -63,7 +63,6 @@ export function IncidentDetail({ incident, busy, action, attach, refresh, back, 
   const source = sourceEvidence(incident.trackingId);
   // Without operational evidence every option stays UNKNOWN: a failed request is never "no feasible option".
   const options: RecoveryOptionSet = detail?.recovery ?? unevaluatedOptions(categoryKey, `${incident.description} ${incident.customerImpact || ""}`, source?.reason);
-  const confidence = useAiConfidence(incident.id, String(incident.updatedAt), !resolved && Boolean(detail?.recovery.recommendedId));
   const active = detail?.lifecycle.active ?? null;
   const activeOption = active ? detail?.recovery.planOptionId ?? null : null;
   const rejected = useMemo(() => new Set(incident.actions.flatMap(({ actionType, details }) => {
@@ -73,6 +72,8 @@ export function IncidentDetail({ incident, busy, action, attach, refresh, back, 
   const [chosen, setChosen] = useState<string | null>(null);
   const fallback = activeOption ?? options.recommendedId ?? options.options.find(({ id }) => !rejected.has(id))?.id ?? options.options[0]?.id ?? null;
   const selectedId = chosen && options.options.some(({ id }) => id === chosen) ? chosen : fallback;
+  // AI Confidence for whichever option is open on the right, not only the recommended one.
+  const confidence = useAiConfidence(incident.id, String(incident.updatedAt), !resolved && Boolean(detail?.recovery) && Boolean(selectedId), selectedId);
   const [editingFacts, setEditingFacts] = useState(false);
   const [drafting, setDrafting] = useState(false);
 
@@ -178,7 +179,7 @@ export function IncidentDetail({ incident, busy, action, attach, refresh, back, 
         })}</ul>
         {/* Right panel: the chosen option, then its resource and recovery feasibility (which follows the selection). */}
         <div className="min-w-0 space-y-3">
-          {((option) => option && <OptionCard key={option.id} option={option} confidence={option.recommended ? confidence : null} expanded panel select={() => undefined}
+          {((option) => option && <OptionCard key={option.id} option={option} confidence={confidence} expanded panel select={() => undefined}
             incident={incident} detail={detail} busy={busy} action={action} retry={recovery.retry} editFacts={editFacts}
             isActive={option.id === activeOption} otherActive={Boolean(active) && option.id !== activeOption} wasRejected={rejected.has(option.id)}
             alternatives={options.options.filter(({ id, status }) => id !== option.id && status === "FEASIBLE")}

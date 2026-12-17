@@ -9,17 +9,18 @@ import { Badge, Button } from "./ui";
 export type ConfidenceState = { loading: boolean; outcome?: ConfidenceOutcome; retry: () => void };
 
 /** Asks for AI Confidence after the page has loaded. Enabled only while the case is open and has a recommended option. */
-export function useAiConfidence(id: string, updatedAt: string, enabled: boolean): ConfidenceState | null {
+/** Checks `optionId`, or the recommended option when it is null. Each option is checked when it is first shown. */
+export function useAiConfidence(id: string, updatedAt: string, enabled: boolean, optionId: string | null = null): ConfidenceState | null {
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{ revision: string; outcome?: ConfidenceOutcome }>();
-  const revision = `${id}:${updatedAt}:${attempt}`;
+  const revision = `${id}:${optionId ?? ""}:${updatedAt}:${attempt}`;
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
     async function load() {
       let outcome: ConfidenceOutcome | undefined = { status: "NOT_CHECKED", message: "The AI check is unavailable. Try again." };
       try {
-        const response = await fetch(`/api/incidents/${encodeURIComponent(id)}/ai-confidence`, { method: "POST", signal: controller.signal });
+        const response = await fetch(`/api/incidents/${encodeURIComponent(id)}/ai-confidence${optionId ? `?option=${encodeURIComponent(optionId)}` : ""}`, { method: "POST", signal: controller.signal });
         const body = await response.json().catch(() => null);
         if (response.ok && body?.status === "OK") outcome = { status: "OK", confidence: body.confidence };
         else if (response.ok && body?.status === "NOT_CHECKED") outcome = { status: "NOT_CHECKED", message: body.message };
@@ -29,7 +30,7 @@ export function useAiConfidence(id: string, updatedAt: string, enabled: boolean)
     }
     void load();
     return () => controller.abort();
-  }, [id, revision, enabled]);
+  }, [id, optionId, revision, enabled]);
   if (!enabled) return null;
   const current = result?.revision === revision ? result : undefined;
   if (current && !current.outcome) return null;

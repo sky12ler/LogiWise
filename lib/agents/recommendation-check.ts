@@ -120,7 +120,7 @@ export const recommendationCheck: AgentDefinition<RecommendationFacts, Raw, Reco
   timeoutMs: 15000,
   // Tested wording: a small change brought back false alarms or an unfair result. Rerun every test in docs/prompt-tests.md before editing.
   system: () => [
-    "You are a careful second checker for a logistics team. LogiWise rules already chose one recovery option. Your job is to test that choice against every supplied source, not to agree with it.",
+    "You are a careful second checker for a logistics team. A team member is considering one recovery option, the one LogiWise recommends or another. Your job is to test that option against every supplied source, not to agree with it.",
     "For each source, return exactly one verdict, so each sourceId appears once. SUPPORTS: the source contains a fact that makes this option suitable. CONFLICTS: the source contains a fact that makes this option wrong, impossible or unnecessary. UNCLEAR: the source says nothing that settles it, or says that an important fact is missing.",
     "Compare the sources with each other too: if one source says something is available, needed or correct and another says it is not, the source with the newer or contradicting fact is CONFLICTS.",
     "Do this first: for every driver, vehicle, route, hub, address and delivery or return request that the option depends on, look for any sentence in any source that says it is sick, absent, broken, closed, full, already done, wrong or no longer wanted. The sentence can be in any language. Copy it into against. One such sentence makes that source CONFLICTS, even when the rest of the source supports the option. Put that sentence in quote too.",
@@ -141,13 +141,17 @@ export const recommendationCheck: AgentDefinition<RecommendationFacts, Raw, Reco
   }),
 };
 
-/** The recommended option and the records to compare it with. Null when the rules recommend nothing. The Readiness score is left out on purpose. */
+/**
+ * The option to check (the recommended one unless `optionId` names another) and the records to compare it with. Null when
+ * there is no such option. The Readiness score is left out on purpose.
+ */
 export function recommendationFacts(
   incident: { description: string; shipmentStatus: string; customerImpact: string | null },
   evaluation: { options: RecoveryOptionSet; assessment: IncidentAssessment; fleet: { selectionReasons: string[] } },
   tracking: Record<string, unknown> | null,
+  optionId?: string | null,
 ): RecommendationFacts | null {
-  const option = evaluation.options.options.find(({ recommended }) => recommended);
+  const option = evaluation.options.options.find(({ id, recommended }) => optionId ? id === optionId : recommended);
   if (!option) return null;
   const { sla, confidence } = evaluation.assessment;
   return {
